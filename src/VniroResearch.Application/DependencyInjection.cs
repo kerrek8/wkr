@@ -14,6 +14,7 @@ public static class DependencyInjection
         services.AddScoped<ResearchCardService>();
         services.AddScoped<AttachmentService>();
         services.AddScoped<DictionaryService>();
+        services.AddScoped<SearchAndAnalyticsService>();
         return services;
     }
 }

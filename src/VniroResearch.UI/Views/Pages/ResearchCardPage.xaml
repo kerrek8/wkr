@@ -1,0 +1,93 @@
+<Page x:Class="VniroResearch.UI.Views.Pages.ResearchCardPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Карточка исследования">
+    <ScrollViewer Margin="20" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+            <TextBlock Text="Карточка научно-исследовательской работы"
+                       Style="{StaticResource SectionHeaderStyle}" />
+
+            <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,12,12">
+                        <TextBlock Text="Название исследования" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Например: Ихтиопатологический мониторинг УНП Волково" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,12">
+                        <TextBlock Text="Период вылова (строка)" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding CatchPeriodText}" PlaceholderText="Напр. 05.2022" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,12">
+                        <TextBlock Text="Тип исследования" Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox ItemsSource="{Binding ResearchTypes}" SelectedItem="{Binding SelectedResearchType}" DisplayMemberPath="Name" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,12">
+                        <TextBlock Text="Подразделение" Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox ItemsSource="{Binding Departments}" SelectedItem="{Binding SelectedDepartment}" DisplayMemberPath="Name" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
+                        <TextBlock Text="Водоём / участок" Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox ItemsSource="{Binding WaterBodies}" SelectedItem="{Binding SelectedWaterBody}" DisplayMemberPath="Name" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,12,0">
+                        <TextBlock Text="Вид рыбы" Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox ItemsSource="{Binding FishSpeciesList}" SelectedItem="{Binding SelectedFishSpecies}" DisplayMemberPath="CommonName" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,12,0">
+                        <TextBlock Text="Кол-во вскрытых рыб (экз.)" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding ExaminedCount}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Grid.Column="2">
+                        <TextBlock Text="Обнаруженный паразит" Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox ItemsSource="{Binding Parasites}" SelectedItem="{Binding SelectedParasite}" DisplayMemberPath="Name" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                        <TextBlock Text="Клинический анализ" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding ClinicalSummary}" AcceptsReturn="True" Height="80" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="Заключение" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding Conclusion}" AcceptsReturn="True" Height="80" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <StackPanel Orientation="Horizontal">
+                <ui:Button Content="Сохранить черновик" Appearance="Primary" Command="{Binding SaveDraftCommand}" Margin="0,0,8,0" />
+                <ui:Button Content="Отправить на проверку" Command="{Binding SubmitForReviewCommand}" Margin="0,0,8,0" />
+                <ui:Button Content="Сформировать протокол Word" Click="GenerateProtocol_Click" Margin="0,0,8,0" />
+                <ui:Button Content="Прикрепить файл (в БД)" Click="AttachFile_Click" />
+            </StackPanel>
+
+            <TextBlock Text="{Binding FeedbackMessage}" Margin="0,12,0,0" Foreground="{StaticResource CorporateNavyBrush}" FontWeight="SemiBold" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

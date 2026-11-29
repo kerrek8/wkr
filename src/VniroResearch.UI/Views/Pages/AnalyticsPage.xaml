@@ -1,0 +1,73 @@
+<Page x:Class="VniroResearch.UI.Views.Pages.AnalyticsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Title="Сводки и аналитика">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Сводная аналитика по НИР" Style="{StaticResource SectionHeaderStyle}" />
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,14">
+            <Border Style="{StaticResource CorporateCardStyle}" Width="220" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="Всего карточек НИР" Style="{StaticResource FieldLabelStyle}" />
+                    <TextBlock Text="{Binding TotalCards}" FontSize="26" FontWeight="Bold" Foreground="{StaticResource CorporateNavyBrush}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CorporateCardStyle}" Width="220">
+                <StackPanel>
+                    <TextBlock Text="Всего выборок рыб" Style="{StaticResource FieldLabelStyle}" />
+                    <TextBlock Text="{Binding TotalSamples}" FontSize="26" FontWeight="Bold" Foreground="{StaticResource CorporateNavyBrush}" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource CorporateCardStyle}" Margin="0,0,10,0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="По статусам" Style="{StaticResource FieldLabelStyle}" Margin="0,0,0,8" />
+                    <DataGrid ItemsSource="{Binding ByStatus}" AutoGenerateColumns="False" IsReadOnly="True" BorderThickness="0">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Статус" Binding="{Binding Label}" Width="*" />
+                            <DataGridTextColumn Header="Кол-во" Binding="{Binding Count}" Width="80" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="1" Style="{StaticResource CorporateCardStyle}" Margin="0,0,10,0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="По бассейнам" Style="{StaticResource FieldLabelStyle}" Margin="0,0,0,8" />
+                    <DataGrid ItemsSource="{Binding ByBasin}" AutoGenerateColumns="False" IsReadOnly="True" BorderThickness="0">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Бассейн" Binding="{Binding Label}" Width="*" />
+                            <DataGridTextColumn Header="Кол-во" Binding="{Binding Count}" Width="80" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource CorporateCardStyle}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="Топ видов рыб" Style="{StaticResource FieldLabelStyle}" Margin="0,0,0,8" />
+                    <DataGrid ItemsSource="{Binding TopFishSpecies}" AutoGenerateColumns="False" IsReadOnly="True" BorderThickness="0">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Вид" Binding="{Binding Label}" Width="*" />
+                            <DataGridTextColumn Header="Проб" Binding="{Binding Count}" Width="80" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Page>

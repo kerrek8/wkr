@@ -1,23 +1,29 @@
-﻿using System.Text;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
+﻿using VniroResearch.UI.ViewModels;
+using VniroResearch.UI.Views.Pages;
+using Wpf.Ui;
+using Wpf.Ui.Abstractions;
+using Wpf.Ui.Controls;
 
 namespace VniroResearch.UI;
 
-/// <summary>
-/// Interaction logic for MainWindow.xaml
-/// </summary>
-public partial class MainWindow : Window
+public partial class MainWindow : FluentWindow
 {
-    public MainWindow()
+    public MainWindowViewModel ViewModel { get; }
+
+    public MainWindow(
+        MainWindowViewModel viewModel,
+        INavigationService navigationService,
+        INavigationViewPageProvider pageProvider,
+        ISnackbarService snackbarService)
     {
+        ViewModel = viewModel;
+        DataContext = this;
         InitializeComponent();
+
+        RootNavigationView.SetPageProviderService(pageProvider);
+        navigationService.SetNavigationControl(RootNavigationView);
+        snackbarService.SetSnackbarPresenter(SnackbarPresenter);
+
+        Loaded += (_, _) => navigationService.Navigate(typeof(SearchPage));
     }
 }

@@ -1,3 +1,4 @@
+using System.IO;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using VniroResearch.Domain.Entities;
@@ -72,7 +73,7 @@ public class OpenXmlDocxGeneratorTests
         // Verify valid docx structure and text content
         using var ms = new MemoryStream(generated.DocumentBinary);
         using var doc = WordprocessingDocument.Open(ms, false);
-        var text = doc.MainDocumentPart!.Document.Body!.InnerText;
+        var text = doc.MainDocumentPart!.Document!.Body!.InnerText;
         Assert.Contains("р. Иртыш", text);
         Assert.Contains("Тугун", text);
         Assert.Contains("Trichodina sp.", text);

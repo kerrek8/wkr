@@ -1,13 +1,116 @@
-﻿using System.Configuration;
-using System.Data;
+﻿using System.IO;
 using System.Windows;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Serilog;
+using VniroResearch.Application;
+using VniroResearch.Infrastructure;
+using VniroResearch.Infrastructure.Persistence;
+using VniroResearch.UI.ViewModels;
+using VniroResearch.UI.Views;
+using VniroResearch.UI.Views.Pages;
+using Wpf.Ui;
+using Wpf.Ui.DependencyInjection;
 
 namespace VniroResearch.UI;
 
-/// <summary>
-/// Interaction logic for App.xaml
-/// </summary>
-public partial class App : Application
+public partial class App : System.Windows.Application
 {
-}
+    private IHost? _host;
 
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "vniro-.log");
+        Log.Logger = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.File(logPath, rollingInterval: RollingInterval.Day)
+            .CreateLogger();
+
+        _host = Host.CreateDefaultBuilder()
+            .UseSerilog()
+            .ConfigureAppConfiguration(cfg =>
+            {
+                cfg.SetBasePath(AppContext.BaseDirectory);
+                cfg.AddJsonFile("appsettings.json", optional: false, reloadOnChange: true);
+            })
+            .ConfigureServices((context, services) =>
+            {
+                var connStr = context.Configuration.GetConnectionString("DefaultConnection")
+                              ?? throw new InvalidOperationException("Не задана строка подключения DefaultConnection.");
+
+                services.AddApplication();
+                services.AddInfrastructure(connStr);
+
+                services.AddNavigationViewPageProvider();
+                services.AddSingleton<INavigationService, NavigationService>();
+                services.AddSingleton<ISnackbarService, SnackbarService>();
+
+                services.AddTransient<LoginViewModel>();
+                services.AddTransient<LoginWindow>();
+
+                services.AddSingleton<MainWindowViewModel>();
+                services.AddSingleton<MainWindow>();
+
+                services.AddTransient<SearchViewModel>();
+                services.AddTransient<SearchPage>();
+
+                services.AddTransient<ResearchCardViewModel>();
+                services.AddTransient<ResearchCardPage>();
+
+                services.AddTransient<ImportViewModel>();
+                services.AddTransient<ImportPage>();
+
+                services.AddTransient<DictionariesViewModel>();
+                services.AddTransient<DictionariesPage>();
+
+                services.AddTransient<AnalyticsViewModel>();
+                services.AddTransient<AnalyticsPage>();
+
+                services.AddTransient<AdminViewModel>();
+                services.AddTransient<AdminPage>();
+            })
+            .Build();
+
+        await _host.StartAsync();
+
+        try
+        {
+            using var scope = _host.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Database.MigrateAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Ошибка применения миграций PostgreSQL при старте.");
+        }
+
+        var loginWindow = _host.Services.GetRequiredService<LoginWindow>();
+        var loginOk = loginWindow.ShowDialog() == true;
+
+        if (!loginOk)
+        {
+            Shutdown();
+            return;
+        }
+
+        var mainWindow = _host.Services.GetRequiredService<MainWindow>();
+        MainWindow = mainWindow;
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        mainWindow.Show();
+    }
+
+    protected override async void OnExit(ExitEventArgs e)
+    {
+        if (_host is not null)
+        {
+            await _host.StopAsync();
+            _host.Dispose();
+        }
+        Log.CloseAndFlush();
+        base.OnExit(e);
+    }
+}

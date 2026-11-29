@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddScoped<IDocxGenerator, OpenXmlDocxGenerator>();
         services.AddScoped<IDocxBatchImporter, OpenXmlAppendixImporter>();
+        services.AddScoped<IExcelExportService, ClosedXmlExportService>();
 
         return services;
     }

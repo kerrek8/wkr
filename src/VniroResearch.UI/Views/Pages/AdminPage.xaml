@@ -1,0 +1,36 @@
+<Page x:Class="VniroResearch.UI.Views.Pages.AdminPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Title="Администрирование и аудит">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Пользователи и журнал аудита" Style="{StaticResource SectionHeaderStyle}" />
+
+        <TabControl Grid.Row="1">
+            <TabItem Header="Сотрудники">
+                <DataGrid Margin="10" ItemsSource="{Binding Users}" AutoGenerateColumns="False" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="ФИО" Binding="{Binding FullName}" Width="2*" />
+                        <DataGridTextColumn Header="Логин" Binding="{Binding Login}" Width="*" />
+                        <DataGridTextColumn Header="Роль" Binding="{Binding Role.Name}" Width="*" />
+                        <DataGridCheckBoxColumn Header="Активен" Binding="{Binding IsActive}" Width="80" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+            <TabItem Header="Журнал аудита">
+                <DataGrid Margin="10" ItemsSource="{Binding RecentLogs}" AutoGenerateColumns="False" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Время (UTC)" Binding="{Binding TimestampUtc}" Width="150" />
+                        <DataGridTextColumn Header="Сущность" Binding="{Binding EntityName}" Width="140" />
+                        <DataGridTextColumn Header="Действие" Binding="{Binding ActionType}" Width="110" />
+                        <DataGridTextColumn Header="Новое значение" Binding="{Binding NewValueJson}" Width="2*" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Page>

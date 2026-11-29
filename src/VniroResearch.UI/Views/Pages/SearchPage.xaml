@@ -1,0 +1,77 @@
+<Page x:Class="VniroResearch.UI.Views.Pages.SearchPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Поиск и реестр НИР">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Реестр и поиск научно-исследовательских работ"
+                   Style="{StaticResource SectionHeaderStyle}" />
+
+        <Border Grid.Row="1" Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="1.5*" />
+                    <ColumnDefinition Width="1.5*" />
+                    <ColumnDefinition Width="100" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                    <TextBlock Text="Ключевое слово / водоём / паразит" Style="{StaticResource FieldLabelStyle}" />
+                    <ui:TextBox Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Например: плотва, Иртыш..." />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                    <TextBlock Text="Водоём / район" Style="{StaticResource FieldLabelStyle}" />
+                    <ComboBox ItemsSource="{Binding WaterBodies}" SelectedItem="{Binding SelectedWaterBody}" DisplayMemberPath="Name" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                    <TextBlock Text="Вид рыбы" Style="{StaticResource FieldLabelStyle}" />
+                    <ComboBox ItemsSource="{Binding FishSpeciesList}" SelectedItem="{Binding SelectedFishSpecies}" DisplayMemberPath="CommonName" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="3" Margin="0,0,10,0">
+                    <TextBlock Text="Год вылова" Style="{StaticResource FieldLabelStyle}" />
+                    <ui:TextBox Text="{Binding CatchYear, TargetNullValue=''}" PlaceholderText="2022" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <ui:Button Content="Найти" Appearance="Primary" Command="{Binding SearchCommand}" Margin="0,0,8,0" />
+                    <ui:Button Content="Сброс" Command="{Binding ResetFiltersCommand}" Margin="0,0,8,0" />
+                    <ui:Button Content="В Excel" Click="ExportExcel_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2" Style="{StaticResource CorporateCardStyle}" Padding="0">
+            <DataGrid ItemsSource="{Binding Results}"
+                      AutoGenerateColumns="False"
+                      IsReadOnly="True"
+                      GridLinesVisibility="Horizontal"
+                      HeadersVisibility="Column"
+                      BorderThickness="0">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Название" Binding="{Binding Title}" Width="2*" />
+                    <DataGridTextColumn Header="Водоём" Binding="{Binding WaterBodyName}" Width="1.3*" />
+                    <DataGridTextColumn Header="Период" Binding="{Binding CatchPeriod}" Width="90" />
+                    <DataGridTextColumn Header="Виды рыб" Binding="{Binding FishSpeciesList}" Width="1.2*" />
+                    <DataGridTextColumn Header="Паразитофауна" Binding="{Binding ParasitesSummary}" Width="1.8*" />
+                    <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="100" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <TextBlock Grid.Row="3" Text="{Binding StatusMessage}"
+                   Margin="0,10,0,0"
+                   Foreground="{StaticResource CorporateTextSecondaryBrush}" />
+    </Grid>
+</Page>
