@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using VniroResearch.Application.Interfaces;
+using VniroResearch.Infrastructure.Documents;
 using VniroResearch.Infrastructure.Persistence;
 using VniroResearch.Infrastructure.Security;
 
@@ -15,6 +16,8 @@ public static class DependencyInjection
 
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
+        services.AddScoped<IDocxGenerator, OpenXmlDocxGenerator>();
+        services.AddScoped<IDocxBatchImporter, OpenXmlAppendixImporter>();
 
         return services;
     }
