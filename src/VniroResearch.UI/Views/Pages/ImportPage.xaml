@@ -1,0 +1,38 @@
+<Page x:Class="VniroResearch.UI.Views.Pages.ImportPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Пакетный импорт архива">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Пакетный импорт отчётов Word («Приложение А»)"
+                   Style="{StaticResource SectionHeaderStyle}" />
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
+            <ui:Button Content="Выбрать файлы .docx" Appearance="Primary" Click="SelectFiles_Click" Margin="0,0,8,0" />
+            <ui:Button Content="Загрузить в БД" Command="{Binding CommitCommand}" IsEnabled="{Binding CanCommit}" />
+        </StackPanel>
+
+        <Border Grid.Row="2" Style="{StaticResource CorporateCardStyle}" Padding="0">
+            <DataGrid ItemsSource="{Binding PreviewRows}" AutoGenerateColumns="False" IsReadOnly="True" BorderThickness="0">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Файл" Binding="{Binding SourceFile}" Width="1.2*" />
+                    <DataGridTextColumn Header="Организация" Binding="{Binding OrganizationName}" Width="1.5*" />
+                    <DataGridTextColumn Header="Район вылова" Binding="{Binding WaterBodyName}" Width="1.5*" />
+                    <DataGridTextColumn Header="Период" Binding="{Binding CatchPeriodText}" Width="90" />
+                    <DataGridTextColumn Header="Вид ВБР" Binding="{Binding FishSpeciesName}" Width="100" />
+                    <DataGridTextColumn Header="Проб" Binding="{Binding ExaminedCount}" Width="70" />
+                    <DataGridTextColumn Header="Паразитов" Binding="{Binding Parasites.Count}" Width="90" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <TextBlock Grid.Row="3" Text="{Binding StatusMessage}" Margin="0,10,0,0" Foreground="{StaticResource CorporateTextSecondaryBrush}" />
+    </Grid>
+</Page>

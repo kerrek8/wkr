@@ -1,0 +1,63 @@
+<Page x:Class="VniroResearch.UI.Views.Pages.DictionariesPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Справочники">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Нормализованные справочники системы" Style="{StaticResource SectionHeaderStyle}" />
+
+        <TabControl Grid.Row="1">
+            <TabItem Header="Виды рыб">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <ui:TextBox Width="280" Text="{Binding NewFishName, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Новый вид рыбы" Margin="0,0,8,0" />
+                        <ui:Button Content="Добавить" Appearance="Primary" Command="{Binding AddFishCommand}" />
+                    </StackPanel>
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding FishSpeciesList}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Название" Binding="{Binding CommonName}" Width="2*" />
+                            <DataGridTextColumn Header="Латинское" Binding="{Binding LatinName}" Width="2*" />
+                            <DataGridTextColumn Header="Группа" Binding="{Binding EcologicalGroup}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+            <TabItem Header="Паразиты">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <ui:TextBox Width="280" Text="{Binding NewParasiteName, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Новый паразит" Margin="0,0,8,0" />
+                        <ui:Button Content="Добавить" Appearance="Primary" Command="{Binding AddParasiteCommand}" />
+                    </StackPanel>
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding Parasites}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Наименование" Binding="{Binding Name}" Width="2*" />
+                            <DataGridTextColumn Header="Группа" Binding="{Binding GroupName}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+            <TabItem Header="Водоёмы и участки">
+                <DataGrid Margin="12" ItemsSource="{Binding WaterBodies}" AutoGenerateColumns="False" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Водоём" Binding="{Binding Name}" Width="2*" />
+                        <DataGridTextColumn Header="Район" Binding="{Binding District}" Width="1.5*" />
+                        <DataGridTextColumn Header="Зона" Binding="{Binding ZoneNumber}" Width="100" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Page>
