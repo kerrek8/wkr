@@ -11,6 +11,9 @@ public static class DependencyInjection
         services.AddSingleton<ICurrentUserService, CurrentUserService>();
         services.AddScoped<AuthService>();
         services.AddScoped<AuditService>();
+        services.AddScoped<ResearchCardService>();
+        services.AddScoped<AttachmentService>();
+        services.AddScoped<DictionaryService>();
         return services;
     }
 }
