@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Serilog;
 using VniroResearch.Application;
+using VniroResearch.Application.Interfaces;
 using VniroResearch.Infrastructure;
 using VniroResearch.Infrastructure.Persistence;
 using VniroResearch.UI.ViewModels;
@@ -81,7 +82,9 @@ public partial class App : System.Windows.Application
         {
             using var scope = _host.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
             await db.Database.MigrateAsync();
+            await SeedData.EnsureSeededAsync(db, hasher);
         }
         catch (Exception ex)
         {
