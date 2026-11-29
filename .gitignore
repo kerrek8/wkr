@@ -25,6 +25,7 @@ $RECYCLE.BIN/
 # .NET / C# Build Artifacts
 bin/
 obj/
+publish/
 [Bb]uild/
 [Aa]rtifacts/
 *.nupkg
