@@ -1,0 +1,75 @@
+# User-specified ignore
+docs/
+
+# Operating System Files
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# IDE and Editor Files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# .NET / C# Build Artifacts
+bin/
+obj/
+[Bb]uild/
+[Aa]rtifacts/
+*.nupkg
+*.snupkg
+project.lock.json
+project.assets.json
+
+# Go Build Artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/dist/
+vendor/
+
+# Node / Frontend Build Artifacts (Wails, Tauri, Web)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-debug.log*
+frontend/dist/
+frontend/build/
+
+# Python Artifacts (if utility scripts/templates used)
+__pycache__/
+*.py[cod]
+*$py.class
+*.env
+.venv/
+venv/
+ENV/
+
+# Databases & Local state
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+local.settings.json
+
+# Logs
+*.log
+logs/
