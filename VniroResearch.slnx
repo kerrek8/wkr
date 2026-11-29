@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VniroResearch.Application/VniroResearch.Application.csproj" />
+    <Project Path="src/VniroResearch.Domain/VniroResearch.Domain.csproj" />
+    <Project Path="src/VniroResearch.Infrastructure/VniroResearch.Infrastructure.csproj" />
+    <Project Path="src/VniroResearch.UI/VniroResearch.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VniroResearch.Tests/VniroResearch.Tests.csproj" />
+  </Folder>
+</Solution>
