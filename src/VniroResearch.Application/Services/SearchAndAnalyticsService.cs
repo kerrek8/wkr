@@ -105,6 +105,20 @@ public class SearchAndAnalyticsService(IAppDbContext db)
                 (c.CatchDateStart.HasValue && c.CatchDateStart.Value.Year == filter.CatchYear.Value) ||
                 (c.CatchPeriodText != null && c.CatchPeriodText.Contains(yearStr)));
         }
+        else if (!string.IsNullOrWhiteSpace(filter.CatchYearText))
+        {
+            var yt = filter.CatchYearText.Trim();
+            if (int.TryParse(yt, out var exactYear) && yt.Length == 4)
+            {
+                query = query.Where(c =>
+                    (c.CatchDateStart.HasValue && c.CatchDateStart.Value.Year == exactYear) ||
+                    (c.CatchPeriodText != null && c.CatchPeriodText.Contains(yt)));
+            }
+            else
+            {
+                query = query.Where(c => c.CatchPeriodText != null && c.CatchPeriodText.Contains(yt));
+            }
+        }
 
         return query;
     }

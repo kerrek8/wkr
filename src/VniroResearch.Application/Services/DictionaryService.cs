@@ -1,11 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using VniroResearch.Application.Interfaces;
 using VniroResearch.Domain.Entities;
+using VniroResearch.Domain.Enums;
 
 namespace VniroResearch.Application.Services;
 
-public class DictionaryService(IAppDbContext db)
+public class DictionaryService(IAppDbContext db, ICurrentUserService? currentUser = null, AuditService? audit = null)
 {
+    public Task<List<WaterBasin>> GetWaterBasinsAsync(bool activeOnly = true, CancellationToken ct = default) =>
+        db.WaterBasins.Where(b => !activeOnly || b.IsActive).OrderBy(b => b.Name).ToListAsync(ct);
+
     public Task<List<WaterBody>> GetWaterBodiesAsync(bool activeOnly = true, CancellationToken ct = default) =>
         db.WaterBodies.Include(w => w.Basin).Where(w => !activeOnly || w.IsActive).OrderBy(w => w.Name).ToListAsync(ct);
 
@@ -40,17 +44,74 @@ public class DictionaryService(IAppDbContext db)
     {
         db.WaterBodies.Add(item);
         await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(WaterBody), item.Id, "Add", item.Name, ct);
+    }
+
+    public async Task UpdateWaterBodyAsync(WaterBody item, CancellationToken ct = default)
+    {
+        db.WaterBodies.Update(item);
+        await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(WaterBody), item.Id, "Update", item.Name, ct);
+    }
+
+    public async Task DeleteWaterBodyAsync(WaterBody item, CancellationToken ct = default)
+    {
+        item.IsActive = false;
+        item.MarkDeleted();
+        await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(WaterBody), item.Id, "Delete", item.Name, ct);
     }
 
     public async Task AddFishSpeciesAsync(FishSpecies item, CancellationToken ct = default)
     {
         db.FishSpecies.Add(item);
         await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(FishSpecies), item.Id, "Add", item.CommonName, ct);
+    }
+
+    public async Task UpdateFishSpeciesAsync(FishSpecies item, CancellationToken ct = default)
+    {
+        db.FishSpecies.Update(item);
+        await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(FishSpecies), item.Id, "Update", item.CommonName, ct);
+    }
+
+    public async Task DeleteFishSpeciesAsync(FishSpecies item, CancellationToken ct = default)
+    {
+        item.IsActive = false;
+        item.MarkDeleted();
+        await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(FishSpecies), item.Id, "Delete", item.CommonName, ct);
     }
 
     public async Task AddParasiteAsync(Parasite item, CancellationToken ct = default)
     {
         db.Parasites.Add(item);
         await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(Parasite), item.Id, "Add", item.Name, ct);
+    }
+
+    public async Task UpdateParasiteAsync(Parasite item, CancellationToken ct = default)
+    {
+        db.Parasites.Update(item);
+        await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(Parasite), item.Id, "Update", item.Name, ct);
+    }
+
+    public async Task DeleteParasiteAsync(Parasite item, CancellationToken ct = default)
+    {
+        item.IsActive = false;
+        item.MarkDeleted();
+        await db.SaveChangesAsync(ct);
+        await LogDictAsync(nameof(Parasite), item.Id, "Delete", item.Name, ct);
+    }
+
+    private async Task LogDictAsync(string entityName, Guid id, string action, string label, CancellationToken ct)
+    {
+        if (audit is not null)
+        {
+            await audit.LogAsync(currentUser?.CurrentUser?.UserId, entityName, id, AuditActionType.DictionaryManage, null,
+                new { Action = action, Name = label }, ct);
+        }
     }
 }

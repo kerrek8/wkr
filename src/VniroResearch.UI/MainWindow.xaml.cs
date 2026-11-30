@@ -9,6 +9,7 @@ namespace VniroResearch.UI;
 public partial class MainWindow : FluentWindow
 {
     public MainWindowViewModel ViewModel { get; }
+    public bool IsLoggingOut { get; private set; }
 
     public MainWindow(
         MainWindowViewModel viewModel,
@@ -23,6 +24,12 @@ public partial class MainWindow : FluentWindow
         RootNavigationView.SetPageProviderService(pageProvider);
         navigationService.SetNavigationControl(RootNavigationView);
         snackbarService.SetSnackbarPresenter(SnackbarPresenter);
+
+        ViewModel.LogoutRequested += () =>
+        {
+            IsLoggingOut = true;
+            Close();
+        };
 
         Loaded += (_, _) => navigationService.Navigate(typeof(SearchPage));
     }
