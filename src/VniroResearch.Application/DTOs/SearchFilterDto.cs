@@ -6,6 +6,7 @@ public class SearchFilterDto
 {
     public string? QueryText { get; set; }
     public int? CatchYear { get; set; }
+    public string? CatchYearText { get; set; }
     public Guid? WaterBasinId { get; set; }
     public Guid? WaterBodyId { get; set; }
     public Guid? FishSpeciesId { get; set; }
