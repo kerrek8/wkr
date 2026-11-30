@@ -116,8 +116,11 @@ public class OpenXmlDocxGeneratorTests
         var generator = new OpenXmlDocxGenerator(db);
         var draft = await generator.BuildProtocolDraftAsync(card.Id, "П-2026/99");
         draft.Conclusion = "Отредактированное вручную заключение";
+        draft.AdditionalNotes = "Дополнительная пометка редактора: требуется повторный отбор.";
+        draft.ExecutorName = "И. Н. Тараданов";
         draft.Rows.Add(new()
         {
+            GroupDate = "17 мая",
             FishSpecies = "Карась",
             FishAge = "2+",
             ParasiteName = "Diplostomum sp.",
@@ -132,7 +135,13 @@ public class OpenXmlDocxGeneratorTests
         using var doc = WordprocessingDocument.Open(ms, false);
         var text = doc.MainDocumentPart!.Document!.Body!.InnerText;
         Assert.Contains("П-2026/99", text);
+        Assert.Contains("Статистические показатели зараженности", text);
+        Assert.Contains("17 мая", text);
         Assert.Contains("Отредактированное вручную заключение", text);
+        Assert.Contains("Дополнительная пометка редактора: требуется повторный отбор.", text);
         Assert.Contains("Diplostomum sp.", text);
+        Assert.Contains("И. Н. Тараданов", text);
+        Assert.Contains("Окончание протокола", text);
+        Assert.NotEmpty(doc.MainDocumentPart.FooterParts);
     }
 }

@@ -24,46 +24,140 @@
             <StackPanel>
                 <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
                     <StackPanel>
-                        <TextBlock Text="Реквизиты документа" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
-                        <TextBlock Text="Номер протокола" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding DocumentNumber, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                        <TextBlock Text="Шапка и реквизиты документа" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="140" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Номер протокола (опционально)" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding DocumentNumber, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Дата (дд.мм.гггг)" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding DocumentDateText, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                        </Grid>
 
-                        <TextBlock Text="Организация" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBlock Text="Полное наименование учреждения (шапка)" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding InstitutionFullName, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Филиал / организация" Style="{StaticResource FieldLabelStyle}" />
                         <ui:TextBox Text="{Binding OrganizationName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
                         <TextBlock Text="Лаборатория" Style="{StaticResource FieldLabelStyle}" />
                         <ui:TextBox Text="{Binding DepartmentName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
+                        <TextBlock Text="Адрес в шапке" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding OrganizationAddress, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="Сведения об отборе и анализе" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
                         <TextBlock Text="Место отбора материала" Style="{StaticResource FieldLabelStyle}" />
                         <ui:TextBox Text="{Binding SamplingPlace, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
-                        <TextBlock Text="Даты отбора проб" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBlock Text="Дата отбора проб" Style="{StaticResource FieldLabelStyle}" />
                         <ui:TextBox Text="{Binding SamplingDatesText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
                         <TextBlock Text="Методы исследования" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding MethodsText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                        <TextBox Text="{Binding MethodsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="46" TextWrapping="Wrap" Margin="0,0,0,8" />
 
-                        <TextBlock Text="Клинический анализ" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBlock Text="Материал для исследования" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding ResearchMaterialText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="46" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Количество исследованных рыб" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding ExaminedCountText, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Дата анализа" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding AnalysisDatesText, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="Результаты: Клинический анализ" Style="{StaticResource FieldLabelStyle}" />
                         <TextBox Text="{Binding ClinicalSummary, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="70" TextWrapping="Wrap" Margin="0,0,0,8" />
 
+                        <TextBlock Text="Результаты: Паразитологический анализ" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding ParasitologySummary, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
+
                         <TextBlock Text="Заключение" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding Conclusion, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="70" TextWrapping="Wrap" />
+                        <TextBox Text="{Binding Conclusion, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="70" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Примечания и правки (дополнительные пометки в протокол)" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding AdditionalNotes, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="64" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="Таблица результатов (можно менять строки и ячейки)" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                        <TextBlock Text="Заголовок таблицы" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding TableCaption, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <ui:Button Content="+ Добавить строку" Command="{Binding AddRowCommand}" Margin="0,0,6,0" />
+                            <ui:Button Content="Удалить строку" Command="{Binding DeleteSelectedRowCommand}" Margin="0,0,6,0" />
+                            <ui:Button Content="▲ Вверх" Command="{Binding MoveRowUpCommand}" Margin="0,0,6,0" />
+                            <ui:Button Content="▼ Вниз" Command="{Binding MoveRowDownCommand}" />
+                        </StackPanel>
+
+                        <DataGrid ItemsSource="{Binding Rows}"
+                                  SelectedItem="{Binding SelectedRow}"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="True"
+                                  Height="170">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Дата группы" Binding="{Binding GroupDate, UpdateSourceTrigger=PropertyChanged}" Width="85" />
+                                <DataGridTextColumn Header="Вид рыбы" Binding="{Binding FishSpecies, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                <DataGridTextColumn Header="Возраст" Binding="{Binding FishAge, UpdateSourceTrigger=PropertyChanged}" Width="65" />
+                                <DataGridTextColumn Header="Паразит" Binding="{Binding ParasiteName, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                <DataGridTextColumn Header="ЭИ" Binding="{Binding Extensity, UpdateSourceTrigger=PropertyChanged}" Width="65" />
+                                <DataGridTextColumn Header="ИИ" Binding="{Binding Intensity, UpdateSourceTrigger=PropertyChanged}" Width="55" />
+                                <DataGridTextColumn Header="АИ" Binding="{Binding Amplitude, UpdateSourceTrigger=PropertyChanged}" Width="60" />
+                            </DataGrid.Columns>
+                        </DataGrid>
                     </StackPanel>
                 </Border>
 
                 <Border Style="{StaticResource CorporateCardStyle}">
                     <StackPanel>
-                        <TextBlock Text="Таблица результатов (можно редактировать ячейки)" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
-                        <DataGrid ItemsSource="{Binding Rows}" AutoGenerateColumns="False" CanUserAddRows="True" Height="160">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="Вид рыбы" Binding="{Binding FishSpecies, UpdateSourceTrigger=PropertyChanged}" Width="*" />
-                                <DataGridTextColumn Header="Возраст" Binding="{Binding FishAge, UpdateSourceTrigger=PropertyChanged}" Width="65" />
-                                <DataGridTextColumn Header="Паразит" Binding="{Binding ParasiteName, UpdateSourceTrigger=PropertyChanged}" Width="*" />
-                                <DataGridTextColumn Header="ЭИ" Binding="{Binding Extensity, UpdateSourceTrigger=PropertyChanged}" Width="60" />
-                                <DataGridTextColumn Header="ИИ" Binding="{Binding Intensity, UpdateSourceTrigger=PropertyChanged}" Width="60" />
-                                <DataGridTextColumn Header="АИ" Binding="{Binding Amplitude, UpdateSourceTrigger=PropertyChanged}" Width="65" />
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <TextBlock Text="Литература, оборудование и подпись" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                        <TextBlock Text="Литература" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding LiteratureText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Используемое оборудование" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding EquipmentText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Должность исполнителя (подпись)" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding ExecutorTitle, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="ФИО исполнителя" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding ExecutorName, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Экземпляров" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding CopiesCountText, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                        </Grid>
                     </StackPanel>
                 </Border>
             </StackPanel>
