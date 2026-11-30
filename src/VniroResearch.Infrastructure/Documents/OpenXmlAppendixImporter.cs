@@ -5,12 +5,13 @@ using DocumentFormat.OpenXml.Wordprocessing;
 using Microsoft.EntityFrameworkCore;
 using VniroResearch.Application.DTOs;
 using VniroResearch.Application.Interfaces;
+using VniroResearch.Application.Services;
 using VniroResearch.Domain.Entities;
 using VniroResearch.Domain.Enums;
 
 namespace VniroResearch.Infrastructure.Documents;
 
-public partial class OpenXmlAppendixImporter(IAppDbContext db) : IDocxBatchImporter
+public partial class OpenXmlAppendixImporter(IAppDbContext db, AuditService audit) : IDocxBatchImporter
 {
     private static readonly string[] IndicatorCodes =
         ["Pb", "Cd", "Hg", "As", "NDMA_NDEM", "HCH", "DDT", "PCB", "Cs137", "Sr90"];
@@ -164,6 +165,8 @@ public partial class OpenXmlAppendixImporter(IAppDbContext db) : IDocxBatchImpor
         }
 
         await db.SaveChangesAsync(ct);
+        await audit.LogAsync(userId, nameof(ResearchCard), Guid.Empty, AuditActionType.Import, null,
+            new { Files = preview.SourceFiles.Select(Path.GetFileName).ToList(), result.ImportedCardsCount }, ct);
         return result;
     }
 
