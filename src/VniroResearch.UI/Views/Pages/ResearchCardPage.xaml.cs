@@ -17,15 +17,21 @@ public partial class ResearchCardPage : Page
         Loaded += async (_, _) => await _viewModel.LoadDictionariesAsync();
     }
 
-    private async void GenerateProtocol_Click(object sender, RoutedEventArgs e)
+    private async void OpenProtocolEditor_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog
+        var editorVm = await _viewModel.CreateProtocolEditorViewModelAsync();
+        if (editorVm is null) return;
+
+        var editorWindow = new ProtocolEditorWindow(editorVm)
         {
-            Filter = "Word Document (*.docx)|*.docx",
-            FileName = $"Протокол_{DateTime.Now:yyyyMMdd}.docx"
+            Owner = Window.GetWindow(this)
         };
-        if (dialog.ShowDialog() == true)
-            await _viewModel.GenerateProtocolToFileAsync(dialog.FileName);
+        if (editorWindow.ShowDialog() == true)
+        {
+            _viewModel.FeedbackMessage = "Протокол Word успешно сформирован и сохранён.";
+            _viewModel.IsFeedbackError = false;
+            _viewModel.HasFeedback = true;
+        }
     }
 
     private async void AttachFile_Click(object sender, RoutedEventArgs e)

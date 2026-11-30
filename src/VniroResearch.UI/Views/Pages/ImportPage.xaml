@@ -15,8 +15,8 @@
                    Style="{StaticResource SectionHeaderStyle}" />
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
-            <ui:Button Content="Выбрать файлы .docx" Appearance="Primary" Click="SelectFiles_Click" Margin="0,0,8,0" />
-            <ui:Button Content="Загрузить в БД" Command="{Binding CommitCommand}" IsEnabled="{Binding CanCommit}" />
+            <ui:Button Content="Выбрать файлы .docx" Appearance="Primary" Click="SelectFiles_Click" Margin="0,0,8,0" ToolTip="Выбрать один или несколько отчётов Word для разбора" />
+            <ui:Button Content="Загрузить в БД" Appearance="Success" Command="{Binding CommitCommand}" IsEnabled="{Binding CanCommit}" ToolTip="Сохранить распознанные строки в базу данных" />
         </StackPanel>
 
         <Border Grid.Row="2" Style="{StaticResource CorporateCardStyle}" Padding="0">
@@ -33,6 +33,17 @@
             </DataGrid>
         </Border>
 
-        <TextBlock Grid.Row="3" Text="{Binding StatusMessage}" Margin="0,10,0,0" Foreground="{StaticResource CorporateTextSecondaryBrush}" />
+        <ui:InfoBar Grid.Row="3" Margin="0,10,0,0" IsOpen="{Binding HasStatus}" IsClosable="False" Message="{Binding StatusMessage}">
+            <ui:InfoBar.Style>
+                <Style TargetType="ui:InfoBar">
+                    <Setter Property="Severity" Value="Success" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsError}" Value="True">
+                            <Setter Property="Severity" Value="Error" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ui:InfoBar.Style>
+        </ui:InfoBar>
     </Grid>
 </Page>
