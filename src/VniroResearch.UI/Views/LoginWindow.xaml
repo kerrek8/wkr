@@ -24,16 +24,24 @@
                 <TextBlock Text="Логин" Style="{StaticResource FieldLabelStyle}" />
                 <ui:TextBox Text="{Binding Login, UpdateSourceTrigger=PropertyChanged}"
                             PlaceholderText="Введите логин"
+                            AutomationProperties.Name="Логин"
                             Margin="0,0,0,12" />
 
                 <TextBlock Text="Пароль" Style="{StaticResource FieldLabelStyle}" />
                 <ui:PasswordBox x:Name="PasswordInput"
                                 PasswordChanged="PasswordInput_OnPasswordChanged"
                                 PlaceholderText="Введите пароль"
+                                AutomationProperties.Name="Пароль"
                                 Margin="0,0,0,14" />
 
+                <TextBlock Text="{Binding StatusNote}"
+                           Foreground="{StaticResource CorporateNavyBrush}"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,4" />
+
                 <TextBlock Text="{Binding ErrorMessage}"
-                           Foreground="#B91C1C"
+                           Foreground="{StaticResource CorporateErrorBrush}"
                            FontSize="12"
                            TextWrapping="Wrap"
                            Margin="0,0,0,10" />

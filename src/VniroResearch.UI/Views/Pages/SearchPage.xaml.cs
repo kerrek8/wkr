@@ -18,7 +18,19 @@ public partial class SearchPage : Page
         _navigationService = navigationService;
         DataContext = viewModel;
         InitializeComponent();
-        Loaded += async (_, _) => await _viewModel.LoadFiltersAsync();
+        Loaded += async (_, _) =>
+        {
+            try
+            {
+                await _viewModel.LoadFiltersAsync();
+            }
+            catch (Exception ex)
+            {
+                _viewModel.IsError = true;
+                _viewModel.HasStatus = true;
+                _viewModel.StatusMessage = $"Ошибка загрузки фильтров: {ex.Message}";
+            }
+        };
     }
 
     private void OpenCard_Click(object sender, RoutedEventArgs e)
@@ -35,12 +47,21 @@ public partial class SearchPage : Page
 
     private async void ExportExcel_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog
+        try
         {
-            Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-            FileName = $"ВНИРО_Реестр_{DateTime.Now:yyyyMMdd}.xlsx"
-        };
-        if (dialog.ShowDialog() == true)
-            await _viewModel.ExportToXlsxFileAsync(dialog.FileName);
+            var dialog = new SaveFileDialog
+            {
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                FileName = $"ВНИРО_Реестр_{DateTime.Now:yyyyMMdd}.xlsx"
+            };
+            if (dialog.ShowDialog() == true)
+                await _viewModel.ExportToXlsxFileAsync(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.IsError = true;
+            _viewModel.HasStatus = true;
+            _viewModel.StatusMessage = $"Ошибка выгрузки в Excel: {ex.Message}";
+        }
     }
 }

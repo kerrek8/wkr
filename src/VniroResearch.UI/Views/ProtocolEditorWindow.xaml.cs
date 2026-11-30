@@ -20,17 +20,29 @@ public partial class ProtocolEditorWindow : FluentWindow
 
     private async void SaveDocx_Click(object sender, RoutedEventArgs e)
     {
-        _viewModel.RefreshPreview();
-        var dialog = new SaveFileDialog
+        try
         {
-            Filter = "Word Document (*.docx)|*.docx",
-            FileName = $"Протокол_{_viewModel.DocumentNumber}_{DateTime.Now:yyyyMMdd}.docx"
-        };
-        if (dialog.ShowDialog() == true)
+            _viewModel.RefreshPreview();
+            var dialog = new SaveFileDialog
+            {
+                Filter = "Word Document (*.docx)|*.docx",
+                FileName = $"Протокол_{_viewModel.DocumentNumber}_{DateTime.Now:yyyyMMdd}.docx"
+            };
+            if (dialog.ShowDialog() == true)
+            {
+                await _viewModel.ExportDocxAsync(dialog.FileName);
+                DialogResult = true;
+                Close();
+            }
+        }
+        catch (Exception ex)
         {
-            await _viewModel.ExportDocxAsync(dialog.FileName);
-            DialogResult = true;
-            Close();
+            System.Windows.MessageBox.Show(
+                this,
+                $"Не удалось сохранить файл протокола:\n{ex.Message}\n\nПроверьте, не открыт ли файл в Microsoft Word.",
+                "Ошибка сохранения протокола",
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Error);
         }
     }
 

@@ -22,12 +22,12 @@
 
                     <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
                         <WrapPanel Orientation="Horizontal">
-                            <ui:TextBox Width="200" Text="{Binding NewFullName, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="ФИО" Margin="0,0,8,6" />
-                            <ui:TextBox Width="160" Text="{Binding NewPosition, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Должность" Margin="0,0,8,6" />
-                            <ui:TextBox Width="130" Text="{Binding NewLogin, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Логин" Margin="0,0,8,6" />
-                            <ui:TextBox Width="130" Text="{Binding NewPassword, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Пароль" Margin="0,0,8,6" />
-                            <ComboBox Width="170" ItemsSource="{Binding Roles}" SelectedItem="{Binding SelectedRole}" DisplayMemberPath="Name" Margin="0,0,8,6" />
-                            <ComboBox Width="220" ItemsSource="{Binding Departments}" SelectedItem="{Binding SelectedDepartment}" DisplayMemberPath="Name" Margin="0,0,8,6" />
+                            <ui:TextBox Width="200" Text="{Binding NewFullName, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="ФИО" AutomationProperties.Name="ФИО нового сотрудника" Margin="0,0,8,6" />
+                            <ui:TextBox Width="160" Text="{Binding NewPosition, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Должность" AutomationProperties.Name="Должность нового сотрудника" Margin="0,0,8,6" />
+                            <ui:TextBox Width="130" Text="{Binding NewLogin, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Логин" AutomationProperties.Name="Логин нового сотрудника" Margin="0,0,8,6" />
+                            <ui:TextBox Width="130" Text="{Binding NewPassword, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Пароль" AutomationProperties.Name="Пароль нового сотрудника" Margin="0,0,8,6" />
+                            <ComboBox Width="170" ItemsSource="{Binding Roles}" SelectedItem="{Binding SelectedRole}" DisplayMemberPath="Name" AutomationProperties.Name="Роль нового сотрудника" Margin="0,0,8,6" />
+                            <ComboBox Width="220" ItemsSource="{Binding Departments}" SelectedItem="{Binding SelectedDepartment}" DisplayMemberPath="Name" AutomationProperties.Name="Подразделение нового сотрудника" Margin="0,0,8,6" />
                             <ui:Button Content="Добавить пользователя" Appearance="Primary" Command="{Binding CreateUserCommand}" Margin="0,0,8,6" />
                             <ui:Button Content="Удалить выбранного" Appearance="Danger" Command="{Binding DeleteSelectedUserCommand}" Margin="0,0,0,6" />
                         </WrapPanel>

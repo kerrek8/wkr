@@ -18,12 +18,21 @@ public partial class ImportPage : Page
 
     private async void SelectFiles_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog
+        try
         {
-            Filter = "Word Documents (*.docx)|*.docx",
-            Multiselect = true
-        };
-        if (dialog.ShowDialog() == true)
-            await _viewModel.ParseFilesAsync(dialog.FileNames);
+            var dialog = new OpenFileDialog
+            {
+                Filter = "Word Documents (*.docx)|*.docx",
+                Multiselect = true
+            };
+            if (dialog.ShowDialog() == true)
+                await _viewModel.ParseFilesAsync(dialog.FileNames);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.IsError = true;
+            _viewModel.HasStatus = true;
+            _viewModel.StatusMessage = $"Ошибка выбора файлов: {ex.Message}";
+        }
     }
 }

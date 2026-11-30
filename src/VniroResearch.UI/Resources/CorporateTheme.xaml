@@ -9,6 +9,9 @@
     <Color x:Key="CorporateBorderColor">#D8DEE6</Color>
     <Color x:Key="CorporateTextPrimaryColor">#1E293B</Color>
     <Color x:Key="CorporateTextSecondaryColor">#64748B</Color>
+    <Color x:Key="CorporateErrorColor">#B91C1C</Color>
+    <Color x:Key="CorporateBadgeBgColor">#E2E8F0</Color>
+    <Color x:Key="CorporatePreviewBgColor">#FAFAFA</Color>
 
     <SolidColorBrush x:Key="CorporateNavyBrush" Color="{StaticResource CorporateNavyColor}" />
     <SolidColorBrush x:Key="CorporateNavyHoverBrush" Color="{StaticResource CorporateNavyHoverColor}" />
@@ -17,6 +20,18 @@
     <SolidColorBrush x:Key="CorporateBorderBrush" Color="{StaticResource CorporateBorderColor}" />
     <SolidColorBrush x:Key="CorporateTextPrimaryBrush" Color="{StaticResource CorporateTextPrimaryColor}" />
     <SolidColorBrush x:Key="CorporateTextSecondaryBrush" Color="{StaticResource CorporateTextSecondaryColor}" />
+    <SolidColorBrush x:Key="CorporateErrorBrush" Color="{StaticResource CorporateErrorColor}" />
+    <SolidColorBrush x:Key="CorporateBadgeBgBrush" Color="{StaticResource CorporateBadgeBgColor}" />
+    <SolidColorBrush x:Key="CorporatePreviewBgBrush" Color="{StaticResource CorporatePreviewBgColor}" />
+
+    <Style TargetType="ComboBox">
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="BorderBrush" Value="{StaticResource CorporateBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource CorporateSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource CorporateTextPrimaryBrush}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
 
     <Style x:Key="CorporateCardStyle" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource CorporateSurfaceBrush}" />

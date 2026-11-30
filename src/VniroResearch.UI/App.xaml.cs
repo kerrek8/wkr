@@ -78,6 +78,13 @@ public partial class App : System.Windows.Application
 
         await _host.StartAsync();
 
+        var dbInitTask = InitializeDatabaseAsync();
+        await RunSessionLoopAsync(dbInitTask);
+    }
+
+    private async Task InitializeDatabaseAsync()
+    {
+        if (_host is null) return;
         try
         {
             using var scope = _host.Services.CreateScope();
@@ -90,11 +97,9 @@ public partial class App : System.Windows.Application
         {
             Log.Error(ex, "Ошибка применения миграций PostgreSQL при старте.");
         }
-
-        await RunSessionLoopAsync();
     }
 
-    private async Task RunSessionLoopAsync()
+    private async Task RunSessionLoopAsync(Task dbInitTask)
     {
         if (_host is null) return;
 
@@ -102,6 +107,8 @@ public partial class App : System.Windows.Application
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var loginWindow = _host.Services.GetRequiredService<LoginWindow>();
+            if (loginWindow.DataContext is LoginViewModel loginVm)
+                loginVm.AttachDatabaseInitTask(dbInitTask);
             if (loginWindow.ShowDialog() != true)
             {
                 Shutdown();
