@@ -2,6 +2,7 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Microsoft.EntityFrameworkCore;
+using VniroResearch.Application.DTOs;
 using VniroResearch.Application.Interfaces;
 using VniroResearch.Domain.Entities;
 using VniroResearch.Domain.Enums;
@@ -10,9 +11,8 @@ namespace VniroResearch.Infrastructure.Documents;
 
 public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
 {
-    public async Task<GeneratedDocument> GenerateProtocolAsync(
+    public async Task<ProtocolDraftDto> BuildProtocolDraftAsync(
         Guid researchCardId,
-        Guid userId,
         string documentNumber,
         CancellationToken ct = default)
     {
@@ -26,6 +26,64 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
             .FirstOrDefaultAsync(c => c.Id == researchCardId, ct)
             ?? throw new InvalidOperationException("Карточка исследования не найдена.");
 
+        var dept = card.Executors.FirstOrDefault(e => e.RoleInResearch == ResearchCardRole.Author)?.User?.Department
+                   ?? card.Executors.FirstOrDefault()?.User?.Department;
+
+        var draft = new ProtocolDraftDto
+        {
+            ResearchCardId = card.Id,
+            DocumentNumber = documentNumber,
+            DocumentDate = DateOnly.FromDateTime(DateTime.Now),
+            OrganizationName = dept?.Organization?.Name ?? "Тюменский филиал ФГБНУ «ВНИРО» («Госрыбцентр»)",
+            DepartmentName = dept?.Name ?? "ЛАБОРАТОРИЯ ДИАГНОСТИКИ И МОЛЕКУЛЯРНО-ГЕНЕТИЧЕСКОГО АНАЛИЗА",
+            SamplingPlace = $"{card.WaterBody?.Name} ({card.WaterBody?.District})",
+            SamplingDatesText = card.SamplingDates.Count > 0
+                ? string.Join(", ", card.SamplingDates.OrderBy(d => d.SamplingDate).Select(d => d.SamplingDate.ToString("dd.MM.yyyy")))
+                : card.CatchPeriodText ?? $"{card.CatchDateStart:dd.MM.yyyy}",
+            MethodsText = card.Methods.Count > 0
+                ? string.Join(", ", card.Methods.Select(m => m.Method?.Name))
+                : "паразитологический, клинический",
+            ExaminedCount = card.FishSamples.Sum(s => s.ExaminedCount),
+            ClinicalSummary = card.ClinicalSummary ?? string.Empty,
+            Conclusion = card.Conclusion ?? string.Empty
+        };
+
+        foreach (var sample in card.FishSamples)
+        {
+            if (sample.ParasitologyFindings.Count == 0)
+            {
+                draft.Rows.Add(new ProtocolTableRowDto
+                {
+                    FishSpecies = sample.FishSpecies?.CommonName ?? "-",
+                    FishAge = sample.FishAge ?? "-",
+                    ParasiteName = "Не обнаружено"
+                });
+            }
+            else
+            {
+                foreach (var f in sample.ParasitologyFindings)
+                {
+                    draft.Rows.Add(new ProtocolTableRowDto
+                    {
+                        FishSpecies = sample.FishSpecies?.CommonName ?? "-",
+                        FishAge = sample.FishAge ?? "-",
+                        ParasiteName = f.Parasite?.Name ?? "-",
+                        Extensity = f.ExtensityPercent?.ToString("0.##") ?? (f.InfectedCount.HasValue ? $"{f.InfectedCount} из {sample.ExaminedCount}" : "-"),
+                        Intensity = f.IntensityMean?.ToString("0.##") ?? "-",
+                        Amplitude = f.AmplitudeMin.HasValue && f.AmplitudeMax.HasValue ? $"{f.AmplitudeMin}-{f.AmplitudeMax}" : "-"
+                    });
+                }
+            }
+        }
+
+        return draft;
+    }
+
+    public async Task<GeneratedDocument> GenerateProtocolFromDraftAsync(
+        ProtocolDraftDto draft,
+        Guid userId,
+        CancellationToken ct = default)
+    {
         var template = await db.DocumentTemplates
             .Where(t => t.TemplateType == TemplateType.Protocol && t.IsActive)
             .OrderByDescending(t => t.VersionNumber)
@@ -43,19 +101,29 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
             db.DocumentTemplates.Add(template);
         }
 
-        var bytes = BuildProtocolDocx(card, documentNumber);
+        var bytes = BuildProtocolDocx(draft);
         var doc = new GeneratedDocument
         {
-            ResearchCardId = card.Id,
+            ResearchCardId = draft.ResearchCardId == Guid.Empty ? null : draft.ResearchCardId,
             TemplateId = template.Id,
-            DocumentNumber = documentNumber,
-            DocumentDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            DocumentNumber = draft.DocumentNumber,
+            DocumentDate = draft.DocumentDate,
             DocumentBinary = bytes
         };
 
         db.GeneratedDocuments.Add(doc);
         await db.SaveChangesAsync(ct);
         return doc;
+    }
+
+    public async Task<GeneratedDocument> GenerateProtocolAsync(
+        Guid researchCardId,
+        Guid userId,
+        string documentNumber,
+        CancellationToken ct = default)
+    {
+        var draft = await BuildProtocolDraftAsync(researchCardId, documentNumber, ct);
+        return await GenerateProtocolFromDraftAsync(draft, userId, ct);
     }
 
     public Task<byte[]> GenerateAppendixABytesAsync(
@@ -104,7 +172,7 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
         return Task.FromResult(ms.ToArray());
     }
 
-    private static byte[] BuildProtocolDocx(ResearchCard card, string documentNumber)
+    private static byte[] BuildProtocolDocx(ProtocolDraftDto draft)
     {
         using var ms = new MemoryStream();
         using (var wordDoc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
@@ -113,66 +181,31 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
             mainPart.Document = new Document(new Body());
             var body = mainPart.Document.Body!;
 
-            var dept = card.Executors.FirstOrDefault(e => e.RoleInResearch == ResearchCardRole.Author)?.User?.Department
-                       ?? card.Executors.FirstOrDefault()?.User?.Department;
-            var orgName = dept?.Organization?.Name ?? "Тюменский филиал ФГБНУ «ВНИРО» («Госрыбцентр»)";
-            var deptName = dept?.Name ?? "ЛАБОРАТОРИЯ ДИАГНОСТИКИ И МОЛЕКУЛЯРНО-ГЕНЕТИЧЕСКОГО АНАЛИЗА";
-
-            body.Append(CreateParagraph(orgName, bold: true, fontSizeHalfPt: "24", center: true));
-            body.Append(CreateParagraph(deptName, bold: true, fontSizeHalfPt: "22", center: true));
-            body.Append(CreateParagraph($"ПРОТОКОЛ № {documentNumber} от {DateTime.Now:dd.MM.yyyy} г.", bold: true, fontSizeHalfPt: "24", center: true));
+            body.Append(CreateParagraph(draft.OrganizationName, bold: true, fontSizeHalfPt: "24", center: true));
+            body.Append(CreateParagraph(draft.DepartmentName, bold: true, fontSizeHalfPt: "22", center: true));
+            body.Append(CreateParagraph($"ПРОТОКОЛ № {draft.DocumentNumber} от {draft.DocumentDate:dd.MM.yyyy} г.", bold: true, fontSizeHalfPt: "24", center: true));
             body.Append(CreateParagraph("ихтиопатологических исследований", bold: true, fontSizeHalfPt: "22", center: true));
 
-            body.Append(CreateParagraph($"Место отбора материала: {card.WaterBody?.Name} ({card.WaterBody?.District})"));
-            var samplingDatesText = card.SamplingDates.Count > 0
-                ? string.Join(", ", card.SamplingDates.OrderBy(d => d.SamplingDate).Select(d => d.SamplingDate.ToString("dd.MM.yyyy")))
-                : card.CatchPeriodText ?? $"{card.CatchDateStart:dd.MM.yyyy}";
-            body.Append(CreateParagraph($"Дата отбора проб: {samplingDatesText}"));
+            body.Append(CreateParagraph($"Место отбора материала: {draft.SamplingPlace}"));
+            body.Append(CreateParagraph($"Дата отбора проб: {draft.SamplingDatesText}"));
+            body.Append(CreateParagraph($"Методы исследования: {draft.MethodsText}"));
+            body.Append(CreateParagraph($"Количество исследованных рыб: {draft.ExaminedCount} экз."));
 
-            var methodsText = card.Methods.Count > 0
-                ? string.Join(", ", card.Methods.Select(m => m.Method?.Name))
-                : "паразитологический, клинический";
-            body.Append(CreateParagraph($"Методы исследования: {methodsText}"));
-
-            var totalExamined = card.FishSamples.Sum(s => s.ExaminedCount);
-            body.Append(CreateParagraph($"Количество исследованных рыб: {totalExamined} экз."));
-
-            if (!string.IsNullOrWhiteSpace(card.ClinicalSummary))
-                body.Append(CreateParagraph($"Клинический анализ: {card.ClinicalSummary}"));
+            if (!string.IsNullOrWhiteSpace(draft.ClinicalSummary))
+                body.Append(CreateParagraph($"Клинический анализ: {draft.ClinicalSummary}"));
 
             body.Append(CreateParagraph("Таблица 1 – Зараженность рыб", bold: true));
 
             var table = CreateBorderedTable();
             table.Append(CreateRow(true, "Вид (форма) рыбы", "Возраст", "Вид паразита", "ЭИ (%)", "ИИ, экз.", "АИ, экз."));
 
-            foreach (var sample in card.FishSamples)
-            {
-                if (sample.ParasitologyFindings.Count == 0)
-                {
-                    table.Append(CreateRow(false, sample.FishSpecies?.CommonName ?? "-", sample.FishAge ?? "-", "Не обнаружено", "-", "-", "-"));
-                }
-                else
-                {
-                    foreach (var f in sample.ParasitologyFindings)
-                    {
-                        var ai = f.AmplitudeMin.HasValue && f.AmplitudeMax.HasValue
-                            ? $"{f.AmplitudeMin}-{f.AmplitudeMax}"
-                            : "-";
-                        table.Append(CreateRow(false,
-                            sample.FishSpecies?.CommonName ?? "-",
-                            sample.FishAge ?? "-",
-                            f.Parasite?.Name ?? "-",
-                            f.ExtensityPercent?.ToString("0.##") ?? (f.InfectedCount.HasValue ? $"{f.InfectedCount} из {sample.ExaminedCount}" : "-"),
-                            f.IntensityMean?.ToString("0.##") ?? "-",
-                            ai));
-                    }
-                }
-            }
+            foreach (var row in draft.Rows)
+                table.Append(CreateRow(false, row.FishSpecies, row.FishAge, row.ParasiteName, row.Extensity, row.Intensity, row.Amplitude));
 
             body.Append(table);
 
-            if (!string.IsNullOrWhiteSpace(card.Conclusion))
-                body.Append(CreateParagraph($"Заключение: {card.Conclusion}"));
+            if (!string.IsNullOrWhiteSpace(draft.Conclusion))
+                body.Append(CreateParagraph($"Заключение: {draft.Conclusion}"));
 
             mainPart.Document.Save();
         }

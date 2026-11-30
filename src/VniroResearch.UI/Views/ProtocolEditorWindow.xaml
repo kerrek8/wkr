@@ -1,0 +1,92 @@
+<ui:FluentWindow x:Class="VniroResearch.UI.Views.ProtocolEditorWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Интерактивный редактор протокола исследований"
+                 Icon="pack://application:,,,/Assets/vniro.ico"
+                 Width="1120"
+                 Height="720"
+                 WindowStartupLocation="CenterOwner"
+                 WindowBackdropType="None"
+                 Background="{StaticResource CorporateBgBrush}">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="1.2*" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Левая панель: Редактируемые поля -->
+        <ScrollViewer Grid.Row="0" Grid.Column="0" Margin="0,0,12,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="Реквизиты документа" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                        <TextBlock Text="Номер протокола" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding DocumentNumber, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Организация" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding OrganizationName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Лаборатория" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding DepartmentName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Место отбора материала" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding SamplingPlace, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Даты отбора проб" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding SamplingDatesText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Методы исследования" Style="{StaticResource FieldLabelStyle}" />
+                        <ui:TextBox Text="{Binding MethodsText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Клинический анализ" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding ClinicalSummary, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="70" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Заключение" Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox Text="{Binding Conclusion, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="70" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CorporateCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Таблица результатов (можно редактировать ячейки)" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                        <DataGrid ItemsSource="{Binding Rows}" AutoGenerateColumns="False" CanUserAddRows="True" Height="160">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Вид рыбы" Binding="{Binding FishSpecies, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                <DataGridTextColumn Header="Возраст" Binding="{Binding FishAge, UpdateSourceTrigger=PropertyChanged}" Width="65" />
+                                <DataGridTextColumn Header="Паразит" Binding="{Binding ParasiteName, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                <DataGridTextColumn Header="ЭИ" Binding="{Binding Extensity, UpdateSourceTrigger=PropertyChanged}" Width="60" />
+                                <DataGridTextColumn Header="ИИ" Binding="{Binding Intensity, UpdateSourceTrigger=PropertyChanged}" Width="60" />
+                                <DataGridTextColumn Header="АИ" Binding="{Binding Amplitude, UpdateSourceTrigger=PropertyChanged}" Width="65" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Правая панель: Живой предпросмотр -->
+        <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource CorporateCardStyle}">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Предпросмотр текста протокола" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                <TextBox Text="{Binding LivePreviewText, Mode=OneWay}"
+                         IsReadOnly="True"
+                         TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto"
+                         FontFamily="Consolas"
+                         FontSize="12"
+                         Background="#FAFAFA" />
+            </DockPanel>
+        </Border>
+
+        <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <ui:Button Content="Обновить предпросмотр" Click="Refresh_Click" Margin="0,0,8,0" />
+            <ui:Button Content="Сохранить в .docx" Appearance="Primary" Click="SaveDocx_Click" Margin="0,0,8,0" />
+            <ui:Button Content="Закрыть" Click="Close_Click" />
+        </StackPanel>
+    </Grid>
+</ui:FluentWindow>
