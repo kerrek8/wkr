@@ -15,6 +15,13 @@ public enum UserRoleCode
     Admin = 2
 }
 
+public enum ResearchCardRole
+{
+    Author = 0,
+    CoExecutor = 1,
+    Reviewer = 2
+}
+
 public enum ValueQualifier
 {
     Exact = 0,
@@ -34,5 +41,10 @@ public enum AuditActionType
     Update = 1,
     StatusChange = 2,
     Delete = 3,
-    Import = 4
+    Import = 4,
+    Login = 5,
+    Logout = 6,
+    Export = 7,
+    UserManage = 8,
+    DictionaryManage = 9
 }
