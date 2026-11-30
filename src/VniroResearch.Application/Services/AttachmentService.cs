@@ -36,7 +36,6 @@ public class AttachmentService(IAppDbContext db, ICurrentUserService currentUser
         var attachment = new Attachment
         {
             ResearchCardId = researchCardId,
-            UploadedByUserId = session.UserId,
             FileName = Path.GetFileName(fileName),
             ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
             FileSizeBytes = content.LongLength,

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using VniroResearch.Application.DTOs;
 using VniroResearch.Application.Interfaces;
 using VniroResearch.Domain.Entities;
+using VniroResearch.Domain.Enums;
 
 namespace VniroResearch.Application.Services;
 
@@ -22,6 +23,7 @@ public class SearchAndAnalyticsService(IAppDbContext db)
                 (c.ClinicalSummary?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (c.Conclusion?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (c.WaterBody?.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (c.WaterBody?.District.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 c.FishSamples.Any(s =>
                     (s.FishSpecies?.CommonName.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
                     s.ParasitologyFindings.Any(p => p.Parasite?.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)))
@@ -39,7 +41,7 @@ public class SearchAndAnalyticsService(IAppDbContext db)
                 : c.CatchDateStart.HasValue ? $"{c.CatchDateStart:MM.yyyy}" : "",
             FishSpeciesList = string.Join(", ", c.FishSamples.Select(s => s.FishSpecies?.CommonName).Where(n => !string.IsNullOrEmpty(n)).Distinct()),
             ParasitesSummary = string.Join("; ", c.FishSamples.SelectMany(s => s.ParasitologyFindings).Select(p => p.Parasite?.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct()),
-            AuthorName = c.AuthorUser?.FullName ?? "",
+            AuthorName = c.Executors.FirstOrDefault(e => e.RoleInResearch == ResearchCardRole.Author)?.User?.FullName ?? "",
             Status = c.Status
         }).ToList();
     }
@@ -73,7 +75,7 @@ public class SearchAndAnalyticsService(IAppDbContext db)
     {
         var query = db.ResearchCards
             .Include(c => c.WaterBody!).ThenInclude(w => w.Basin)
-            .Include(c => c.AuthorUser)
+            .Include(c => c.Executors).ThenInclude(e => e.User)
             .Include(c => c.FishSamples).ThenInclude(s => s.FishSpecies)
             .Include(c => c.FishSamples).ThenInclude(s => s.ParasitologyFindings).ThenInclude(p => p.Parasite)
             .AsQueryable();
@@ -82,10 +84,10 @@ public class SearchAndAnalyticsService(IAppDbContext db)
             query = query.Where(c => c.Status == filter.Status.Value);
 
         if (filter.DepartmentId.HasValue)
-            query = query.Where(c => c.DepartmentId == filter.DepartmentId.Value);
+            query = query.Where(c => c.Executors.Any(e => e.User != null && e.User.DepartmentId == filter.DepartmentId.Value));
 
         if (filter.AuthorUserId.HasValue)
-            query = query.Where(c => c.AuthorUserId == filter.AuthorUserId.Value);
+            query = query.Where(c => c.Executors.Any(e => e.UserId == filter.AuthorUserId.Value && e.RoleInResearch == ResearchCardRole.Author));
 
         if (filter.WaterBodyId.HasValue)
             query = query.Where(c => c.WaterBodyId == filter.WaterBodyId.Value);

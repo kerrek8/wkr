@@ -36,14 +36,13 @@ public class OpenXmlDocxGeneratorTests
         {
             Title = "Протокол УНП Волково",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id,
-            AuthorUserId = seed.Researcher.Id,
             CatchDateStart = new DateOnly(2022, 5, 17),
             CatchDateEnd = new DateOnly(2022, 5, 26),
             ClinicalSummary = "Признаки инфекционного заболевания",
             Conclusion = "Уровень заражения – носительство."
         };
+        card.Executors.Add(new ResearchExecutor { ResearchCardId = card.Id, UserId = seed.Researcher.Id, RoleInResearch = ResearchCardRole.Author });
         card.SamplingDates.Add(new ResearchSamplingDate { ResearchCardId = card.Id, SamplingDate = new DateOnly(2022, 5, 17) });
         card.Methods.Add(new ResearchCardMethod { ResearchCardId = card.Id, MethodId = method.Id });
         var sample = new FishSample

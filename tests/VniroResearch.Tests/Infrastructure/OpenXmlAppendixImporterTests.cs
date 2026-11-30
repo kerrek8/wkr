@@ -45,7 +45,7 @@ public class OpenXmlAppendixImporterTests
             Assert.Equal("Тюменский филиал ФГБНУ «ВНИРО»", row2.OrganizationName);
             Assert.Equal("карась", row2.FishSpeciesName);
 
-            var commit = await importer.CommitImportAsync(preview, seed.Researcher.Id, seed.Department.Id, seed.ResearchType.Id);
+            var commit = await importer.CommitImportAsync(preview, seed.Researcher.Id, seed.ResearchType.Id);
             Assert.Equal(2, commit.ImportedCardsCount);
             Assert.Equal(2, db.ResearchCards.Count());
         }

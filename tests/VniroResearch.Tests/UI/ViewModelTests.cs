@@ -15,15 +15,15 @@ public class ViewModelTests
         await using var _ = conn;
         var seed = await TestDbHelper.SeedMinimalContextAsync(db);
 
-        db.ResearchCards.Add(new ResearchCard
+        var card = new ResearchCard
         {
             Title = "Карточка для SearchVM",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id,
-            AuthorUserId = seed.Researcher.Id,
             CatchPeriodText = "05.2022"
-        });
+        };
+        card.Executors.Add(new ResearchExecutor { ResearchCardId = card.Id, UserId = seed.Researcher.Id, RoleInResearch = ResearchCardRole.Author });
+        db.ResearchCards.Add(card);
         await db.SaveChangesAsync();
 
         var vm = new SearchViewModel(

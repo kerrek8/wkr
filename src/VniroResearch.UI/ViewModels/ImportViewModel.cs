@@ -47,7 +47,6 @@ public partial class ImportViewModel(
         var res = await importer.CommitImportAsync(
             _currentPreview,
             currentUserService.CurrentUser.UserId,
-            currentUserService.CurrentUser.DepartmentId,
             defaultType);
 
         CanCommit = false;

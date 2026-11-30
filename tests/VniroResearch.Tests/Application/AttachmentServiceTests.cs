@@ -21,7 +21,6 @@ public class AttachmentServiceTests
         {
             Title = "С вложением",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id
         })).Value!;
 

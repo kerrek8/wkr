@@ -22,7 +22,6 @@ public class ResearchCardWorkflowTests
         {
             Title = "Мониторинг плотвы",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id,
             CatchDateStart = new DateOnly(2022, 5, 17),
             CatchDateEnd = new DateOnly(2022, 5, 26)
@@ -60,7 +59,6 @@ public class ResearchCardWorkflowTests
         {
             Title = "Проба тугуна",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id,
             FishSamples =
             [
@@ -107,7 +105,6 @@ public class ResearchCardWorkflowTests
             Id = saved.Value.Id,
             Title = "Попытка правки",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id
         });
         Assert.False(editApproved.IsSuccess);
