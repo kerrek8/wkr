@@ -47,7 +47,6 @@ public partial class OpenXmlAppendixImporter(IAppDbContext db) : IDocxBatchImpor
     public async Task<ImportCommitResult> CommitImportAsync(
         ImportBatchPreview preview,
         Guid userId,
-        Guid departmentId,
         Guid defaultResearchTypeId,
         CancellationToken ct = default)
     {
@@ -103,13 +102,17 @@ public partial class OpenXmlAppendixImporter(IAppDbContext db) : IDocxBatchImpor
             {
                 Title = $"Импорт: {row.FishSpeciesName} ({row.WaterBodyName}, {row.CatchPeriodText})",
                 ResearchTypeId = defaultResearchTypeId,
-                DepartmentId = departmentId,
                 WaterBodyId = wb.Id,
-                AuthorUserId = userId,
                 Status = ResearchStatus.Approved,
                 CatchPeriodText = row.CatchPeriodText,
                 Conclusion = row.RawParasitesText
             };
+            card.Executors.Add(new ResearchExecutor
+            {
+                ResearchCardId = card.Id,
+                UserId = userId,
+                RoleInResearch = ResearchCardRole.Author
+            });
 
             var sample = new FishSample
             {
@@ -204,7 +207,7 @@ public partial class OpenXmlAppendixImporter(IAppDbContext db) : IDocxBatchImpor
                     continue;
 
                 var org = cells[1];
-                if (org.Equals("то же", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(org))
+                if (IsSameAsPreviousMarker(org))
                     org = lastOrganization;
                 else
                     lastOrganization = org;
@@ -283,6 +286,14 @@ public partial class OpenXmlAppendixImporter(IAppDbContext db) : IDocxBatchImpor
                 IntensityMean = m.Groups[3].Success ? TryParseRussianDecimal(m.Groups[3].Value) : null
             });
         }
+    }
+
+    private static bool IsSameAsPreviousMarker(string value)
+    {
+        var trimmed = value.Trim();
+        return string.IsNullOrWhiteSpace(trimmed)
+               || trimmed.Equals("то же", StringComparison.OrdinalIgnoreCase)
+               || trimmed is "-«-" or "«-»" or "-\"-" or "\"-\"" or "—«—" or "- « -";
     }
 
     private static decimal? TryParseRussianDecimal(string s)

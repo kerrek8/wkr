@@ -4,27 +4,18 @@ using VniroResearch.Domain.Enums;
 namespace VniroResearch.Domain.Entities;
 
 /// <summary>
-/// Карточка научно-исследовательской работы (основная сущность).
+/// Карточка научно-исследовательской работы (без цикличных связей на подразделение и пользователей).
 /// </summary>
 public class ResearchCard : BaseEntity
 {
     public Guid ResearchTypeId { get; set; }
     public ResearchType? ResearchType { get; set; }
 
-    public Guid DepartmentId { get; set; }
-    public Department? Department { get; set; }
-
     public Guid WaterBodyId { get; set; }
     public WaterBody? WaterBody { get; set; }
 
     public Guid? FishingGearId { get; set; }
     public FishingGear? FishingGear { get; set; }
-
-    public Guid AuthorUserId { get; set; }
-    public User? AuthorUser { get; set; }
-
-    public Guid? ReviewerUserId { get; set; }
-    public User? ReviewerUser { get; set; }
 
     public string Title { get; set; } = string.Empty;
     public ResearchStatus Status { get; set; } = ResearchStatus.Draft;
@@ -48,9 +39,9 @@ public class ResearchCard : BaseEntity
 }
 
 /// <summary>
-/// Дата отбора проб в рамках карточки исследования (устранение 1НФ/4НФ для множественных дат).
+/// Дата отбора проб в рамках карточки исследования (единый PK Id).
 /// </summary>
-public class ResearchSamplingDate
+public class ResearchSamplingDate : BaseEntity
 {
     public Guid ResearchCardId { get; set; }
     public ResearchCard? ResearchCard { get; set; }
@@ -59,21 +50,21 @@ public class ResearchSamplingDate
 }
 
 /// <summary>
-/// Связь многие-ко-многим между карточкой исследования и исполнителями (4НФ).
+/// Участники карточки исследования: Автор, Соисполнитель, Проверяющий (4НФ, единый PK Id).
 /// </summary>
-public class ResearchExecutor
+public class ResearchExecutor : BaseEntity
 {
     public Guid ResearchCardId { get; set; }
     public ResearchCard? ResearchCard { get; set; }
     public Guid UserId { get; set; }
     public User? User { get; set; }
-    public bool IsResponsible { get; set; }
+    public ResearchCardRole RoleInResearch { get; set; } = ResearchCardRole.Author;
 }
 
 /// <summary>
-/// Связь многие-ко-многим между карточкой исследования и методиками (4НФ).
+/// Методики, применённые в карточке исследования (4НФ, единый PK Id).
 /// </summary>
-public class ResearchCardMethod
+public class ResearchCardMethod : BaseEntity
 {
     public Guid ResearchCardId { get; set; }
     public ResearchCard? ResearchCard { get; set; }

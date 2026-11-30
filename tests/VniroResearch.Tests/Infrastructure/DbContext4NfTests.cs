@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using VniroResearch.Domain.Entities;
+using VniroResearch.Domain.Enums;
 using VniroResearch.Infrastructure.Persistence;
 
 namespace VniroResearch.Tests.Infrastructure;
@@ -47,10 +48,9 @@ public class DbContext4NfTests
         {
             Title = "Исследование 1",
             ResearchTypeId = rtype.Id,
-            DepartmentId = dept.Id,
-            WaterBodyId = wb.Id,
-            AuthorUserId = user.Id
+            WaterBodyId = wb.Id
         };
+        card.Executors.Add(new ResearchExecutor { ResearchCardId = card.Id, UserId = user.Id, RoleInResearch = ResearchCardRole.Author });
         db.ResearchCards.Add(card);
         await db.SaveChangesAsync();
 
@@ -94,13 +94,11 @@ public class DbContext4NfTests
         {
             Title = "Карточка 4НФ",
             ResearchTypeId = rtype.Id,
-            DepartmentId = dept.Id,
-            WaterBodyId = wb.Id,
-            AuthorUserId = user.Id
+            WaterBodyId = wb.Id
         };
         card.SamplingDates.Add(new ResearchSamplingDate { ResearchCardId = card.Id, SamplingDate = new DateOnly(2022, 5, 17) });
         card.SamplingDates.Add(new ResearchSamplingDate { ResearchCardId = card.Id, SamplingDate = new DateOnly(2022, 5, 18) });
-        card.Executors.Add(new ResearchExecutor { ResearchCardId = card.Id, UserId = user.Id, IsResponsible = true });
+        card.Executors.Add(new ResearchExecutor { ResearchCardId = card.Id, UserId = user.Id, RoleInResearch = ResearchCardRole.Author });
         card.Methods.Add(new ResearchCardMethod { ResearchCardId = card.Id, MethodId = method.Id });
 
         db.ResearchCards.Add(card);

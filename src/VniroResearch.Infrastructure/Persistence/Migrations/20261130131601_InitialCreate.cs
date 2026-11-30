@@ -314,44 +314,13 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "AuditLogs",
-                columns: table => new
-                {
-                    Id = table.Column<Guid>(type: "uuid", nullable: false),
-                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
-                    EntityName = table.Column<string>(type: "text", nullable: false),
-                    EntityId = table.Column<Guid>(type: "uuid", nullable: false),
-                    ActionType = table.Column<int>(type: "integer", nullable: false),
-                    OldValueJson = table.Column<string>(type: "text", nullable: true),
-                    NewValueJson = table.Column<string>(type: "text", nullable: true),
-                    TimestampUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
-                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false),
-                    DeletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_AuditLogs", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_AuditLogs_Users_UserId",
-                        column: x => x.UserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "ResearchCards",
                 columns: table => new
                 {
                     Id = table.Column<Guid>(type: "uuid", nullable: false),
                     ResearchTypeId = table.Column<Guid>(type: "uuid", nullable: false),
-                    DepartmentId = table.Column<Guid>(type: "uuid", nullable: false),
                     WaterBodyId = table.Column<Guid>(type: "uuid", nullable: false),
                     FishingGearId = table.Column<Guid>(type: "uuid", nullable: true),
-                    AuthorUserId = table.Column<Guid>(type: "uuid", nullable: false),
-                    ReviewerUserId = table.Column<Guid>(type: "uuid", nullable: true),
                     Title = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
                     Status = table.Column<int>(type: "integer", nullable: false),
                     CatchPeriodText = table.Column<string>(type: "text", nullable: true),
@@ -371,12 +340,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 {
                     table.PrimaryKey("PK_ResearchCards", x => x.Id);
                     table.ForeignKey(
-                        name: "FK_ResearchCards_Departments_DepartmentId",
-                        column: x => x.DepartmentId,
-                        principalTable: "Departments",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                    table.ForeignKey(
                         name: "FK_ResearchCards_FishingGears_FishingGearId",
                         column: x => x.FishingGearId,
                         principalTable: "FishingGears",
@@ -388,18 +351,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                     table.ForeignKey(
-                        name: "FK_ResearchCards_Users_AuthorUserId",
-                        column: x => x.AuthorUserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
-                        name: "FK_ResearchCards_Users_ReviewerUserId",
-                        column: x => x.ReviewerUserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey(
                         name: "FK_ResearchCards_WaterBodies_WaterBodyId",
                         column: x => x.WaterBodyId,
                         principalTable: "WaterBodies",
@@ -408,12 +359,38 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "AuditLogs",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    UserId = table.Column<Guid>(type: "uuid", nullable: true),
+                    EntityName = table.Column<string>(type: "text", nullable: false),
+                    EntityId = table.Column<Guid>(type: "uuid", nullable: false),
+                    ActionType = table.Column<int>(type: "integer", nullable: false),
+                    OldValueJson = table.Column<string>(type: "text", nullable: true),
+                    NewValueJson = table.Column<string>(type: "text", nullable: true),
+                    TimestampUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false),
+                    DeletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AuditLogs", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_AuditLogs_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id");
+                });
+
+            migrationBuilder.CreateTable(
                 name: "Attachments",
                 columns: table => new
                 {
                     Id = table.Column<Guid>(type: "uuid", nullable: false),
                     ResearchCardId = table.Column<Guid>(type: "uuid", nullable: false),
-                    UploadedByUserId = table.Column<Guid>(type: "uuid", nullable: false),
                     FileName = table.Column<string>(type: "text", nullable: false),
                     ContentType = table.Column<string>(type: "text", nullable: false),
                     FileSizeBytes = table.Column<long>(type: "bigint", nullable: false),
@@ -431,12 +408,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         name: "FK_Attachments_ResearchCards_ResearchCardId",
                         column: x => x.ResearchCardId,
                         principalTable: "ResearchCards",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                    table.ForeignKey(
-                        name: "FK_Attachments_Users_UploadedByUserId",
-                        column: x => x.UploadedByUserId,
-                        principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
@@ -487,7 +458,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                     Id = table.Column<Guid>(type: "uuid", nullable: false),
                     ResearchCardId = table.Column<Guid>(type: "uuid", nullable: true),
                     TemplateId = table.Column<Guid>(type: "uuid", nullable: false),
-                    GeneratedByUserId = table.Column<Guid>(type: "uuid", nullable: false),
                     DocumentNumber = table.Column<string>(type: "text", nullable: false),
                     DocumentDate = table.Column<DateOnly>(type: "date", nullable: false),
                     DocumentBinary = table.Column<byte[]>(type: "bytea", nullable: false),
@@ -510,24 +480,23 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         column: x => x.ResearchCardId,
                         principalTable: "ResearchCards",
                         principalColumn: "Id");
-                    table.ForeignKey(
-                        name: "FK_GeneratedDocuments_Users_GeneratedByUserId",
-                        column: x => x.GeneratedByUserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
                 });
 
             migrationBuilder.CreateTable(
                 name: "ResearchCardMethods",
                 columns: table => new
                 {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
                     ResearchCardId = table.Column<Guid>(type: "uuid", nullable: false),
-                    MethodId = table.Column<Guid>(type: "uuid", nullable: false)
+                    MethodId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false),
+                    DeletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_ResearchCardMethods", x => new { x.ResearchCardId, x.MethodId });
+                    table.PrimaryKey("PK_ResearchCardMethods", x => x.Id);
                     table.ForeignKey(
                         name: "FK_ResearchCardMethods_ResearchCards_ResearchCardId",
                         column: x => x.ResearchCardId,
@@ -546,13 +515,18 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 name: "ResearchExecutors",
                 columns: table => new
                 {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
                     ResearchCardId = table.Column<Guid>(type: "uuid", nullable: false),
                     UserId = table.Column<Guid>(type: "uuid", nullable: false),
-                    IsResponsible = table.Column<bool>(type: "boolean", nullable: false)
+                    RoleInResearch = table.Column<int>(type: "integer", nullable: false),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false),
+                    DeletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_ResearchExecutors", x => new { x.ResearchCardId, x.UserId });
+                    table.PrimaryKey("PK_ResearchExecutors", x => x.Id);
                     table.ForeignKey(
                         name: "FK_ResearchExecutors_ResearchCards_ResearchCardId",
                         column: x => x.ResearchCardId,
@@ -571,13 +545,18 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 name: "ResearchSamplingDates",
                 columns: table => new
                 {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
                     ResearchCardId = table.Column<Guid>(type: "uuid", nullable: false),
                     SamplingDate = table.Column<DateOnly>(type: "date", nullable: false),
-                    Note = table.Column<string>(type: "text", nullable: true)
+                    Note = table.Column<string>(type: "text", nullable: true),
+                    CreatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    UpdatedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    IsDeleted = table.Column<bool>(type: "boolean", nullable: false),
+                    DeletedAtUtc = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_ResearchSamplingDates", x => new { x.ResearchCardId, x.SamplingDate });
+                    table.PrimaryKey("PK_ResearchSamplingDates", x => x.Id);
                     table.ForeignKey(
                         name: "FK_ResearchSamplingDates_ResearchCards_ResearchCardId",
                         column: x => x.ResearchCardId,
@@ -667,11 +646,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 column: "ResearchCardId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_Attachments_UploadedByUserId",
-                table: "Attachments",
-                column: "UploadedByUserId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_AuditLogs_UserId",
                 table: "AuditLogs",
                 column: "UserId");
@@ -695,11 +669,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 name: "IX_FishSamples_SanitaryStatusId",
                 table: "FishSamples",
                 column: "SanitaryStatusId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_GeneratedDocuments_GeneratedByUserId",
-                table: "GeneratedDocuments",
-                column: "GeneratedByUserId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_GeneratedDocuments_ResearchCardId",
@@ -748,14 +717,10 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 column: "MethodId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_ResearchCards_AuthorUserId",
-                table: "ResearchCards",
-                column: "AuthorUserId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_ResearchCards_DepartmentId",
-                table: "ResearchCards",
-                column: "DepartmentId");
+                name: "IX_ResearchCardMethods_ResearchCardId_MethodId",
+                table: "ResearchCardMethods",
+                columns: new[] { "ResearchCardId", "MethodId" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_ResearchCards_FishingGearId",
@@ -768,19 +733,26 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 column: "ResearchTypeId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_ResearchCards_ReviewerUserId",
-                table: "ResearchCards",
-                column: "ReviewerUserId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_ResearchCards_WaterBodyId",
                 table: "ResearchCards",
                 column: "WaterBodyId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_ResearchExecutors_ResearchCardId_UserId_RoleInResearch",
+                table: "ResearchExecutors",
+                columns: new[] { "ResearchCardId", "UserId", "RoleInResearch" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ResearchExecutors_UserId",
                 table: "ResearchExecutors",
                 column: "UserId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ResearchSamplingDates_ResearchCardId_SamplingDate",
+                table: "ResearchSamplingDates",
+                columns: new[] { "ResearchCardId", "SamplingDate" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_Users_DepartmentId",
@@ -850,6 +822,9 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 name: "ResearchMethods");
 
             migrationBuilder.DropTable(
+                name: "Users");
+
+            migrationBuilder.DropTable(
                 name: "FishSpecies");
 
             migrationBuilder.DropTable(
@@ -859,28 +834,25 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                 name: "SanitaryStatuses");
 
             migrationBuilder.DropTable(
-                name: "FishingGears");
-
-            migrationBuilder.DropTable(
-                name: "ResearchTypes");
-
-            migrationBuilder.DropTable(
-                name: "Users");
-
-            migrationBuilder.DropTable(
-                name: "WaterBodies");
-
-            migrationBuilder.DropTable(
                 name: "Departments");
 
             migrationBuilder.DropTable(
                 name: "Roles");
 
             migrationBuilder.DropTable(
-                name: "WaterBasins");
+                name: "FishingGears");
+
+            migrationBuilder.DropTable(
+                name: "ResearchTypes");
+
+            migrationBuilder.DropTable(
+                name: "WaterBodies");
 
             migrationBuilder.DropTable(
                 name: "Organizations");
+
+            migrationBuilder.DropTable(
+                name: "WaterBasins");
         }
     }
 }

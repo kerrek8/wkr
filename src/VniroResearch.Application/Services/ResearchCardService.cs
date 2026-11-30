@@ -9,6 +9,19 @@ namespace VniroResearch.Application.Services;
 
 public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUser, AuditService audit)
 {
+    public Task<ResearchCard?> GetByIdAsync(Guid id, CancellationToken ct = default) =>
+        db.ResearchCards
+            .Include(c => c.WaterBody)
+            .Include(c => c.ResearchType)
+            .Include(c => c.SamplingDates)
+            .Include(c => c.Executors).ThenInclude(e => e.User)
+            .Include(c => c.Methods).ThenInclude(m => m.Method)
+            .Include(c => c.FishSamples).ThenInclude(s => s.FishSpecies)
+            .Include(c => c.FishSamples).ThenInclude(s => s.ParasitologyFindings).ThenInclude(p => p.Parasite)
+            .Include(c => c.FishSamples).ThenInclude(s => s.IndicatorMeasurements).ThenInclude(m => m.Indicator)
+            .Include(c => c.Attachments)
+            .FirstOrDefaultAsync(c => c.Id == id, ct);
+
     public async Task<IReadOnlyList<ResearchCard>> FindPotentialDuplicatesAsync(
         string title,
         Guid waterBodyId,
@@ -52,7 +65,6 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
         {
             card = new ResearchCard
             {
-                AuthorUserId = session.UserId,
                 Status = ResearchStatus.Draft
             };
             db.ResearchCards.Add(card);
@@ -85,7 +97,6 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
 
         card.Title = dto.Title.Trim();
         card.ResearchTypeId = dto.ResearchTypeId;
-        card.DepartmentId = dto.DepartmentId;
         card.WaterBodyId = dto.WaterBodyId;
         card.FishingGearId = dto.FishingGearId;
         card.CatchPeriodText = dto.CatchPeriodText;
@@ -99,8 +110,23 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
         foreach (var dt in dto.SamplingDates.Distinct())
             card.SamplingDates.Add(new ResearchSamplingDate { ResearchCardId = card.Id, SamplingDate = dt });
 
-        foreach (var execId in dto.ExecutorUserIds.Distinct())
-            card.Executors.Add(new ResearchExecutor { ResearchCardId = card.Id, UserId = execId, IsResponsible = execId == session.UserId });
+        // Гарантируем наличие автора в участниках карточки
+        card.Executors.Add(new ResearchExecutor
+        {
+            ResearchCardId = card.Id,
+            UserId = session.UserId,
+            RoleInResearch = ResearchCardRole.Author
+        });
+
+        foreach (var execId in dto.ExecutorUserIds.Where(id => id != session.UserId).Distinct())
+        {
+            card.Executors.Add(new ResearchExecutor
+            {
+                ResearchCardId = card.Id,
+                UserId = execId,
+                RoleInResearch = ResearchCardRole.CoExecutor
+            });
+        }
 
         foreach (var methodId in dto.MethodIds.Distinct())
             card.Methods.Add(new ResearchCardMethod { ResearchCardId = card.Id, MethodId = methodId });
@@ -182,7 +208,7 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
         if (session is null || session.Role is not (UserRoleCode.HeadOfLab or UserRoleCode.Admin))
             return Result<ResearchCard>.Failure("Утверждать карточки может только заведующий лабораторией или администратор.");
 
-        var card = await db.ResearchCards.FirstOrDefaultAsync(c => c.Id == cardId, ct);
+        var card = await db.ResearchCards.Include(c => c.Executors).FirstOrDefaultAsync(c => c.Id == cardId, ct);
         if (card is null)
             return Result<ResearchCard>.Failure("Карточка не найдена.");
 
@@ -191,7 +217,7 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
 
         var oldStatus = card.Status;
         card.Status = ResearchStatus.Approved;
-        card.ReviewerUserId = session.UserId;
+        await EnsureReviewerAddedAsync(card, session.UserId, ct);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(session.UserId, nameof(ResearchCard), card.Id, AuditActionType.StatusChange, new { Status = oldStatus }, new { Status = card.Status }, ct);
         return Result<ResearchCard>.Success(card);
@@ -204,6 +230,7 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
             return Result<ResearchCard>.Failure("Возвращать на доработку может только заведующий лабораторией или администратор.");
 
         var card = await db.ResearchCards
+            .Include(c => c.Executors)
             .Include(c => c.FishSamples).ThenInclude(s => s.ParasitologyFindings)
             .FirstOrDefaultAsync(c => c.Id == cardId, ct);
 
@@ -215,8 +242,8 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
 
         var oldStatus = card.Status;
         card.Status = ResearchStatus.Draft;
-        card.ReviewerUserId = session.UserId;
         card.ReviewComment = comment;
+        await EnsureReviewerAddedAsync(card, session.UserId, ct);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(session.UserId, nameof(ResearchCard), card.Id, AuditActionType.StatusChange, new { Status = oldStatus }, new { Status = card.Status, Comment = comment }, ct);
         return Result<ResearchCard>.Success(card);
@@ -236,5 +263,20 @@ public class ResearchCardService(IAppDbContext db, ICurrentUserService currentUs
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(session.UserId, nameof(ResearchCard), card.Id, AuditActionType.Delete, null, null, ct);
         return Result.Success();
+    }
+
+    private Task EnsureReviewerAddedAsync(ResearchCard card, Guid reviewerId, CancellationToken ct)
+    {
+        if (!card.Executors.Any(e => e.UserId == reviewerId && e.RoleInResearch == ResearchCardRole.Reviewer))
+        {
+            var exec = new ResearchExecutor
+            {
+                ResearchCardId = card.Id,
+                UserId = reviewerId,
+                RoleInResearch = ResearchCardRole.Reviewer
+            };
+            db.ResearchExecutors.Add(exec);
+        }
+        return Task.CompletedTask;
     }
 }

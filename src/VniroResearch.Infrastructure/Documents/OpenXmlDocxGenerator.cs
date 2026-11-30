@@ -17,11 +17,10 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
         CancellationToken ct = default)
     {
         var card = await db.ResearchCards
-            .Include(c => c.Department!).ThenInclude(d => d.Organization)
             .Include(c => c.WaterBody)
             .Include(c => c.SamplingDates)
             .Include(c => c.Methods).ThenInclude(m => m.Method)
-            .Include(c => c.Executors).ThenInclude(e => e.User)
+            .Include(c => c.Executors).ThenInclude(e => e.User!).ThenInclude(u => u.Department!).ThenInclude(d => d.Organization)
             .Include(c => c.FishSamples).ThenInclude(s => s.FishSpecies)
             .Include(c => c.FishSamples).ThenInclude(s => s.ParasitologyFindings).ThenInclude(p => p.Parasite)
             .FirstOrDefaultAsync(c => c.Id == researchCardId, ct)
@@ -49,7 +48,6 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
         {
             ResearchCardId = card.Id,
             TemplateId = template.Id,
-            GeneratedByUserId = userId,
             DocumentNumber = documentNumber,
             DocumentDate = DateOnly.FromDateTime(DateTime.UtcNow),
             DocumentBinary = bytes
@@ -90,7 +88,7 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
 
                     table.Append(CreateRow(false,
                         idx++.ToString(),
-                        card.Department?.Organization?.ShortName ?? "ВНИРО",
+                        card.Executors.FirstOrDefault()?.User?.Department?.Organization?.ShortName ?? "ВНИРО",
                         card.WaterBody?.ZoneNumber ?? "",
                         $"{card.WaterBody?.Name} ({card.WaterBody?.District})",
                         card.CatchPeriodText ?? $"{card.CatchDateStart:dd.MM.yyyy}",
@@ -115,8 +113,10 @@ public class OpenXmlDocxGenerator(IAppDbContext db) : IDocxGenerator
             mainPart.Document = new Document(new Body());
             var body = mainPart.Document.Body!;
 
-            var orgName = card.Department?.Organization?.Name ?? "Тюменский филиал ФГБНУ «ВНИРО» («Госрыбцентр»)";
-            var deptName = card.Department?.Name ?? "ЛАБОРАТОРИЯ ДИАГНОСТИКИ И МОЛЕКУЛЯРНО-ГЕНЕТИЧЕСКОГО АНАЛИЗА";
+            var dept = card.Executors.FirstOrDefault(e => e.RoleInResearch == ResearchCardRole.Author)?.User?.Department
+                       ?? card.Executors.FirstOrDefault()?.User?.Department;
+            var orgName = dept?.Organization?.Name ?? "Тюменский филиал ФГБНУ «ВНИРО» («Госрыбцентр»)";
+            var deptName = dept?.Name ?? "ЛАБОРАТОРИЯ ДИАГНОСТИКИ И МОЛЕКУЛЯРНО-ГЕНЕТИЧЕСКОГО АНАЛИЗА";
 
             body.Append(CreateParagraph(orgName, bold: true, fontSizeHalfPt: "24", center: true));
             body.Append(CreateParagraph(deptName, bold: true, fontSizeHalfPt: "22", center: true));

@@ -89,7 +89,6 @@ public partial class ResearchCardViewModel(
             Id = CardId,
             Title = Title,
             ResearchTypeId = SelectedResearchType.Id,
-            DepartmentId = SelectedDepartment.Id,
             WaterBodyId = SelectedWaterBody.Id,
             CatchPeriodText = CatchPeriodText,
             CatchDateStart = catchStart,

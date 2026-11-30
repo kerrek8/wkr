@@ -23,29 +23,27 @@ public class SearchAndExportTests
         {
             Title = "Исследование плотвы в мае",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id,
-            AuthorUserId = seed.Researcher.Id,
             Status = ResearchStatus.Approved,
             CatchPeriodText = "05.2021",
             CatchDateStart = new DateOnly(2021, 5, 10),
             CatchDateEnd = new DateOnly(2021, 5, 20),
             Conclusion = "Обнаружены паразиты у плотвы"
         };
+        cardRoach.Executors.Add(new ResearchExecutor { ResearchCardId = cardRoach.Id, UserId = seed.Researcher.Id, RoleInResearch = ResearchCardRole.Author });
         cardRoach.FishSamples.Add(new FishSample { ResearchCardId = cardRoach.Id, FishSpeciesId = roach.Id, ExaminedCount = 15 });
 
         var cardPike = new ResearchCard
         {
             Title = "Исследование щуки в июне",
             ResearchTypeId = seed.ResearchType.Id,
-            DepartmentId = seed.Department.Id,
             WaterBodyId = seed.WaterBody.Id,
-            AuthorUserId = seed.Researcher.Id,
             Status = ResearchStatus.Draft,
             CatchPeriodText = "06.2022",
             CatchDateStart = new DateOnly(2022, 6, 5),
             CatchDateEnd = new DateOnly(2022, 6, 10)
         };
+        cardPike.Executors.Add(new ResearchExecutor { ResearchCardId = cardPike.Id, UserId = seed.Researcher.Id, RoleInResearch = ResearchCardRole.Author });
         cardPike.FishSamples.Add(new FishSample { ResearchCardId = cardPike.Id, FishSpeciesId = pike.Id, ExaminedCount = 5 });
 
         db.ResearchCards.AddRange(cardRoach, cardPike);

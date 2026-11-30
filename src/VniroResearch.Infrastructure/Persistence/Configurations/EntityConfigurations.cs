@@ -19,16 +19,6 @@ public class ResearchCardConfiguration : IEntityTypeConfiguration<ResearchCard>
     public void Configure(EntityTypeBuilder<ResearchCard> builder)
     {
         builder.Property(c => c.Title).HasMaxLength(300).IsRequired();
-
-        builder.HasOne(c => c.AuthorUser)
-            .WithMany()
-            .HasForeignKey(c => c.AuthorUserId)
-            .OnDelete(DeleteBehavior.Restrict);
-
-        builder.HasOne(c => c.ReviewerUser)
-            .WithMany()
-            .HasForeignKey(c => c.ReviewerUserId)
-            .OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -36,7 +26,7 @@ public class ResearchSamplingDateConfiguration : IEntityTypeConfiguration<Resear
 {
     public void Configure(EntityTypeBuilder<ResearchSamplingDate> builder)
     {
-        builder.HasKey(x => new { x.ResearchCardId, x.SamplingDate });
+        builder.HasIndex(x => new { x.ResearchCardId, x.SamplingDate }).IsUnique();
         builder.HasOne(x => x.ResearchCard)
             .WithMany(c => c.SamplingDates)
             .HasForeignKey(x => x.ResearchCardId)
@@ -48,7 +38,7 @@ public class ResearchExecutorConfiguration : IEntityTypeConfiguration<ResearchEx
 {
     public void Configure(EntityTypeBuilder<ResearchExecutor> builder)
     {
-        builder.HasKey(x => new { x.ResearchCardId, x.UserId });
+        builder.HasIndex(x => new { x.ResearchCardId, x.UserId, x.RoleInResearch }).IsUnique();
         builder.HasOne(x => x.ResearchCard)
             .WithMany(c => c.Executors)
             .HasForeignKey(x => x.ResearchCardId)
@@ -64,7 +54,7 @@ public class ResearchCardMethodConfiguration : IEntityTypeConfiguration<Research
 {
     public void Configure(EntityTypeBuilder<ResearchCardMethod> builder)
     {
-        builder.HasKey(x => new { x.ResearchCardId, x.MethodId });
+        builder.HasIndex(x => new { x.ResearchCardId, x.MethodId }).IsUnique();
         builder.HasOne(x => x.ResearchCard)
             .WithMany(c => c.Methods)
             .HasForeignKey(x => x.ResearchCardId)

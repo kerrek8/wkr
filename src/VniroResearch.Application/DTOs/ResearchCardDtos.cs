@@ -7,7 +7,6 @@ public class SaveResearchCardDto
     public Guid? Id { get; set; }
     public string Title { get; set; } = string.Empty;
     public Guid ResearchTypeId { get; set; }
-    public Guid DepartmentId { get; set; }
     public Guid WaterBodyId { get; set; }
     public Guid? FishingGearId { get; set; }
     public string? CatchPeriodText { get; set; }

@@ -62,14 +62,9 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("UploadedByUserId")
-                        .HasColumnType("uuid");
-
                     b.HasKey("Id");
 
                     b.HasIndex("ResearchCardId");
-
-                    b.HasIndex("UploadedByUserId");
 
                     b.ToTable("Attachments");
                 });
@@ -111,7 +106,7 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("UserId")
+                    b.Property<Guid?>("UserId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
@@ -336,9 +331,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<Guid>("GeneratedByUserId")
-                        .HasColumnType("uuid");
-
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -352,8 +344,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("GeneratedByUserId");
 
                     b.HasIndex("ResearchCardId");
 
@@ -637,9 +627,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly?>("AnalysisDateStart")
                         .HasColumnType("date");
 
-                    b.Property<Guid>("AuthorUserId")
-                        .HasColumnType("uuid");
-
                     b.Property<DateOnly?>("CatchDateEnd")
                         .HasColumnType("date");
 
@@ -661,9 +648,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("DeletedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("DepartmentId")
-                        .HasColumnType("uuid");
-
                     b.Property<Guid?>("FishingGearId")
                         .HasColumnType("uuid");
 
@@ -675,9 +659,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("ReviewComment")
                         .HasColumnType("text");
-
-                    b.Property<Guid?>("ReviewerUserId")
-                        .HasColumnType("uuid");
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
@@ -695,15 +676,9 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("AuthorUserId");
-
-                    b.HasIndex("DepartmentId");
-
                     b.HasIndex("FishingGearId");
 
                     b.HasIndex("ResearchTypeId");
-
-                    b.HasIndex("ReviewerUserId");
 
                     b.HasIndex("WaterBodyId");
 
@@ -712,33 +687,71 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VniroResearch.Domain.Entities.ResearchCardMethod", b =>
                 {
-                    b.Property<Guid>("ResearchCardId")
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
 
                     b.Property<Guid>("MethodId")
                         .HasColumnType("uuid");
 
-                    b.HasKey("ResearchCardId", "MethodId");
+                    b.Property<Guid>("ResearchCardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
 
                     b.HasIndex("MethodId");
+
+                    b.HasIndex("ResearchCardId", "MethodId")
+                        .IsUnique();
 
                     b.ToTable("ResearchCardMethods");
                 });
 
             modelBuilder.Entity("VniroResearch.Domain.Entities.ResearchExecutor", b =>
                 {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("ResearchCardId")
                         .HasColumnType("uuid");
+
+                    b.Property<int>("RoleInResearch")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
-                    b.Property<bool>("IsResponsible")
-                        .HasColumnType("boolean");
-
-                    b.HasKey("ResearchCardId", "UserId");
+                    b.HasKey("Id");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("ResearchCardId", "UserId", "RoleInResearch")
+                        .IsUnique();
 
                     b.ToTable("ResearchExecutors");
                 });
@@ -778,16 +791,35 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VniroResearch.Domain.Entities.ResearchSamplingDate", b =>
                 {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
                     b.Property<Guid>("ResearchCardId")
                         .HasColumnType("uuid");
 
                     b.Property<DateOnly>("SamplingDate")
                         .HasColumnType("date");
 
-                    b.Property<string>("Note")
-                        .HasColumnType("text");
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
-                    b.HasKey("ResearchCardId", "SamplingDate");
+                    b.HasKey("Id");
+
+                    b.HasIndex("ResearchCardId", "SamplingDate")
+                        .IsUnique();
 
                     b.ToTable("ResearchSamplingDates");
                 });
@@ -1019,24 +1051,14 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("VniroResearch.Domain.Entities.User", "UploadedByUser")
-                        .WithMany()
-                        .HasForeignKey("UploadedByUserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
                     b.Navigation("ResearchCard");
-
-                    b.Navigation("UploadedByUser");
                 });
 
             modelBuilder.Entity("VniroResearch.Domain.Entities.AuditLog", b =>
                 {
                     b.HasOne("VniroResearch.Domain.Entities.User", "User")
                         .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .HasForeignKey("UserId");
 
                     b.Navigation("User");
                 });
@@ -1079,12 +1101,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VniroResearch.Domain.Entities.GeneratedDocument", b =>
                 {
-                    b.HasOne("VniroResearch.Domain.Entities.User", "GeneratedByUser")
-                        .WithMany()
-                        .HasForeignKey("GeneratedByUserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
                     b.HasOne("VniroResearch.Domain.Entities.ResearchCard", "ResearchCard")
                         .WithMany("GeneratedDocuments")
                         .HasForeignKey("ResearchCardId");
@@ -1094,8 +1110,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         .HasForeignKey("TemplateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-
-                    b.Navigation("GeneratedByUser");
 
                     b.Navigation("ResearchCard");
 
@@ -1148,18 +1162,6 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("VniroResearch.Domain.Entities.ResearchCard", b =>
                 {
-                    b.HasOne("VniroResearch.Domain.Entities.User", "AuthorUser")
-                        .WithMany()
-                        .HasForeignKey("AuthorUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("VniroResearch.Domain.Entities.Department", "Department")
-                        .WithMany()
-                        .HasForeignKey("DepartmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
                     b.HasOne("VniroResearch.Domain.Entities.FishingGear", "FishingGear")
                         .WithMany()
                         .HasForeignKey("FishingGearId");
@@ -1170,26 +1172,15 @@ namespace VniroResearch.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("VniroResearch.Domain.Entities.User", "ReviewerUser")
-                        .WithMany()
-                        .HasForeignKey("ReviewerUserId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("VniroResearch.Domain.Entities.WaterBody", "WaterBody")
                         .WithMany()
                         .HasForeignKey("WaterBodyId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.Navigation("AuthorUser");
-
-                    b.Navigation("Department");
-
                     b.Navigation("FishingGear");
 
                     b.Navigation("ResearchType");
-
-                    b.Navigation("ReviewerUser");
 
                     b.Navigation("WaterBody");
                 });
