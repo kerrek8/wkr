@@ -2,6 +2,7 @@ using System.IO;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
+using VniroResearch.Application.Services;
 using VniroResearch.Domain.Enums;
 using VniroResearch.Infrastructure.Documents;
 
@@ -21,7 +22,7 @@ public class OpenXmlAppendixImporterTests
             await using var _ = conn;
             var seed = await TestDbHelper.SeedMinimalContextAsync(db);
 
-            var importer = new OpenXmlAppendixImporter(db);
+            var importer = new OpenXmlAppendixImporter(db, new AuditService(db));
             var preview = await importer.ParseFilesAsync([tempFile]);
 
             Assert.Equal(2, preview.Rows.Count);
@@ -48,6 +49,7 @@ public class OpenXmlAppendixImporterTests
             var commit = await importer.CommitImportAsync(preview, seed.Researcher.Id, seed.ResearchType.Id);
             Assert.Equal(2, commit.ImportedCardsCount);
             Assert.Equal(2, db.ResearchCards.Count());
+            Assert.Single(db.AuditLogs, l => l.ActionType == AuditActionType.Import);
         }
         finally
         {
@@ -64,7 +66,7 @@ public class OpenXmlAppendixImporterTests
 
         string[] header1 = ["№ п/п", "Наименование организации", "№ зоны", "№ подзоны", "Район вылова", "Период вылова", "Вид водных биологических ресурсов", "Pb", "Cd", "Hg", "As", "Нитрозамины", "ГХЦГ", "ДДТ", "ПХБ", "Цезий 137", "Стронций 90", "Паразиты"];
         string[] row1 = ["15", "Тюменский филиал ФГБНУ «ВНИРО»", "13118", "", "река Мессо-Яха, Тазовский район, ЯНАО", "10.2022", "ряпушка", "0,066+ 0,026", "0,037+ 0,014", "0,242+ 0,068", "0,032+ 0,015", "Нет данных", "0,002+ 0,0003", "Менее 0,007", "Нет данных", "Нет данных", "Нет данных", "Исследовано 7 экз. Паразиты, обнаруженные в других органах: I. erraticus: ЭИ – 100 %, ИИ – 249,0 экз., АИ – 48-395 экз., ИО – 249 экз., СЧ – 3704 экз.; T. crassus: ЭИ – 43,0 %, ИИ – 3,0 экз., АИ – 1-3 экз., ИО – 0,35 экз., СЧ – 13 экз.. Статус – реализовать после промораживания"];
-        string[] row2 = ["16", "то же", "12396", "", "озеро Большой Магат, Нижнетавдинский район", "10.2022", "карась", "0,084+ 0,033", "0,096+ 0,037", "0,089+ 0,025", "0,017+ 0,008", "Нет данных", "Менее 0,002", "Менее 0,007", "Нет данных", "Нет данных", "Нет данных", "Исследовано 7 экз., в мышцах паразиты не обнаружены. Статус – реализация без ограничений"];
+        string[] row2 = ["16", "-«-", "12396", "", "озеро Большой Магат, Нижнетавдинский район", "10.2022", "карась", "0,084+ 0,033", "0,096+ 0,037", "0,089+ 0,025", "0,017+ 0,008", "Нет данных", "Менее 0,002", "Менее 0,007", "Нет данных", "Нет данных", "Нет данных", "Исследовано 7 экз., в мышцах паразиты не обнаружены. Статус – реализация без ограничений"];
 
         foreach (var cells in new[] { header1, row1, row2 })
         {
