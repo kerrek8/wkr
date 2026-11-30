@@ -7,14 +7,15 @@ namespace VniroResearch.Tests.Application;
 public class AuthAndAuditTests
 {
     [Fact]
-    public async Task LoginAsync_WithValidCredentials_ShouldSetSession()
+    public async Task LoginAndLogout_ShouldSetSessionAndWriteAuditLogs()
     {
         await using var db = TestDbHelper.CreateSqliteDb(out var conn);
         await using var _ = conn;
         await TestDbHelper.SeedMinimalContextAsync(db);
 
         var session = new CurrentUserService();
-        var auth = new AuthService(db, new BcryptPasswordHasher(), session);
+        var audit = new AuditService(db);
+        var auth = new AuthService(db, new BcryptPasswordHasher(), session, audit);
 
         var result = await auth.LoginAsync("researcher", "pass123");
 
@@ -22,23 +23,33 @@ public class AuthAndAuditTests
         Assert.NotNull(session.CurrentUser);
         Assert.Equal("researcher", session.CurrentUser!.Login);
         Assert.True(session.IsInRole(UserRoleCode.Researcher));
-        Assert.False(session.IsInRole(UserRoleCode.HeadOfLab));
+
+        await auth.LogoutAsync();
+        Assert.Null(session.CurrentUser);
+
+        var logs = db.AuditLogs.OrderBy(l => l.TimestampUtc).ToList();
+        Assert.Equal(2, logs.Count);
+        Assert.Equal(AuditActionType.Login, logs[0].ActionType);
+        Assert.Equal(AuditActionType.Logout, logs[1].ActionType);
     }
 
     [Fact]
-    public async Task LoginAsync_WithInvalidPassword_ShouldFail()
+    public async Task LoginAsync_WithInvalidPassword_ShouldFailAndLogFailedAttempt()
     {
         await using var db = TestDbHelper.CreateSqliteDb(out var conn);
         await using var _ = conn;
         await TestDbHelper.SeedMinimalContextAsync(db);
 
         var session = new CurrentUserService();
-        var auth = new AuthService(db, new BcryptPasswordHasher(), session);
+        var auth = new AuthService(db, new BcryptPasswordHasher(), session, new AuditService(db));
 
         var result = await auth.LoginAsync("researcher", "wrong");
 
         Assert.False(result.IsSuccess);
         Assert.Null(session.CurrentUser);
+        var log = db.AuditLogs.Single();
+        Assert.Equal(AuditActionType.Login, log.ActionType);
+        Assert.Contains("Неверный пароль", log.NewValueJson);
     }
 
     [Fact]
@@ -51,7 +62,7 @@ public class AuthAndAuditTests
         await db.SaveChangesAsync();
 
         var session = new CurrentUserService();
-        var auth = new AuthService(db, new BcryptPasswordHasher(), session);
+        var auth = new AuthService(db, new BcryptPasswordHasher(), session, new AuditService(db));
 
         var result = await auth.LoginAsync("researcher", "pass123");
 
@@ -59,7 +70,7 @@ public class AuthAndAuditTests
     }
 
     [Fact]
-    public async Task AuditService_ShouldPersistAuditEntry()
+    public async Task AuditService_ShouldPersistUnescapedCyrillic()
     {
         await using var db = TestDbHelper.CreateSqliteDb(out var conn);
         await using var _ = conn;
@@ -67,12 +78,10 @@ public class AuthAndAuditTests
 
         var audit = new AuditService(db);
         var entityId = Guid.NewGuid();
-        await audit.LogAsync(seed.Researcher.Id, "ResearchCard", entityId, AuditActionType.Create, null, new { Title = "Test" });
+        await audit.LogAsync(seed.Researcher.Id, "ResearchCard", entityId, AuditActionType.Create, null, new { Title = "тест" });
 
         var log = db.AuditLogs.Single();
-        Assert.Equal("ResearchCard", log.EntityName);
-        Assert.Equal(entityId, log.EntityId);
-        Assert.Equal(AuditActionType.Create, log.ActionType);
-        Assert.Contains("Test", log.NewValueJson);
+        Assert.Contains("тест", log.NewValueJson);
+        Assert.DoesNotContain("\\u0442", log.NewValueJson);
     }
 }

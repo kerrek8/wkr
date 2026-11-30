@@ -22,7 +22,7 @@ public class SeedDataTests
         Assert.Equal(10, db.IndicatorDefinitions.Count());
 
         var session = new CurrentUserService();
-        var auth = new AuthService(db, hasher, session);
+        var auth = new AuthService(db, hasher, session, new AuditService(db));
         var loginRes = await auth.LoginAsync("researcher", "researcher123");
 
         Assert.True(loginRes.IsSuccess);
