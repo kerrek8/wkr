@@ -86,4 +86,53 @@ public class OpenXmlDocxGeneratorTests
         var stored = db.GeneratedDocuments.Single(d => d.Id == generated.Id);
         Assert.Equal(tmplV1.Id, stored.TemplateId);
     }
+
+    [Fact]
+    public async Task BuildAndGenerateProtocolFromDraft_ShouldApplyManualEdits()
+    {
+        await using var db = TestDbHelper.CreateSqliteDb(out var conn);
+        await using var _ = conn;
+        var seed = await TestDbHelper.SeedMinimalContextAsync(db);
+
+        db.DocumentTemplates.Add(new DocumentTemplate
+        {
+            TemplateType = TemplateType.Protocol,
+            VersionNumber = 1,
+            FileName = "protocol_v1.docx",
+            IsActive = true
+        });
+
+        var card = new ResearchCard
+        {
+            Title = "Редактируемый протокол",
+            ResearchTypeId = seed.ResearchType.Id,
+            WaterBodyId = seed.WaterBody.Id,
+            ClinicalSummary = "Исходная клиника",
+            Conclusion = "Исходное заключение"
+        };
+        db.ResearchCards.Add(card);
+        await db.SaveChangesAsync();
+
+        var generator = new OpenXmlDocxGenerator(db);
+        var draft = await generator.BuildProtocolDraftAsync(card.Id, "П-2026/99");
+        draft.Conclusion = "Отредактированное вручную заключение";
+        draft.Rows.Add(new()
+        {
+            FishSpecies = "Карась",
+            FishAge = "2+",
+            ParasiteName = "Diplostomum sp.",
+            Extensity = "25",
+            Intensity = "4.5",
+            Amplitude = "2-7"
+        });
+
+        var generated = await generator.GenerateProtocolFromDraftAsync(draft, seed.Researcher.Id);
+
+        using var ms = new MemoryStream(generated.DocumentBinary);
+        using var doc = WordprocessingDocument.Open(ms, false);
+        var text = doc.MainDocumentPart!.Document!.Body!.InnerText;
+        Assert.Contains("П-2026/99", text);
+        Assert.Contains("Отредактированное вручную заключение", text);
+        Assert.Contains("Diplostomum sp.", text);
+    }
 }

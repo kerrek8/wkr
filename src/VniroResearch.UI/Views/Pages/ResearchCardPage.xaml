@@ -3,10 +3,30 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       Title="Карточка исследования">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Page.Resources>
     <ScrollViewer Margin="20" VerticalScrollBarVisibility="Auto">
         <StackPanel>
-            <TextBlock Text="Карточка научно-исследовательской работы"
-                       Style="{StaticResource SectionHeaderStyle}" />
+            <DockPanel Margin="0,0,0,12">
+                <TextBlock Text="Карточка научно-исследовательской работы"
+                           Style="{StaticResource SectionHeaderStyle}"
+                           Margin="0" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Border Background="#E2E8F0" CornerRadius="4" Padding="10,4" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding StatusDisplay, StringFormat='Статус: {0}'}" FontWeight="SemiBold" Foreground="{StaticResource CorporateTextPrimaryBrush}" />
+                    </Border>
+                    <ui:Button Content="Новая карточка" Command="{Binding NewCardCommand}" ToolTip="Очистить форму для создания нового исследования" />
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Явное предупреждение, пока карточка не сохранена -->
+            <ui:InfoBar Title="Карточка ещё не сохранена"
+                        Message="Сначала нажмите «Сохранить черновик» — после этого станут доступны отправка на проверку, прикрепление файлов и редактор протокола Word."
+                        Severity="Warning"
+                        IsOpen="{Binding IsNotSaved}"
+                        IsClosable="False"
+                        Margin="0,0,0,12" />
 
             <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,14">
                 <Grid>
@@ -37,29 +57,39 @@
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,12">
-                        <TextBlock Text="Подразделение" Style="{StaticResource FieldLabelStyle}" />
-                        <ComboBox ItemsSource="{Binding Departments}" SelectedItem="{Binding SelectedDepartment}" DisplayMemberPath="Name" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
                         <TextBlock Text="Водоём / участок" Style="{StaticResource FieldLabelStyle}" />
                         <ComboBox ItemsSource="{Binding WaterBodies}" SelectedItem="{Binding SelectedWaterBody}" DisplayMemberPath="Name" />
                     </StackPanel>
 
-                    <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,12,0">
+                    <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
                         <TextBlock Text="Вид рыбы" Style="{StaticResource FieldLabelStyle}" />
                         <ComboBox ItemsSource="{Binding FishSpeciesList}" SelectedItem="{Binding SelectedFishSpecies}" DisplayMemberPath="CommonName" />
                     </StackPanel>
 
-                    <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,12,0">
+                    <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,12,0">
                         <TextBlock Text="Кол-во вскрытых рыб (экз.)" Style="{StaticResource FieldLabelStyle}" />
                         <ui:TextBox Text="{Binding ExaminedCount}" />
                     </StackPanel>
 
-                    <StackPanel Grid.Row="2" Grid.Column="2">
+                    <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,12,0">
                         <TextBlock Text="Обнаруженный паразит" Style="{StaticResource FieldLabelStyle}" />
                         <ComboBox ItemsSource="{Binding Parasites}" SelectedItem="{Binding SelectedParasite}" DisplayMemberPath="Name" />
                     </StackPanel>
+
+                    <Grid Grid.Row="2" Grid.Column="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                            <TextBlock Text="ЭИ (%)" Style="{StaticResource FieldLabelStyle}" />
+                            <ui:TextBox Text="{Binding ExtensityPercent, TargetNullValue=''}" PlaceholderText="50.0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                            <TextBlock Text="ИИ (экз.)" Style="{StaticResource FieldLabelStyle}" />
+                            <ui:TextBox Text="{Binding IntensityMean, TargetNullValue=''}" PlaceholderText="3.0" />
+                        </StackPanel>
+                    </Grid>
                 </Grid>
             </Border>
 
@@ -80,14 +110,58 @@
                 </Grid>
             </Border>
 
-            <StackPanel Orientation="Horizontal">
-                <ui:Button Content="Сохранить черновик" Appearance="Primary" Command="{Binding SaveDraftCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="Отправить на проверку" Command="{Binding SubmitForReviewCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="Сформировать протокол Word" Click="GenerateProtocol_Click" Margin="0,0,8,0" />
-                <ui:Button Content="Прикрепить файл (в БД)" Click="AttachFile_Click" />
-            </StackPanel>
+            <!-- Панель согласования для Заведующего лабораторией / Администратора -->
+            <Border Style="{StaticResource CorporateCardStyle}"
+                    Margin="0,0,0,14"
+                    Visibility="{Binding CanApproveOrReturn, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="Согласование заведующим лабораторией" Style="{StaticResource FieldLabelStyle}" />
+                    <ui:TextBox Text="{Binding ReviewCommentInput, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="Комментарий при возврате на доработку (необязательно для утверждения)"
+                                Margin="0,0,0,10" />
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button Content="Утвердить карточку" Appearance="Success" Command="{Binding ApproveCommand}" Margin="0,0,8,0" ToolTip="Перевести карточку в статус «Утверждено»" />
+                        <ui:Button Content="Вернуть на доработку" Appearance="Caution" Command="{Binding ReturnForRevisionCommand}" ToolTip="Вернуть в «Черновик» с сохранением данных и комментарием" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
 
-            <TextBlock Text="{Binding FeedbackMessage}" Margin="0,12,0,0" Foreground="{StaticResource CorporateNavyBrush}" FontWeight="SemiBold" />
+            <!-- Основные действия -->
+            <WrapPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <ui:Button Content="Сохранить черновик"
+                           Appearance="Primary"
+                           Command="{Binding SaveDraftCommand}"
+                           Margin="0,0,8,6"
+                           ToolTip="Сохранить карточку в базу данных (обязательный первый шаг)" />
+                <ui:Button Content="Отправить на проверку"
+                           Command="{Binding SubmitForReviewCommand}"
+                           IsEnabled="{Binding CanSubmitForReview}"
+                           Margin="0,0,8,6"
+                           ToolTip="Передать сохранённый черновик заведующему лабораторией" />
+                <ui:Button Content="Редактор протокола Word"
+                           Click="OpenProtocolEditor_Click"
+                           IsEnabled="{Binding IsCardSaved}"
+                           Margin="0,0,8,6"
+                           ToolTip="Открыть интерактивный редактор протокола перед сохранением в .docx" />
+                <ui:Button Content="Прикрепить файл (в БД)"
+                           Click="AttachFile_Click"
+                           IsEnabled="{Binding IsCardSaved}"
+                           Margin="0,0,8,6"
+                           ToolTip="Загрузить фото или документ (до 20 МБ) внутрь базы данных" />
+            </WrapPanel>
+
+            <ui:InfoBar IsOpen="{Binding HasFeedback}" IsClosable="False" Message="{Binding FeedbackMessage}">
+                <ui:InfoBar.Style>
+                    <Style TargetType="ui:InfoBar">
+                        <Setter Property="Severity" Value="Success" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsFeedbackError}" Value="True">
+                                <Setter Property="Severity" Value="Error" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ui:InfoBar.Style>
+            </ui:InfoBar>
         </StackPanel>
     </ScrollViewer>
 </Page>
