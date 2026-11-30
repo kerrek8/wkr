@@ -26,6 +26,15 @@ public class ResearchSearchItemDto
     public string ParasitesSummary { get; set; } = string.Empty;
     public string AuthorName { get; set; } = string.Empty;
     public ResearchStatus Status { get; set; }
+
+    public string StatusDisplay => Status switch
+    {
+        ResearchStatus.Draft => "Черновик",
+        ResearchStatus.InReview => "На проверке",
+        ResearchStatus.Approved => "Утверждено",
+        ResearchStatus.Archived => "Архив",
+        _ => Status.ToString()
+    };
 }
 
 public class SummaryStatItem

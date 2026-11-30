@@ -92,6 +92,17 @@ public partial class AdminViewModel(
             return;
         }
 
+        if (System.Windows.Application.Current?.MainWindow is { } owner &&
+            System.Windows.MessageBox.Show(
+                owner,
+                $"Удалить пользователя «{SelectedUser.FullName}» ({SelectedUser.Login})?",
+                "Подтверждение удаления",
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Question) != System.Windows.MessageBoxResult.Yes)
+        {
+            return;
+        }
+
         var res = await userService.DeleteUserAsync(SelectedUser.Id);
         if (!res.IsSuccess)
         {

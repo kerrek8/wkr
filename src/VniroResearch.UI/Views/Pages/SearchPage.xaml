@@ -15,68 +15,108 @@
                    Style="{StaticResource SectionHeaderStyle}" />
 
         <Border Grid.Row="1" Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,14">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.8*" />
-                    <ColumnDefinition Width="1.4*" />
-                    <ColumnDefinition Width="1.2*" />
-                    <ColumnDefinition Width="1.1*" />
-                    <ColumnDefinition Width="105" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                <StackPanel Width="220" Margin="0,0,10,6">
                     <TextBlock Text="Ключевое слово / водоём / паразит" Style="{StaticResource FieldLabelStyle}" />
-                    <ui:TextBox Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Плотва, Иртыш..." />
+                    <ui:TextBox Text="{Binding QueryText, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="Плотва, Иртыш..."
+                                AutomationProperties.Name="Ключевое слово, водоём или паразит" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                <StackPanel Width="180" Margin="0,0,10,6">
                     <TextBlock Text="Водоём / район" Style="{StaticResource FieldLabelStyle}" />
-                    <ComboBox ItemsSource="{Binding WaterBodies}" SelectedItem="{Binding SelectedWaterBody}" DisplayMemberPath="Name" />
+                    <ComboBox ItemsSource="{Binding WaterBodies}"
+                              SelectedItem="{Binding SelectedWaterBody}"
+                              DisplayMemberPath="Name"
+                              AutomationProperties.Name="Фильтр по водоёму или району" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                <StackPanel Width="150" Margin="0,0,10,6">
                     <TextBlock Text="Вид рыбы" Style="{StaticResource FieldLabelStyle}" />
-                    <ComboBox ItemsSource="{Binding FishSpeciesList}" SelectedItem="{Binding SelectedFishSpecies}" DisplayMemberPath="CommonName" />
+                    <ComboBox ItemsSource="{Binding FishSpeciesList}"
+                              SelectedItem="{Binding SelectedFishSpecies}"
+                              DisplayMemberPath="CommonName"
+                              AutomationProperties.Name="Фильтр по виду рыбы" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="3" Margin="0,0,10,0">
+                <StackPanel Width="140" Margin="0,0,10,6">
                     <TextBlock Text="Статус" Style="{StaticResource FieldLabelStyle}" />
-                    <ComboBox ItemsSource="{Binding StatusOptions}" SelectedItem="{Binding SelectedStatusOption}" DisplayMemberPath="DisplayName" />
+                    <ComboBox ItemsSource="{Binding StatusOptions}"
+                              SelectedItem="{Binding SelectedStatusOption}"
+                              DisplayMemberPath="DisplayName"
+                              AutomationProperties.Name="Фильтр по статусу карточки" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="4" Margin="0,0,10,0">
+                <StackPanel Width="105" Margin="0,0,10,6">
                     <TextBlock Text="Год / период" Style="{StaticResource FieldLabelStyle}" />
-                    <ui:TextBox Text="{Binding CatchYearText, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="2022" />
+                    <ui:TextBox Text="{Binding CatchYearText, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="2022"
+                                AutomationProperties.Name="Фильтр по году или периоду вылова" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Bottom">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,6">
                     <ui:Button Content="Открыть" Appearance="Primary" Click="OpenCard_Click" Margin="0,0,6,0" ToolTip="Открыть выбранную карточку (или двойной клик по строке)" />
+                    <ui:Button Content="На проверке"
+                               Command="{Binding FilterPendingReviewCommand}"
+                               Margin="0,0,6,0"
+                               ToolTip="Показать только карточки, ожидающие согласования">
+                        <ui:Button.Style>
+                            <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsHeadOfLab}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ui:Button.Style>
+                    </ui:Button>
                     <ui:Button Content="Сброс" Command="{Binding ResetFiltersCommand}" Margin="0,0,6,0" ToolTip="Сбросить все фильтры" />
                     <ui:Button Content="В Excel" Click="ExportExcel_Click" ToolTip="Экспортировать текущую таблицу в .xlsx" />
                 </StackPanel>
-            </Grid>
+            </WrapPanel>
         </Border>
 
         <Border Grid.Row="2" Style="{StaticResource CorporateCardStyle}" Padding="0">
-            <DataGrid ItemsSource="{Binding Results}"
-                      SelectedItem="{Binding SelectedItem}"
-                      MouseDoubleClick="ResultsGrid_MouseDoubleClick"
-                      AutoGenerateColumns="False"
-                      IsReadOnly="True"
-                      GridLinesVisibility="Horizontal"
-                      HeadersVisibility="Column"
-                      BorderThickness="0">
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="Название" Binding="{Binding Title}" Width="2*" />
-                    <DataGridTextColumn Header="Водоём" Binding="{Binding WaterBodyName}" Width="1.3*" />
-                    <DataGridTextColumn Header="Период" Binding="{Binding CatchPeriod}" Width="90" />
-                    <DataGridTextColumn Header="Виды рыб" Binding="{Binding FishSpeciesList}" Width="1.2*" />
-                    <DataGridTextColumn Header="Паразитофауна" Binding="{Binding ParasitesSummary}" Width="1.6*" />
-                    <DataGridTextColumn Header="Автор" Binding="{Binding AuthorName}" Width="1.1*" />
-                    <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="100" />
-                </DataGrid.Columns>
-            </DataGrid>
+            <Grid>
+                <DataGrid ItemsSource="{Binding Results}"
+                          SelectedItem="{Binding SelectedItem}"
+                          MouseDoubleClick="ResultsGrid_MouseDoubleClick"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          GridLinesVisibility="Horizontal"
+                          HeadersVisibility="Column"
+                          BorderThickness="0"
+                          AutomationProperties.Name="Таблица результатов поиска карточек НИР">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Название" Binding="{Binding Title}" Width="2*" />
+                        <DataGridTextColumn Header="Водоём" Binding="{Binding WaterBodyName}" Width="1.3*" />
+                        <DataGridTextColumn Header="Период" Binding="{Binding CatchPeriod}" Width="90" />
+                        <DataGridTextColumn Header="Виды рыб" Binding="{Binding FishSpeciesList}" Width="1.2*" />
+                        <DataGridTextColumn Header="Паразитофауна" Binding="{Binding ParasitesSummary}" Width="1.6*" />
+                        <DataGridTextColumn Header="Автор" Binding="{Binding AuthorName}" Width="1.1*" />
+                        <DataGridTextColumn Header="Статус" Binding="{Binding StatusDisplay}" Width="110" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <TextBlock Text="По заданным фильтрам карточки НИР не найдены. Измените условия или нажмите «Сброс»."
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           FontSize="13"
+                           Foreground="{StaticResource CorporateTextSecondaryBrush}"
+                           IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsEmpty}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
         </Border>
 
         <ui:InfoBar Grid.Row="3"

@@ -6,8 +6,8 @@
                  Icon="pack://application:,,,/Assets/vniro.ico"
                  Width="1366"
                  Height="768"
-                 MinWidth="1280"
-                 MinHeight="720"
+                 MinWidth="1024"
+                 MinHeight="640"
                  WindowStartupLocation="CenterScreen"
                  WindowBackdropType="None"
                  Background="{StaticResource CorporateBgBrush}">
@@ -38,6 +38,7 @@
                            Grid.Row="1"
                            PaneDisplayMode="Left"
                            OpenPaneLength="230"
+                           IsBackButtonVisible="Collapsed"
                            MenuItemsSource="{Binding ViewModel.MenuItems}"
                            FooterMenuItemsSource="{Binding ViewModel.FooterMenuItems}" />
 

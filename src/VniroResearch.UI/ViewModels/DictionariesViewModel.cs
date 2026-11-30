@@ -108,7 +108,7 @@ public partial class DictionariesViewModel(DictionaryService dictionaryService) 
     [RelayCommand]
     public async Task DeleteFishAsync()
     {
-        if (SelectedFish is null) return;
+        if (SelectedFish is null || !ConfirmDelete($"Удалить вид рыбы «{SelectedFish.CommonName}»?")) return;
         await dictionaryService.DeleteFishSpeciesAsync(SelectedFish);
         SelectedFish = null;
         NewFishName = string.Empty;
@@ -153,7 +153,7 @@ public partial class DictionariesViewModel(DictionaryService dictionaryService) 
     [RelayCommand]
     public async Task DeleteParasiteAsync()
     {
-        if (SelectedParasite is null) return;
+        if (SelectedParasite is null || !ConfirmDelete($"Удалить паразита «{SelectedParasite.Name}»?")) return;
         await dictionaryService.DeleteParasiteAsync(SelectedParasite);
         SelectedParasite = null;
         NewParasiteName = string.Empty;
@@ -209,12 +209,25 @@ public partial class DictionariesViewModel(DictionaryService dictionaryService) 
     [RelayCommand]
     public async Task DeleteWaterBodyAsync()
     {
-        if (SelectedWaterBody is null) return;
+        if (SelectedWaterBody is null || !ConfirmDelete($"Удалить водоём «{SelectedWaterBody.Name}»?")) return;
         await dictionaryService.DeleteWaterBodyAsync(SelectedWaterBody);
         SelectedWaterBody = null;
         NewWaterBodyName = string.Empty;
         await LoadAsync();
         SetStatus("Водоём удалён.", false);
+    }
+
+    private static bool ConfirmDelete(string message)
+    {
+        if (System.Windows.Application.Current?.MainWindow is not { } owner)
+            return true;
+
+        return System.Windows.MessageBox.Show(
+            owner,
+            message,
+            "Подтверждение удаления",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.Yes;
     }
 
     private void SetStatus(string msg, bool isError)

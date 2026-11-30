@@ -16,7 +16,8 @@ public partial class SearchViewModel(
     SearchAndAnalyticsService searchService,
     DictionaryService dictionaryService,
     IExcelExportService excelExportService,
-    ISelectedCardContext? selectedCardContext = null) : ObservableObject
+    ISelectedCardContext? selectedCardContext = null,
+    ICurrentUserService? currentUserService = null) : ObservableObject
 {
     private CancellationTokenSource? _debounceCts;
     private bool _suppressAutoSearch;
@@ -31,6 +32,9 @@ public partial class SearchViewModel(
     [ObservableProperty] private bool _hasStatus;
     [ObservableProperty] private bool _isError;
     [ObservableProperty] private bool _isBusy;
+
+    public bool IsEmpty => Results.Count == 0;
+    public bool IsHeadOfLab => currentUserService?.CurrentUser?.Role is UserRoleCode.HeadOfLab or UserRoleCode.Admin;
 
     public ObservableCollection<ResearchSearchItemDto> Results { get; } = [];
     public ObservableCollection<WaterBody> WaterBodies { get; } = [];
@@ -129,6 +133,7 @@ public partial class SearchViewModel(
                 IsError = false;
                 HasStatus = true;
                 StatusMessage = $"Найдено записей: {Results.Count}";
+                OnPropertyChanged(nameof(IsEmpty));
             }
 
             if (System.Windows.Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
@@ -146,6 +151,12 @@ public partial class SearchViewModel(
         {
             IsBusy = false;
         }
+    }
+
+    [RelayCommand]
+    private void FilterPendingReview()
+    {
+        SelectedStatusOption = StatusOptions.FirstOrDefault(s => s.Value == ResearchStatus.InReview);
     }
 
     [RelayCommand]

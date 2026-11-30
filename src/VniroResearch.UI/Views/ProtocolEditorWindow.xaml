@@ -5,7 +5,9 @@
                  Title="Интерактивный редактор протокола исследований"
                  Icon="pack://application:,,,/Assets/vniro.ico"
                  Width="1120"
-                 Height="720"
+                 Height="680"
+                 MinWidth="920"
+                 MinHeight="600"
                  WindowStartupLocation="CenterOwner"
                  WindowBackdropType="None"
                  Background="{StaticResource CorporateBgBrush}">
@@ -19,105 +21,132 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Левая панель: Редактируемые поля -->
-        <ScrollViewer Grid.Row="0" Grid.Column="0" Margin="0,0,12,0" VerticalScrollBarVisibility="Auto">
-            <StackPanel>
-                <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
+        <!-- Левая панель: 3 вкладки вместо длинного скролла -->
+        <TabControl Grid.Row="0" Grid.Column="0" Margin="0,0,12,0">
+            <TabItem Header="Реквизиты и текст">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,8,4,0">
                     <StackPanel>
-                        <TextBlock Text="Шапка и реквизиты документа" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="140" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="Номер протокола (опционально)" Style="{StaticResource FieldLabelStyle}" />
-                                <ui:TextBox Text="{Binding DocumentNumber, UpdateSourceTrigger=PropertyChanged}" />
+                        <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Шапка и реквизиты документа" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="140" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Номер протокола (опционально)" Style="{StaticResource FieldLabelStyle}" />
+                                        <ui:TextBox Text="{Binding DocumentNumber, UpdateSourceTrigger=PropertyChanged}"
+                                                    AutomationProperties.Name="Номер протокола" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Дата (дд.мм.гггг)" Style="{StaticResource FieldLabelStyle}" />
+                                        <ui:TextBox Text="{Binding DocumentDateText, UpdateSourceTrigger=PropertyChanged}"
+                                                    AutomationProperties.Name="Дата протокола" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="Полное наименование учреждения (шапка)" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding InstitutionFullName, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="56" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Полное наименование учреждения" />
+
+                                <TextBlock Text="Филиал / организация" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding OrganizationName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Филиал или организация" />
+
+                                <TextBlock Text="Лаборатория" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding DepartmentName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Лаборатория" />
+
+                                <TextBlock Text="Адрес в шапке" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding OrganizationAddress, UpdateSourceTrigger=PropertyChanged}"
+                                            AutomationProperties.Name="Адрес организации" />
                             </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Дата (дд.мм.гггг)" Style="{StaticResource FieldLabelStyle}" />
-                                <ui:TextBox Text="{Binding DocumentDateText, UpdateSourceTrigger=PropertyChanged}" />
+                        </Border>
+
+                        <Border Style="{StaticResource CorporateCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="Сведения об отборе и анализе" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                                <TextBlock Text="Место отбора материала" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding SamplingPlace, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Место отбора материала" />
+
+                                <TextBlock Text="Дата отбора проб" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding SamplingDatesText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Дата отбора проб" />
+
+                                <TextBlock Text="Методы исследования" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding MethodsText, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="46" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Методы исследования" />
+
+                                <TextBlock Text="Материал для исследования" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding ResearchMaterialText, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="46" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Материал для исследования" />
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Количество исследованных рыб" Style="{StaticResource FieldLabelStyle}" />
+                                        <ui:TextBox Text="{Binding ExaminedCountText, UpdateSourceTrigger=PropertyChanged}"
+                                                    AutomationProperties.Name="Количество исследованных рыб" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Дата анализа" Style="{StaticResource FieldLabelStyle}" />
+                                        <ui:TextBox Text="{Binding AnalysisDatesText, UpdateSourceTrigger=PropertyChanged}"
+                                                    AutomationProperties.Name="Дата анализа" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="Результаты: Клинический анализ" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding ClinicalSummary, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="64" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Клинический анализ" />
+
+                                <TextBlock Text="Результаты: Паразитологический анализ" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding ParasitologySummary, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="52" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Паразитологический анализ" />
+
+                                <TextBlock Text="Заключение" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding Conclusion, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="64" TextWrapping="Wrap"
+                                            AutomationProperties.Name="Заключение" />
                             </StackPanel>
-                        </Grid>
-
-                        <TextBlock Text="Полное наименование учреждения (шапка)" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding InstitutionFullName, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Филиал / организация" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding OrganizationName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Лаборатория" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding DepartmentName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Адрес в шапке" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding OrganizationAddress, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4" />
+                        </Border>
                     </StackPanel>
-                </Border>
+                </ScrollViewer>
+            </TabItem>
 
-                <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
-                    <StackPanel>
-                        <TextBlock Text="Сведения об отборе и анализе" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
-                        <TextBlock Text="Место отбора материала" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding SamplingPlace, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+            <TabItem Header="Таблица результатов">
+                <Border Style="{StaticResource CorporateCardStyle}" Margin="0,8,0,0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock Text="Таблица результатов (можно менять строки и ячейки)" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                            <TextBlock Text="Заголовок таблицы" Style="{StaticResource FieldLabelStyle}" />
+                            <ui:TextBox Text="{Binding TableCaption, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                        AutomationProperties.Name="Заголовок таблицы" />
 
-                        <TextBlock Text="Дата отбора проб" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding SamplingDatesText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Методы исследования" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding MethodsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="46" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Материал для исследования" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding ResearchMaterialText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="46" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="Количество исследованных рыб" Style="{StaticResource FieldLabelStyle}" />
-                                <ui:TextBox Text="{Binding ExaminedCountText, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Дата анализа" Style="{StaticResource FieldLabelStyle}" />
-                                <ui:TextBox Text="{Binding AnalysisDatesText, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                        </Grid>
-
-                        <TextBlock Text="Результаты: Клинический анализ" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding ClinicalSummary, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="70" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Результаты: Паразитологический анализ" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding ParasitologySummary, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Заключение" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding Conclusion, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="70" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Примечания и правки (дополнительные пометки в протокол)" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding AdditionalNotes, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="64" TextWrapping="Wrap" />
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
-                    <StackPanel>
-                        <TextBlock Text="Таблица результатов (можно менять строки и ячейки)" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
-                        <TextBlock Text="Заголовок таблицы" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding TableCaption, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
-
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <ui:Button Content="+ Добавить строку" Command="{Binding AddRowCommand}" Margin="0,0,6,0" />
-                            <ui:Button Content="Удалить строку" Command="{Binding DeleteSelectedRowCommand}" Margin="0,0,6,0" />
-                            <ui:Button Content="▲ Вверх" Command="{Binding MoveRowUpCommand}" Margin="0,0,6,0" />
-                            <ui:Button Content="▼ Вниз" Command="{Binding MoveRowDownCommand}" />
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <ui:Button Content="+ Добавить строку" Command="{Binding AddRowCommand}" Margin="0,0,6,4" />
+                                <ui:Button Content="Удалить строку" Command="{Binding DeleteSelectedRowCommand}" Margin="0,0,6,4" />
+                                <ui:Button Content="▲ Вверх" Command="{Binding MoveRowUpCommand}" Margin="0,0,6,4" />
+                                <ui:Button Content="▼ Вниз" Command="{Binding MoveRowDownCommand}" Margin="0,0,0,4" />
+                            </WrapPanel>
                         </StackPanel>
 
                         <DataGrid ItemsSource="{Binding Rows}"
                                   SelectedItem="{Binding SelectedRow}"
                                   AutoGenerateColumns="False"
                                   CanUserAddRows="True"
-                                  Height="170">
+                                  AutomationProperties.Name="Таблица результатов заражённости рыб">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Дата группы" Binding="{Binding GroupDate, UpdateSourceTrigger=PropertyChanged}" Width="85" />
                                 <DataGridTextColumn Header="Вид рыбы" Binding="{Binding FishSpecies, UpdateSourceTrigger=PropertyChanged}" Width="*" />
@@ -128,52 +157,77 @@
                                 <DataGridTextColumn Header="АИ" Binding="{Binding Amplitude, UpdateSourceTrigger=PropertyChanged}" Width="60" />
                             </DataGrid.Columns>
                         </DataGrid>
-                    </StackPanel>
+                    </DockPanel>
                 </Border>
+            </TabItem>
 
-                <Border Style="{StaticResource CorporateCardStyle}">
+            <TabItem Header="Правки и подпись">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,8,4,0">
                     <StackPanel>
-                        <TextBlock Text="Литература, оборудование и подпись" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
-                        <TextBlock Text="Литература" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding LiteratureText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Используемое оборудование" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding EquipmentText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <TextBlock Text="Должность исполнителя (подпись)" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding ExecutorTitle, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" Margin="0,0,0,8" />
-
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="ФИО исполнителя" Style="{StaticResource FieldLabelStyle}" />
-                                <ui:TextBox Text="{Binding ExecutorName, UpdateSourceTrigger=PropertyChanged}" />
+                        <Border Style="{StaticResource CorporateCardStyle}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Дополнительные правки и пометки" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                                <TextBlock Text="Примечания и правки (добавляются в протокол отдельным разделом)" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding AdditionalNotes, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="90" TextWrapping="Wrap"
+                                            AutomationProperties.Name="Примечания и правки" />
                             </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Экземпляров" Style="{StaticResource FieldLabelStyle}" />
-                                <ui:TextBox Text="{Binding CopiesCountText, UpdateSourceTrigger=PropertyChanged}" />
+                        </Border>
+
+                        <Border Style="{StaticResource CorporateCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="Литература, оборудование и подпись" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
+                                <TextBlock Text="Литература" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding LiteratureText, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="56" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Литература" />
+
+                                <TextBlock Text="Используемое оборудование" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding EquipmentText, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="64" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Используемое оборудование" />
+
+                                <TextBlock Text="Должность исполнителя (подпись)" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox Text="{Binding ExecutorTitle, UpdateSourceTrigger=PropertyChanged}"
+                                            AcceptsReturn="True" MinHeight="56" TextWrapping="Wrap" Margin="0,0,0,8"
+                                            AutomationProperties.Name="Должность исполнителя" />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="ФИО исполнителя" Style="{StaticResource FieldLabelStyle}" />
+                                        <ui:TextBox Text="{Binding ExecutorName, UpdateSourceTrigger=PropertyChanged}"
+                                                    AutomationProperties.Name="ФИО исполнителя" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Экземпляров" Style="{StaticResource FieldLabelStyle}" />
+                                        <ui:TextBox Text="{Binding CopiesCountText, UpdateSourceTrigger=PropertyChanged}"
+                                                    AutomationProperties.Name="Количество экземпляров" />
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
-                        </Grid>
+                        </Border>
                     </StackPanel>
-                </Border>
-            </StackPanel>
-        </ScrollViewer>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
 
         <!-- Правая панель: Живой предпросмотр -->
         <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource CorporateCardStyle}">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="Предпросмотр текста протокола" Style="{StaticResource SectionHeaderStyle}" FontSize="15" />
-                <TextBox Text="{Binding LivePreviewText, Mode=OneWay}"
-                         IsReadOnly="True"
-                         TextWrapping="Wrap"
-                         VerticalScrollBarVisibility="Auto"
-                         FontFamily="Consolas"
-                         FontSize="12"
-                         Background="#FAFAFA" />
+                <ui:TextBox Text="{Binding LivePreviewText, Mode=OneWay}"
+                            IsReadOnly="True"
+                            TextWrapping="Wrap"
+                            VerticalScrollBarVisibility="Auto"
+                            FontFamily="Segoe UI"
+                            FontSize="12"
+                            Background="{StaticResource CorporatePreviewBgBrush}"
+                            AutomationProperties.Name="Предпросмотр текста протокола" />
             </DockPanel>
         </Border>
 

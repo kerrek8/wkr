@@ -13,7 +13,7 @@
                            Style="{StaticResource SectionHeaderStyle}"
                            Margin="0" />
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Border Background="#E2E8F0" CornerRadius="4" Padding="10,4" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <Border Background="{StaticResource CorporateBadgeBgBrush}" CornerRadius="4" Padding="10,4" Margin="0,0,10,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding StatusDisplay, StringFormat='Статус: {0}'}" FontWeight="SemiBold" Foreground="{StaticResource CorporateTextPrimaryBrush}" />
                     </Border>
                     <ui:Button Content="Новая карточка" Command="{Binding NewCardCommand}" ToolTip="Очистить форму для создания нового исследования" />
@@ -43,37 +43,53 @@
 
                     <StackPanel Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,12,12">
                         <TextBlock Text="Название исследования" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Например: Ихтиопатологический мониторинг УНП Волково" />
+                        <ui:TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}"
+                                    PlaceholderText="Например: Ихтиопатологический мониторинг УНП Волково"
+                                    AutomationProperties.Name="Название исследования" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,12">
                         <TextBlock Text="Период вылова (строка)" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding CatchPeriodText}" PlaceholderText="Напр. 05.2022" />
+                        <ui:TextBox Text="{Binding CatchPeriodText}"
+                                    PlaceholderText="Напр. 05.2022"
+                                    AutomationProperties.Name="Период вылова" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,12">
                         <TextBlock Text="Тип исследования" Style="{StaticResource FieldLabelStyle}" />
-                        <ComboBox ItemsSource="{Binding ResearchTypes}" SelectedItem="{Binding SelectedResearchType}" DisplayMemberPath="Name" />
+                        <ComboBox ItemsSource="{Binding ResearchTypes}"
+                                  SelectedItem="{Binding SelectedResearchType}"
+                                  DisplayMemberPath="Name"
+                                  AutomationProperties.Name="Тип исследования" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,12,12">
                         <TextBlock Text="Водоём / участок" Style="{StaticResource FieldLabelStyle}" />
-                        <ComboBox ItemsSource="{Binding WaterBodies}" SelectedItem="{Binding SelectedWaterBody}" DisplayMemberPath="Name" />
+                        <ComboBox ItemsSource="{Binding WaterBodies}"
+                                  SelectedItem="{Binding SelectedWaterBody}"
+                                  DisplayMemberPath="Name"
+                                  AutomationProperties.Name="Водоём или участок" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
                         <TextBlock Text="Вид рыбы" Style="{StaticResource FieldLabelStyle}" />
-                        <ComboBox ItemsSource="{Binding FishSpeciesList}" SelectedItem="{Binding SelectedFishSpecies}" DisplayMemberPath="CommonName" />
+                        <ComboBox ItemsSource="{Binding FishSpeciesList}"
+                                  SelectedItem="{Binding SelectedFishSpecies}"
+                                  DisplayMemberPath="CommonName"
+                                  AutomationProperties.Name="Вид рыбы" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,12,0">
                         <TextBlock Text="Кол-во вскрытых рыб (экз.)" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox Text="{Binding ExaminedCount}" />
+                        <ui:TextBox Text="{Binding ExaminedCount}" AutomationProperties.Name="Количество вскрытых рыб" />
                     </StackPanel>
 
                     <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,12,0">
                         <TextBlock Text="Обнаруженный паразит" Style="{StaticResource FieldLabelStyle}" />
-                        <ComboBox ItemsSource="{Binding Parasites}" SelectedItem="{Binding SelectedParasite}" DisplayMemberPath="Name" />
+                        <ComboBox ItemsSource="{Binding Parasites}"
+                                  SelectedItem="{Binding SelectedParasite}"
+                                  DisplayMemberPath="Name"
+                                  AutomationProperties.Name="Обнаруженный паразит" />
                     </StackPanel>
 
                     <Grid Grid.Row="2" Grid.Column="2">
@@ -83,11 +99,15 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,6,0">
                             <TextBlock Text="ЭИ (%)" Style="{StaticResource FieldLabelStyle}" />
-                            <ui:TextBox Text="{Binding ExtensityPercent, TargetNullValue=''}" PlaceholderText="50.0" />
+                            <ui:TextBox Text="{Binding ExtensityPercent, TargetNullValue=''}"
+                                        PlaceholderText="50.0"
+                                        AutomationProperties.Name="Экстенсивность инвазии в процентах" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Margin="6,0,0,0">
                             <TextBlock Text="ИИ (экз.)" Style="{StaticResource FieldLabelStyle}" />
-                            <ui:TextBox Text="{Binding IntensityMean, TargetNullValue=''}" PlaceholderText="3.0" />
+                            <ui:TextBox Text="{Binding IntensityMean, TargetNullValue=''}"
+                                        PlaceholderText="3.0"
+                                        AutomationProperties.Name="Интенсивность инвазии в экземплярах" />
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -101,11 +121,19 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Margin="0,0,12,0">
                         <TextBlock Text="Клинический анализ" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding ClinicalSummary}" AcceptsReturn="True" Height="80" TextWrapping="Wrap" />
+                        <ui:TextBox Text="{Binding ClinicalSummary, UpdateSourceTrigger=PropertyChanged}"
+                                    AcceptsReturn="True"
+                                    MinHeight="80"
+                                    TextWrapping="Wrap"
+                                    AutomationProperties.Name="Клинический анализ" />
                     </StackPanel>
                     <StackPanel Grid.Column="1">
                         <TextBlock Text="Заключение" Style="{StaticResource FieldLabelStyle}" />
-                        <TextBox Text="{Binding Conclusion}" AcceptsReturn="True" Height="80" TextWrapping="Wrap" />
+                        <ui:TextBox Text="{Binding Conclusion, UpdateSourceTrigger=PropertyChanged}"
+                                    AcceptsReturn="True"
+                                    MinHeight="80"
+                                    TextWrapping="Wrap"
+                                    AutomationProperties.Name="Заключение" />
                     </StackPanel>
                 </Grid>
             </Border>
