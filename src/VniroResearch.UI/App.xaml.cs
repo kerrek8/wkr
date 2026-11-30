@@ -53,8 +53,8 @@ public partial class App : System.Windows.Application
                 services.AddTransient<LoginViewModel>();
                 services.AddTransient<LoginWindow>();
 
-                services.AddSingleton<MainWindowViewModel>();
-                services.AddSingleton<MainWindow>();
+                services.AddTransient<MainWindowViewModel>();
+                services.AddTransient<MainWindow>();
 
                 services.AddTransient<SearchViewModel>();
                 services.AddTransient<SearchPage>();
@@ -91,19 +91,37 @@ public partial class App : System.Windows.Application
             Log.Error(ex, "Ошибка применения миграций PostgreSQL при старте.");
         }
 
-        var loginWindow = _host.Services.GetRequiredService<LoginWindow>();
-        var loginOk = loginWindow.ShowDialog() == true;
+        await RunSessionLoopAsync();
+    }
 
-        if (!loginOk)
+    private async Task RunSessionLoopAsync()
+    {
+        if (_host is null) return;
+
+        while (true)
         {
-            Shutdown();
-            return;
-        }
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var loginWindow = _host.Services.GetRequiredService<LoginWindow>();
+            if (loginWindow.ShowDialog() != true)
+            {
+                Shutdown();
+                return;
+            }
 
-        var mainWindow = _host.Services.GetRequiredService<MainWindow>();
-        MainWindow = mainWindow;
-        ShutdownMode = ShutdownMode.OnMainWindowClose;
-        mainWindow.Show();
+            var mainWindow = _host.Services.GetRequiredService<MainWindow>();
+            var tcs = new TaskCompletionSource();
+            mainWindow.Closed += (_, _) => tcs.TrySetResult();
+            MainWindow = mainWindow;
+            mainWindow.Show();
+
+            await tcs.Task;
+
+            if (!mainWindow.IsLoggingOut)
+            {
+                Shutdown();
+                return;
+            }
+        }
     }
 
     protected override async void OnExit(ExitEventArgs e)

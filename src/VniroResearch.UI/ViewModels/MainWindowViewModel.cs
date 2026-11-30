@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using VniroResearch.Application.Interfaces;
+using VniroResearch.Application.Services;
 using VniroResearch.Domain.Enums;
 using VniroResearch.UI.Views.Pages;
 using Wpf.Ui.Controls;
@@ -9,6 +11,8 @@ namespace VniroResearch.UI.ViewModels;
 
 public partial class MainWindowViewModel : ObservableObject
 {
+    private readonly AuthService _authService;
+
     [ObservableProperty]
     private string _applicationTitle = "ИС ВНИРО — Учёт научно-исследовательских работ";
 
@@ -18,8 +22,11 @@ public partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<object> MenuItems { get; } = [];
     public ObservableCollection<object> FooterMenuItems { get; } = [];
 
-    public MainWindowViewModel(ICurrentUserService currentUserService)
+    public event Action? LogoutRequested;
+
+    public MainWindowViewModel(ICurrentUserService currentUserService, AuthService authService)
     {
+        _authService = authService;
         var user = currentUserService.CurrentUser;
         CurrentUserDisplay = user is null
             ? "Гость"
@@ -65,5 +72,12 @@ public partial class MainWindowViewModel : ObservableObject
                 TargetPageType = typeof(AdminPage)
             });
         }
+    }
+
+    [RelayCommand]
+    private async Task LogoutAsync()
+    {
+        await _authService.LogoutAsync();
+        LogoutRequested?.Invoke();
     }
 }
