@@ -1,6 +1,6 @@
-# User-specified ignore
-docs/
-
+# Project documentation is versioned; source/user files remain local inputs.
+docs/user/
+.codegraph/
 # Operating System Files
 Thumbs.db
 Thumbs.db:encryptable
