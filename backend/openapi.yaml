@@ -84,26 +84,108 @@ paths:
     get: { security: [{ sessionCookie: [] }], summary: Справочники формы карточки, responses: { '200': { description: Справочники } } }
   /research-cards/:
     get: { security: [{ sessionCookie: [] }], summary: Реестр карточек, responses: { '200': { description: Страница реестра } } }
-    post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '201': { description: Карточка создана } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '200': { description: Карточка создана } } }
   /research-cards/{cardID}/:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer } }]
     get: { security: [{ sessionCookie: [] }], summary: Карточка и пробы, responses: { '200': { description: Карточка } } }
     patch: { security: [{ sessionCookie: [] }], summary: Изменить черновик, responses: { '200': { description: Карточка изменена } } }
   /research-cards/{cardID}/submit:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Отправить на проверку, responses: { '200': { description: Выполнено } } }
   /research-cards/{cardID}/return:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Вернуть с обязательным комментарием, responses: { '200': { description: Выполнено } } }
   /research-cards/{cardID}/approve:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Утвердить, responses: { '200': { description: Выполнено } } }
   /research-cards/{cardID}/archive:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Архивировать, responses: { '200': { description: Выполнено } } }
   /research-cards/{cardID}/revision:
-    post: { security: [{ sessionCookie: [] }], summary: Создать новую ревизию, responses: { '201': { description: Ревизия создана } } }
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    post: { security: [{ sessionCookie: [] }], summary: Создать новую ревизию, responses: { '200': { description: Ревизия создана } } }
+  /research-cards/{cardID}/methods:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Добавить метод к черновику
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, additionalProperties: false, required: [method_id], properties: { method_id: { type: integer, minimum: 1 }, note: { type: string } } } }
+      responses:
+        '201': { description: Метод добавлен }
+        '400': { description: Некорректный метод или идентификатор }
+        '401': { description: Требуется авторизация }
+        '409': { description: Карточка недоступна для изменения }
   /research-cards/{cardID}/samples:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Добавить пробу, responses: { '201': { description: Проба создана } } }
+  /research-cards/{cardID}/samples/{sampleID}:
+    parameters:
+      - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: sampleID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    patch:
+      security: [{ sessionCookie: [] }]
+      summary: Изменить пробу черновика
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                fish_age: { type: string, maxLength: 50 }
+                sanitary_status_id: { type: integer, minimum: 1 }
+                examined_count: { type: integer, minimum: 0 }
+                sample_weight_or_size: { type: string }
+                parasites_in_muscles_absent: { type: boolean }
+                note: { type: string }
+      responses:
+        '200': { description: Карточка с изменённой пробой }
+        '400': { description: Некорректные данные или пустое изменение }
+        '401': { description: Требуется авторизация }
+        '404': { description: Проба не найдена }
+        '409': { description: Проба недоступна для изменения }
+  /research-cards/{cardID}/samples/{sampleID}/parasitology:
+    parameters:
+      - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: sampleID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Добавить паразитологическую находку
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [parasite_id]
+              properties:
+                parasite_id: { type: integer, minimum: 1 }
+                localization_id: { type: integer }
+                infected_count: { type: integer, minimum: 0 }
+                extensity_percent: { type: number, minimum: 0, maximum: 100 }
+                intensity_mean: { type: number, minimum: 0 }
+                amplitude_min: { type: integer, minimum: 0 }
+                amplitude_max: { type: integer, minimum: 0 }
+                abundance_index: { type: number, minimum: 0 }
+                average_number: { type: number, minimum: 0 }
+      responses:
+        '201': { description: Находка создана }
+        '400': { description: Некорректная находка или идентификатор }
+        '401': { description: Требуется авторизация }
+        '404': { description: Проба не найдена }
+        '409': { description: Проба недоступна для изменения }
   /research-cards/{cardID}/samples/{sampleID}/measurements:
+    parameters:
+      - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: sampleID, in: path, required: true, schema: { type: integer, minimum: 1 } }
     post: { security: [{ sessionCookie: [] }], summary: Добавить измерение, responses: { '201': { description: Измерение создано } } }
   /research-cards/{cardID}/attachments:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Загрузить вложение, responses: { '201': { description: Вложение сохранено } } }
   /research-cards/{cardID}/attachments/{attachmentID}/process:
     parameters:
@@ -119,12 +201,15 @@ paths:
         '415': { description: unsupported_text_source — изображение или PDF без текстового слоя }
         '503': { description: AI недоступен; предыдущий индекс сохранён }
   /research-cards/{cardID}/documents:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан } } }
   /research-cards/export.csv:
     get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в CSV, responses: { '200': { description: CSV } } }
   /attachments/{attachmentID}:
+    parameters: [{ name: attachmentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Скачать вложение, responses: { '200': { description: Файл } } }
   /documents/{documentID}:
+    parameters: [{ name: documentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX } } }
   /templates:
     get: { security: [{ sessionCookie: [] }], summary: Список шаблонов, responses: { '200': { description: Шаблоны } } }
@@ -132,6 +217,7 @@ paths:
   /imports:
     post: { security: [{ sessionCookie: [] }], summary: Запустить пакетный импорт, responses: { '202': { description: Пакет создан } } }
   /imports/{batchID}:
+    parameters: [{ name: batchID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус } } }
   /summaries:
     get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, responses: { '200': { description: Сводка } } }
