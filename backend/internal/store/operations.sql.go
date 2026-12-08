@@ -61,17 +61,23 @@ func (q *Queries) CreateImportBatch(ctx context.Context, arg CreateImportBatchPa
 
 const createImportError = `-- name: CreateImportError :exec
 INSERT INTO import_errors (import_file_id,error_code,message,document_path,details)
-VALUES ($1,'parse_error',$2,'word/document.xml',$3)
+VALUES ($1,$2,$3,'word/document.xml',$4)
 `
 
 type CreateImportErrorParams struct {
 	ImportFileID int64  `json:"import_file_id"`
+	ErrorCode    string `json:"error_code"`
 	Message      string `json:"message"`
 	Details      []byte `json:"details"`
 }
 
 func (q *Queries) CreateImportError(ctx context.Context, arg CreateImportErrorParams) error {
-	_, err := q.db.Exec(ctx, createImportError, arg.ImportFileID, arg.Message, arg.Details)
+	_, err := q.db.Exec(ctx, createImportError,
+		arg.ImportFileID,
+		arg.ErrorCode,
+		arg.Message,
+		arg.Details,
+	)
 	return err
 }
 
@@ -252,17 +258,6 @@ type FinishImportBatchParams struct {
 func (q *Queries) FinishImportBatch(ctx context.Context, arg FinishImportBatchParams) error {
 	_, err := q.db.Exec(ctx, finishImportBatch, arg.ID, arg.Status, arg.Summary)
 	return err
-}
-
-const firstFishSpecies = `-- name: FirstFishSpecies :one
-SELECT id FROM fish_species ORDER BY id LIMIT 1
-`
-
-func (q *Queries) FirstFishSpecies(ctx context.Context) (int32, error) {
-	row := q.db.QueryRow(ctx, firstFishSpecies)
-	var id int32
-	err := row.Scan(&id)
-	return id, err
 }
 
 const getActiveTemplate = `-- name: GetActiveTemplate :one

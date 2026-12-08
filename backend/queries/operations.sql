@@ -67,7 +67,7 @@ UPDATE import_files SET status='error',error_count=1,result=$2 WHERE id=$1;
 
 -- name: CreateImportError :exec
 INSERT INTO import_errors (import_file_id,error_code,message,document_path,details)
-VALUES ($1,'parse_error',$2,'word/document.xml',$3);
+VALUES ($1,$2,$3,'word/document.xml',$4);
 
 -- name: MarkValidatedImportFile :exec
 UPDATE import_files SET status='created',result=$2 WHERE id=$1;
@@ -78,9 +78,6 @@ VALUES ($1,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM w
 
 -- name: FindFishSpecies :one
 SELECT id FROM fish_species WHERE lower(code)=lower($1) OR lower(common_name)=lower($1) ORDER BY id LIMIT 1;
-
--- name: FirstFishSpecies :one
-SELECT id FROM fish_species ORDER BY id LIMIT 1;
 
 -- name: CreateImportedSample :one
 INSERT INTO fish_samples (research_card_id,fish_species_id,fish_age,examined_count,sample_weight_or_size,note)

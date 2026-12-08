@@ -41,7 +41,6 @@ type Querier interface {
 	FailAIRequest(ctx context.Context, arg FailAIRequestParams) error
 	FindFishSpecies(ctx context.Context, lower string) (int32, error)
 	FinishImportBatch(ctx context.Context, arg FinishImportBatchParams) error
-	FirstFishSpecies(ctx context.Context) (int32, error)
 	GetActiveAIPromptVersion(ctx context.Context, operationType string) (GetActiveAIPromptVersionRow, error)
 	GetActiveTemplate(ctx context.Context, templateType string) (GetActiveTemplateRow, error)
 	GetCardJSON(ctx context.Context, id int32) ([]byte, error)

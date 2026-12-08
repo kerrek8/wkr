@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vniro/web-mvp/backend/internal/store"
@@ -556,7 +558,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		if parseErr != nil {
 			result, _ := json.Marshal(map[string]string{"code": "parse_error", "message": parseErr.Error()})
 			_ = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result})
-			_ = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, Message: parseErr.Error(), Details: result})
+			_ = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "parse_error", Message: parseErr.Error(), Details: result})
 			_ = tx.Commit(r.Context())
 			failed++
 			continue
@@ -569,6 +571,39 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			err = txStore.MarkValidatedImportFile(r.Context(), store.MarkValidatedImportFileParams{ID: fileID, Result: result})
 			validated++
 		} else {
+			hasSample := data["sample.fish_species"] != "" || data["sample.fish_age"] != "" || data["sample.examined_count"] != "" || data["sample.sample_weight_or_size"] != "" || data["sample.note"] != ""
+			var speciesID int32
+			var examined int64
+			var validationErr error
+			if hasSample {
+				speciesID, err = txStore.FindFishSpecies(r.Context(), data["sample.fish_species"])
+				if errors.Is(err, pgx.ErrNoRows) {
+					validationErr = fmt.Errorf("неизвестный вид рыбы: %s", data["sample.fish_species"])
+				} else if err != nil {
+					_ = tx.Rollback(r.Context())
+					failed++
+					continue
+				}
+				if data["sample.examined_count"] != "" {
+					examined, err = strconv.ParseInt(data["sample.examined_count"], 10, 32)
+					if err != nil || examined < 0 {
+						validationErr = fmt.Errorf("некорректное количество исследованных рыб: %s", data["sample.examined_count"])
+					}
+				}
+			}
+			if validationErr != nil {
+				result, _ := json.Marshal(map[string]string{"code": "validation_error", "message": validationErr.Error()})
+				if err = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result}); err == nil {
+					err = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "validation_error", Message: validationErr.Error(), Details: result})
+				}
+				if err != nil {
+					_ = tx.Rollback(r.Context())
+				} else {
+					_ = tx.Commit(r.Context())
+				}
+				failed++
+				continue
+			}
 			cardTitle := data["card.title"]
 			if cardTitle == "" {
 				cardTitle = data["title"]
@@ -583,22 +618,10 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				Column7: data["analysis_date_start"], Column8: data["analysis_date_end"], Column9: data["conclusion"],
 			})
 			err = cardErr
-			if err == nil && (data["sample.fish_species"] != "" || data["sample.fish_age"] != "" || data["sample.examined_count"] != "" || data["sample.sample_weight_or_size"] != "" || data["sample.note"] != "") {
-				speciesID, speciesErr := txStore.FindFishSpecies(r.Context(), data["sample.fish_species"])
-				if speciesErr != nil {
-					speciesID, speciesErr = txStore.FirstFishSpecies(r.Context())
-				}
-				examined := 0
-				if data["sample.examined_count"] != "" {
-					examined, _ = strconv.Atoi(data["sample.examined_count"])
-				}
-				if speciesErr != nil || examined < 0 {
-					err = fmt.Errorf("не удалось определить вид рыбы для пробы")
-				} else {
-					sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{ResearchCardID: cardID, FishSpeciesID: speciesID, Column3: data["sample.fish_age"], ExaminedCount: int32(examined), Column5: data["sample.sample_weight_or_size"], Column6: data["sample.note"]})
-					err = sampleErr
-					resultData["sample_id"] = sampleID
-				}
+			if err == nil && hasSample {
+				sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{ResearchCardID: cardID, FishSpeciesID: speciesID, Column3: data["sample.fish_age"], ExaminedCount: int32(examined), Column5: data["sample.sample_weight_or_size"], Column6: data["sample.note"]})
+				err = sampleErr
+				resultData["sample_id"] = sampleID
 			}
 			if err == nil {
 				resultData["card_id"] = cardID
