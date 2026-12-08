@@ -1,0 +1,86 @@
+x-ai-runtime: &ai-runtime
+  LLM_MODEL: ${LLM_MODEL:-default}
+  LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
+  NER_MODEL: ${NER_MODEL:-Davlan/xlm-roberta-base-ner-hrl}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+  EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
+  AI_DEVICE: ${AI_DEVICE:-cpu}
+  HF_HOME: ${HF_HOME:-/models/huggingface}
+  AI_MAX_CHUNKS: ${AI_MAX_CHUNKS:-64}
+  AI_MAX_TEXT_BYTES: ${AI_MAX_TEXT_BYTES:-1048576}
+
+services:
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8082}:80"
+    depends_on:
+      api:
+        condition: service_started
+
+  migrate:
+    image: migrate/migrate:v4.18.2
+    command: ["-path=/migrations", "-database=${DATABASE_URL}", "up"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+    volumes:
+      - ./backend/migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    ports:
+      - "127.0.0.1:${API_PORT:-8081}:8080"
+    environment:
+      <<: *ai-runtime
+      DATABASE_URL: ${DATABASE_URL}
+      AI_URL: ${AI_URL:-http://ai:8000}
+      API_ADDR: :8080
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      BACKUP_DIR: /backups
+      PG_DUMP_BIN: pg_dump
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      ai:
+        condition: service_healthy
+    volumes:
+      - backups:/backups
+
+  ai:
+    build: ./ai
+    environment:
+      <<: *ai-runtime
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - hf_cache:${HF_HOME:-/models/huggingface}
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vniro}
+      POSTGRES_USER: ${POSTGRES_USER:-vniro}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  backups:
+  postgres_data:
+  hf_cache:

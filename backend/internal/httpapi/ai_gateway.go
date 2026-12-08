@@ -1,0 +1,295 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/vniro/web-mvp/backend/internal/store"
+)
+
+const (
+	aiResponseLimit       = 8 << 20
+	defaultEmbeddingModel = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+	defaultNERModel       = "Davlan/xlm-roberta-base-ner-hrl"
+)
+
+type aiFailure struct {
+	status int
+	code   string
+}
+
+func (e *aiFailure) Error() string { return e.code }
+func invalidAI() error             { return &aiFailure{http.StatusBadGateway, "provider_invalid_response"} }
+func aiFailureDetails(err error) (int, string) {
+	var failure *aiFailure
+	if errors.As(err, &failure) {
+		return failure.status, failure.code
+	}
+	return http.StatusInternalServerError, "ai_persistence_error"
+}
+func (s *server) embeddingModelName() string {
+	if s.embeddingModel != "" {
+		return s.embeddingModel
+	}
+	return defaultEmbeddingModel
+}
+func (s *server) nerModelName() string {
+	if s.nerModel != "" {
+		return s.nerModel
+	}
+	return defaultNERModel
+}
+func (s *server) llmModelName() string {
+	if s.llmModel != "" {
+		return s.llmModel
+	}
+	return "default"
+}
+func (s *server) chunkLimit() int {
+	if s.aiMaxChunks >= 1 && s.aiMaxChunks <= 256 {
+		return s.aiMaxChunks
+	}
+	return 64
+}
+func (s *server) textLimit() int {
+	if s.aiMaxTextBytes >= 1024 && s.aiMaxTextBytes <= 4<<20 {
+		return s.aiMaxTextBytes
+	}
+	return 1 << 20
+}
+
+// aiCall is the only outbound AI transport. No provider bodies or transport errors
+// are exposed to clients or logs, and redirects never forward attachment content.
+func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reader) (map[string]any, error) {
+	if strings.TrimSpace(s.aiURL) == "" {
+		return nil, &aiFailure{503, "ai_unavailable"}
+	}
+	timeout := s.aiTimeout
+	if timeout < time.Second || timeout > 120*time.Second {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.aiURL, "/")+path, body)
+	if err != nil {
+		return nil, &aiFailure{503, "ai_unavailable"}
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("X-Correlation-ID", correlationIDFromContext(r.Context()))
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, &aiFailure{503, "ai_unavailable"}
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, aiResponseLimit+1))
+	if err != nil {
+		return nil, &aiFailure{503, "ai_unavailable"}
+	}
+	if len(data) > aiResponseLimit {
+		return nil, invalidAI()
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var envelope struct {
+			Detail struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			} `json:"detail"`
+		}
+		_ = json.Unmarshal(data, &envelope)
+		if resp.StatusCode == 415 && envelope.Detail.Error.Code == "unsupported_text_source" {
+			return nil, &aiFailure{415, "unsupported_text_source"}
+		}
+		if envelope.Detail.Error.Code == "embedding_dimension_mismatch" {
+			return nil, &aiFailure{502, "embedding_dimension_mismatch"}
+		}
+		if resp.StatusCode >= 500 && resp.StatusCode != 502 {
+			return nil, &aiFailure{503, "ai_unavailable"}
+		}
+		return nil, invalidAI()
+	}
+	var result map[string]any
+	if json.Unmarshal(data, &result) != nil || result == nil {
+		return nil, invalidAI()
+	}
+	return result, nil
+}
+func (s *server) aiJSON(r *http.Request, path string, input any) (map[string]any, error) {
+	body, err := json.Marshal(input)
+	if err != nil {
+		return nil, invalidAI()
+	}
+	return s.aiCall(r, path, "application/json", bytes.NewReader(body))
+}
+func validateAIResult(result map[string]any, version string) error {
+	if result["pipeline_version"] != version {
+		return invalidAI()
+	}
+	if result["status"] != "succeeded" && result["status"] != "partial" {
+		return invalidAI()
+	}
+	model, ok := result["model"].(string)
+	if !ok || strings.TrimSpace(model) == "" || len(model) > 150 {
+		return invalidAI()
+	}
+	return nil
+}
+func vectorLiteral(value any) (string, error) {
+	values, ok := value.([]any)
+	if !ok || len(values) != 384 {
+		return "", &aiFailure{502, "embedding_dimension_mismatch"}
+	}
+	var b strings.Builder
+	b.Grow(384 * 12)
+	b.WriteByte('[')
+	nonzero := false
+	for i, item := range values {
+		n, ok := item.(float64)
+		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Abs(n) > math.MaxFloat32 {
+			return "", invalidAI()
+		}
+		if n != 0 {
+			nonzero = true
+		}
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatFloat(n, 'g', -1, 64))
+	}
+	if !nonzero {
+		return "", invalidAI()
+	}
+	b.WriteByte(']')
+	return b.String(), nil
+}
+
+type aiRun struct {
+	id                        int64
+	operation, version, model string
+}
+
+func (s *server) beginAI(r *http.Request, operation, version, model string, metadata map[string]any) (aiRun, error) {
+	run := aiRun{operation: operation, version: version, model: model}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return run, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.store.WithTx(tx)
+	prompt, err := q.GetActiveAIPromptVersion(ctx, operation)
+	if err != nil {
+		return run, err
+	}
+	metadata["pipeline_version"], metadata["model"] = version, model
+	metadata["embedding_model"], metadata["ner_model"], metadata["dimensions"] = s.embeddingModelName(), s.nerModelName(), 384
+	metadata["correlation_id"] = correlationIDFromContext(ctx)
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return run, err
+	}
+	run.id, err = q.CreateAIRequest(ctx, store.CreateAIRequestParams{RequestedBy: int32(userFromContext(r).ID), OperationType: operation, ModelName: model, PromptVersionID: pgtype.Int8{Int64: prompt.ID, Valid: true}, InputMetadata: encoded})
+	if err != nil {
+		return run, err
+	}
+	if err = s.aiAudit(ctx, q, r, run, "running"); err != nil {
+		return run, err
+	}
+	err = tx.Commit(ctx)
+	return run, err
+}
+func (s *server) aiAudit(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, status string) error {
+	metadata, _ := json.Marshal(map[string]any{"status": status, "operation_type": run.operation, "pipeline_version": run.version, "model": run.model, "embedding_model": s.embeddingModelName(), "ner_model": s.nerModelName(), "dimensions": 384})
+	return q.CreateAIAudit(ctx, store.CreateAIAuditParams{ActorUserID: int32(userFromContext(r).ID), AiRequestID: run.id, RequestCorrelationID: correlationIDFromContext(r.Context()), Metadata: metadata})
+}
+func (s *server) finishAITx(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, result map[string]any, failureCode string) error {
+	status, _ := result["status"].(string)
+	if model, ok := result["model"].(string); ok {
+		run.model = model
+	}
+	encoded, err := json.Marshal(persistedAIResult(run.operation, result))
+	if err != nil {
+		return err
+	}
+	sources := []byte("[]")
+	if value, ok := result["sources"]; ok {
+		sources, err = json.Marshal(value)
+		if err != nil {
+			return err
+		}
+	}
+	params := store.CreateAIResultParams{AiRequestID: run.id, Status: status, ResultJson: encoded, ModelName: run.model, PipelineVersion: run.version, SourceReferences: sources}
+	if failureCode != "" {
+		params.ErrorCode = pgtype.Text{String: failureCode, Valid: true}
+		params.ErrorMessage = pgtype.Text{String: "AI operation failed", Valid: true}
+		err = q.FailAIRequest(ctx, store.FailAIRequestParams{ID: run.id, FailureCode: failureCode, FailureMessage: "AI operation failed"})
+	} else {
+		err = q.SucceedAIRequest(ctx, run.id)
+	}
+	if err != nil {
+		return err
+	}
+	if err = q.CreateAIResult(ctx, params); err != nil {
+		return err
+	}
+	return s.aiAudit(ctx, q, r, run, status)
+}
+func (s *server) finishAI(r *http.Request, run aiRun, result map[string]any, mutate func(context.Context, pgx.Tx, *store.Queries) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := s.store.WithTx(tx)
+	if mutate != nil {
+		if err = mutate(ctx, tx, q); err != nil {
+			return err
+		}
+	}
+	if err = s.finishAITx(ctx, q, r, run, result, ""); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *server) failAI(w http.ResponseWriter, r *http.Request, run aiRun, cause error) {
+	status, code := aiFailureDetails(cause)
+	result := map[string]any{"request_id": run.id, "status": "failed", "pipeline_version": run.version, "model": run.model, "ner_model": s.nerModelName(), "embedding_model": s.embeddingModelName(), "dimensions": 384, "sources": []any{}, "code": code, "error": map[string]string{"code": code, "message": "AI-операция не выполнена"}}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	tx, err := s.db.Begin(ctx)
+	if err == nil {
+		defer tx.Rollback(ctx)
+		err = s.finishAITx(ctx, s.store.WithTx(tx), r, run, result, code)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+	}
+	if err != nil {
+		status = 500
+		result["code"] = "ai_persistence_error"
+		result["error"] = map[string]string{"code": "ai_persistence_error", "message": "Не удалось сохранить результат AI-операции"}
+	}
+	writeJSON(w, status, result)
+}
+func (s *server) completeAI(w http.ResponseWriter, r *http.Request, run aiRun, result map[string]any) {
+	result["ner_model"], result["embedding_model"], result["dimensions"] = s.nerModelName(), s.embeddingModelName(), 384
+	if err := s.finishAI(r, run, result, nil); err != nil {
+		s.failAI(w, r, run, err)
+		return
+	}
+	result["request_id"] = run.id
+	writeJSON(w, 200, result)
+}

@@ -1,0 +1,24 @@
+-- name: ListCardSummaries :many
+SELECT st.code AS status, st.name AS status_name, count(*)::bigint AS card_count
+FROM research_cards c
+JOIN card_statuses st ON st.id = c.status_id
+JOIN users owner ON owner.id = c.created_by
+WHERE (sqlc.arg('role')::varchar NOT IN ('researcher', 'lab_manager')
+  OR (sqlc.arg('role')::varchar = 'researcher' AND c.created_by = sqlc.arg('user_id')::integer)
+  OR (sqlc.arg('role')::varchar = 'lab_manager' AND owner.department_id = sqlc.arg('department_id')::integer))
+GROUP BY st.code, st.name, st.sort_order
+ORDER BY st.sort_order;
+
+-- name: ListUsers :many
+SELECT u.id, u.login, u.full_name, COALESCE(u.position, '') AS position,
+       u.is_active, u.department_id, d.name AS department,
+       ro.code AS role, ro.name AS role_name
+FROM users u
+JOIN departments d ON d.id = u.department_id
+JOIN roles ro ON ro.id = u.role_id
+ORDER BY u.id;
+
+-- name: CreateUser :one
+INSERT INTO users (department_id, role_id, full_name, position, login, password_hash)
+VALUES (sqlc.arg('department_id')::integer, (SELECT id FROM roles WHERE code = sqlc.arg('role_code')::varchar), sqlc.arg('full_name')::varchar, sqlc.arg('position')::varchar, sqlc.arg('login')::varchar, sqlc.arg('password_hash')::varchar)
+RETURNING id;

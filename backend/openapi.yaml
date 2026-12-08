@@ -1,0 +1,182 @@
+openapi: 3.0.3
+info:
+  title: ВНИРО Web-MVP API
+  version: 0.2.0
+  description: REST API системы карточек НИР.
+servers:
+  - url: /api/v1
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: vniro_session
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    ID:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer, format: int64 }
+    AISearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 1000 }
+        research_card_id: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1, maximum: 20, default: 5 }
+    AISource:
+      type: object
+      required: [id, chunk_number, text]
+      properties:
+        id: { type: string }
+        rank: { type: integer }
+        distance: { type: number }
+        research_card_id: { type: integer }
+        attachment_id: { type: integer, format: int64, nullable: true }
+        generated_document_id: { type: integer, format: int64, nullable: true }
+        chunk_number: { type: integer }
+        text: { type: string }
+        provenance: { type: object }
+    AIResult:
+      type: object
+      properties:
+        status: { type: string, enum: [succeeded, failed] }
+        request_id: { type: integer, format: int64 }
+        pipeline_version: { type: string }
+        model: { type: string }
+        warnings: { type: array, items: { type: string } }
+        sources: { type: array, items: { $ref: '#/components/schemas/AISource' } }
+paths:
+  /auth/login:
+    post:
+      summary: Создать сессию
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [login, password], properties: { login: { type: string }, password: { type: string, format: password } } } }
+      responses:
+        '200': { description: Сессия создана }
+        '401': { description: Неверные учетные данные }
+  /auth/logout:
+    post: { summary: Завершить сессию, responses: { '200': { description: Выполнено } } }
+  /me:
+    get: { security: [{ sessionCookie: [] }], summary: Текущий пользователь, responses: { '200': { description: Пользователь } } }
+  /dictionaries:
+    get: { security: [{ sessionCookie: [] }], summary: Справочники формы карточки, responses: { '200': { description: Справочники } } }
+  /research-cards/:
+    get: { security: [{ sessionCookie: [] }], summary: Реестр карточек, responses: { '200': { description: Страница реестра } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '201': { description: Карточка создана } } }
+  /research-cards/{cardID}/:
+    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer } }]
+    get: { security: [{ sessionCookie: [] }], summary: Карточка и пробы, responses: { '200': { description: Карточка } } }
+    patch: { security: [{ sessionCookie: [] }], summary: Изменить черновик, responses: { '200': { description: Карточка изменена } } }
+  /research-cards/{cardID}/submit:
+    post: { security: [{ sessionCookie: [] }], summary: Отправить на проверку, responses: { '200': { description: Выполнено } } }
+  /research-cards/{cardID}/return:
+    post: { security: [{ sessionCookie: [] }], summary: Вернуть с обязательным комментарием, responses: { '200': { description: Выполнено } } }
+  /research-cards/{cardID}/approve:
+    post: { security: [{ sessionCookie: [] }], summary: Утвердить, responses: { '200': { description: Выполнено } } }
+  /research-cards/{cardID}/archive:
+    post: { security: [{ sessionCookie: [] }], summary: Архивировать, responses: { '200': { description: Выполнено } } }
+  /research-cards/{cardID}/revision:
+    post: { security: [{ sessionCookie: [] }], summary: Создать новую ревизию, responses: { '201': { description: Ревизия создана } } }
+  /research-cards/{cardID}/samples:
+    post: { security: [{ sessionCookie: [] }], summary: Добавить пробу, responses: { '201': { description: Проба создана } } }
+  /research-cards/{cardID}/samples/{sampleID}/measurements:
+    post: { security: [{ sessionCookie: [] }], summary: Добавить измерение, responses: { '201': { description: Измерение создано } } }
+  /research-cards/{cardID}/attachments:
+    post: { security: [{ sessionCookie: [] }], summary: Загрузить вложение, responses: { '201': { description: Вложение сохранено } } }
+  /research-cards/{cardID}/attachments/{attachmentID}/process:
+    parameters:
+      - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: attachmentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Синхронно извлечь текст, NER и embeddings вложения и заменить индекс
+      description: DOCX/PDF/XLSX/CSV; ошибка не удаляет предыдущие чанки. Загрузка сама по себе AI не вызывает.
+      responses:
+        '200': { description: Вложение обработано, content: { application/json: { schema: { $ref: '#/components/schemas/AIResult' } } } }
+        '404': { description: Вложение или карточка недоступны }
+        '415': { description: unsupported_text_source — изображение или PDF без текстового слоя }
+        '503': { description: AI недоступен; предыдущий индекс сохранён }
+  /research-cards/{cardID}/documents:
+    post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан } } }
+  /research-cards/export.csv:
+    get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в CSV, responses: { '200': { description: CSV } } }
+  /attachments/{attachmentID}:
+    get: { security: [{ sessionCookie: [] }], summary: Скачать вложение, responses: { '200': { description: Файл } } }
+  /documents/{documentID}:
+    get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX } } }
+  /templates:
+    get: { security: [{ sessionCookie: [] }], summary: Список шаблонов, responses: { '200': { description: Шаблоны } } }
+    post: { security: [{ sessionCookie: [] }], summary: Загрузить DOCX-шаблон, responses: { '201': { description: Шаблон сохранен } } }
+  /imports:
+    post: { security: [{ sessionCookie: [] }], summary: Запустить пакетный импорт, responses: { '202': { description: Пакет создан } } }
+  /imports/{batchID}:
+    get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус } } }
+  /summaries:
+    get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, responses: { '200': { description: Сводка } } }
+  /audit:
+    get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит } } }
+  /admin/users:
+    get: { security: [{ sessionCookie: [] }], summary: Список пользователей, responses: { '200': { description: Пользователи } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать пользователя, responses: { '201': { description: Пользователь создан } } }
+  /admin/backup:
+    post: { security: [{ sessionCookie: [] }], summary: Создать серверную backup-копию, responses: { '202': { description: Backup создан } } }
+  /ai/conclusion-draft:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Черновик заключения по разрешённой карточке и индексированным источникам
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, additionalProperties: false, required: [research_card_id], properties: { research_card_id: { type: integer, minimum: 1 } } } }
+      responses:
+        '200': { description: Результат AI с моделью/версией/источниками/request_id }
+        '404': { description: Карточка недоступна }
+        '503': { description: AI недоступен }
+  /ai/nl-search:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Преобразовать запрос в whitelist-фильтры и вернуть доступные карточки
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, additionalProperties: false, required: [query], properties: { query: { type: string, minLength: 1, maxLength: 1000 }, page: { type: integer, minimum: 1 }, page_size: { type: integer, minimum: 1, maximum: 100 } } } }
+      responses:
+        '200': { description: filters/items/page/page_size/total/fallback/warnings/request_id }
+        '400': { description: Некорректный запрос или фильтры }
+        '503': { description: AI недоступен }
+  /ai/retrieval:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Авторизованный cosine retrieval по локальному embedding запроса
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/AISearchRequest' } }
+      responses:
+        '200': { description: Ranked sources с distance, идентификаторами и provenance }
+        '400': { description: Некорректный запрос }
+        '503': { description: Локальная embedding-модель недоступна }
+  /ai/rag-search:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: LLM-ответ только по разрешённым найденным источникам
+      description: Пустая выдача возвращает no_verified_sources без вызова LLM; идентификаторы источников проверяются Go gateway.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/AISearchRequest' } }
+      responses:
+        '200': { description: answer/sources/pipeline_version/model/request_id }
+        '400': { description: Некорректный запрос }
+        '502': { description: Некорректный ответ или подмена источников }
+        '503': { description: AI/provider недоступен }

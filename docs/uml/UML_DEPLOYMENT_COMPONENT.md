@@ -2,6 +2,8 @@
 
 **Назначение:** зафиксировать фактический путь запросов, границы ответственности сервисов и физическое размещение Web-MVP для систематизации данных о научно-исследовательских работах филиала ФГБНУ «ВНИРО».
 
+> Целевая модель данных: [схема](../database/proposed-schema.md) и [диаграмма](../database/proposed-schema-idef1x.svg). Компонентная диаграмма ниже описывает прежнюю реализацию и ещё не отражает объединение документов.
+
 ## 1. Принятые границы
 
 - Пользователь работает в актуальном Chrome, Edge или Firefox через React/TypeScript SPA.
@@ -37,7 +39,7 @@ Go API использует PostgreSQL через `pgx`/`sqlc`, а для фай
 
 ### Python AI service
 
-Внутренний контейнер FastAPI предоставляет отдельные операции OCR/NER, эмбеддинги, тематическую/векторную выдачу и RAG. Сервис не имеет пользовательского доступа к PostgreSQL; Go передаёт только минимально необходимый контекст и сохраняет результат/статус операции в своей БД. Недоступность контейнера не блокирует обычный CRUD, workflow, документы и аудит.
+Внутренний контейнер FastAPI синхронно извлекает текст DOCX/PDF/XLSX/CSV, выполняет локальные NER/embeddings размерности 384 и LLM conclusion/NL/RAG. Python не доступен браузеру и не подключается к PostgreSQL; Go проверяет доступ, выполняет pgvector retrieval и сохраняет результаты/статусы/аудит. RAG получает только найденные разрешённые чанки. Изображения и PDF без текста для AI возвращают `415 unsupported_text_source`, но остаются вложениями. Недоступность контейнера не блокирует обычный CRUD, workflow, документы и аудит; сбой обработки сохраняет предыдущий индекс.
 
 ### PostgreSQL / pgvector
 
@@ -49,7 +51,7 @@ Go API использует PostgreSQL через `pgx`/`sqlc`, а для фай
 
 ### Внешний OpenAI-совместимый provider
 
-Опциональный внешний endpoint для LLM-черновика заключения и NL-поиска. URL и ключ находятся только в secrets/environment Go API; вложения и лишние персональные данные не отправляются.
+Опциональный внешний endpoint для LLM-черновика заключения, NL-фильтров и RAG. URL и ключ находятся только в secrets/environment внутреннего AI-сервиса; provider получает минимальный нормализованный текстовый контекст, но не бинарные вложения. Локальные NER/embeddings не обращаются к provider.
 
 ## 3. Фактические пути запросов
 
@@ -68,132 +70,86 @@ Go API использует PostgreSQL через `pgx`/`sqlc`, а для фай
 | Вложение | `POST /api/v1/research-cards/{id}/attachments` (`multipart/form-data`) | Browser → Go type/20 MB check → PostgreSQL `bytea` → audit |
 | Генерация документа | `POST /api/v1/research-cards/{id}/documents` | Browser → Go `documents` → PostgreSQL template + data → generated `bytea`; JSON job/result |
 | Скачивание документа | `GET /api/v1/documents/{id}/download` | Browser → Go → PostgreSQL `bytea` → streamed DOCX/XLSX/CSV |
-| Импорт архива | `POST /api/v1/import-batches` (`multipart/form-data`) | Browser → Go `imports`; каждый файл отдельная transaction; Python OCR/NER — опциональный internal call |
+| Импорт архива | `POST /api/v1/imports` (`multipart/form-data`) | Browser → Go `imports`; каждый файл отдельная transaction; без вызова AI |
 | Отчёт импорта | `GET /api/v1/import-batches/{id}` | Browser → Go → PostgreSQL: created/skipped/errors per file |
 | Обычный поиск/сводка | `GET /api/v1/search`, `GET /api/v1/reports/summary` | Browser → Go `reporting` → whitelist filters + parameterized SQL → PostgreSQL |
-| NL-поиск | `POST /api/v1/ai/search` | Browser → Go `ai_gateway` → Python retrieval and/or external LLM; validated whitelist filters → PostgreSQL; operation logged |
-| AI-черновик | `POST /api/v1/research-cards/{id}/ai-conclusion` | Browser → Go privacy filter → Python RAG and optional external LLM → Go stores result/version/status/sources |
+| NL-поиск | `POST /api/v1/ai/nl-search` | Browser → Go gateway → Python LLM/whitelist → параметризованные CountCards/ListCards с RBAC |
+| AI-черновик | `POST /api/v1/ai/conclusion-draft` | Browser → Go разрешённая карточка/чанки → Python LLM → Go result/version/status/sources/audit |
+| Обработка вложения | `POST /api/v1/research-cards/{cardID}/attachments/{attachmentID}/process` | Browser → Go RBAC → Python text extraction/local NER/embeddings → Go атомарная индексация |
+| Семантический поиск | `POST /api/v1/ai/retrieval` | Browser → Go → Python local query embedding → PostgreSQL cosine retrieval с RBAC |
+| RAG | `POST /api/v1/ai/rag-search` | Browser → Go authorized retrieval → Python LLM по найденным чанкам → Go проверка source IDs/result/audit |
 | Администрирование | `/api/v1/admin/users`, `/roles`, `/references`, `/templates` | Browser → Go RBAC → PostgreSQL; changes audited |
 | Backup | `POST /api/v1/admin/backups`, `GET /api/v1/admin/backups` | Browser → Go admin check → server `pg_dump` → backup volume; no DB connection from browser |
 
 Успешные записи возвращают JSON с ресурсом/операцией и correlation id. Ошибки валидации имеют `4xx`, сбой AI — понятный `5xx`/operation status без утечки ключа; основная транзакция не откатывается из-за недоступного AI.
 
-## 4. Диаграмма развертывания (PlantUML)
+## 4. Объединённая диаграмма развертывания и компонентов (PlantUML)
+
+Диаграмма совмещает физическое размещение Web-MVP и внутренние компоненты приложения.
 
 ```plantuml
 @startuml
-title Развертывание Web-MVP ВНИРО
+title Развертывание и компоненты Web-MVP ВНИРО
 
 skinparam componentStyle uml2
 skinparam linetype ortho
 skinparam shadowing false
 
-node "Рабочий ПК" as workstation {
-  node "Актуальный Chrome / Edge / Firefox" as browser {
-    artifact "React + TypeScript SPA\nstatic assets" as spa
+node "Рабочий компьютер" as workstation {
+  node "Браузер" as browser {
+    artifact "React-приложение\nстатические файлы" as web
   }
 }
 
-node "Linux host\nDocker Compose" as host {
-  node "Reverse proxy\nTLS / HTTPS" as proxy
-  node "Go application\nREST/JSON + OpenAPI" as go
-  node "Python AI container\nFastAPI internal HTTP" as ai
-  database "PostgreSQL 16+\npgvector" as postgres
-  folder "Protected backup volume\n7 daily pg_dump copies" as backup
+node "Сервер\nDocker Compose" as host {
+  node "Прокси" as proxy
+
+  node "Приложение\nAPI" as app {
+    component "Аутентификация" as auth
+    component "Карточки и согласование" as cards
+    component "Импорт документов" as imports
+    component "Документы и шаблоны" as documents
+    component "Поиск, отчёты и экспорт" as reporting
+    component "Журнал аудита" as audit
+    component "Шлюз AI" as gateway
+    component "Резервное копирование" as backup_cmd
+  }
+
+  node "AI-сервис" as ai {
+    component "Извлечение текста и NER" as extraction
+    component "Векторизация" as embeddings
+    component "Поиск и RAG" as rag
+  }
+
+  database "PostgreSQL" as db
+  folder "Защищённое хранилище" as volume
 }
 
-cloud "OpenAI-compatible\nLLM provider (optional)" as llm
+cloud "Внешний LLM-сервис" as provider
 
-browser --> proxy : HTTPS
-proxy --> spa : GET /
-proxy --> go : /api/*\nREST/JSON
-go --> postgres : PostgreSQL protocol\nTLS/internal network
-go --> ai : Internal AI HTTP\nOCR/NER/embeddings/RAG
-go --> llm : HTTPS\nexplicit AI action only
-go --> backup : server-side pg_dump\nadmin operation
+web --> proxy : HTTPS
+proxy --> app : HTTPS\nREST/JSON
+app --> db : протокол PostgreSQL
+app --> ai : внутренний HTTP
 
-note right of postgres
-  bytea: attachments,
-  templates, generated documents
-end note
-note bottom of browser
-  No direct connection
-  to PostgreSQL
-end note
-@enduml
-```
-
-## 5. Компонентная диаграмма (PlantUML)
-
-```plantuml
-@startuml
-title Компоненты Go API и Python AI
-
-skinparam componentStyle uml2
-skinparam linetype ortho
-skinparam shadowing false
-
-actor "Пользователь" as user
-component "React SPA" as react
-component "Reverse proxy\nTLS" as proxy
-package "Go application" {
-  component "Auth" as auth
-  component "Cards / Workflow\n+ revisions" as cards
-  component "Imports\nper-file atomic" as imports
-  component "Documents\nversioned templates" as documents
-  component "Reporting\nsearch / summary / export" as reporting
-  component "Audit" as audit
-  component "AI Gateway\nprivacy + timeout + status" as gateway
-  component "Backup command\nserver-side pg_dump" as backup_cmd
-}
-package "Python AI service" {
-  component "OCR / NER" as ocr
-  component "Embeddings" as embeddings
-  component "Retrieval / RAG" as rag
-}
-database "PostgreSQL + pgvector\nbytea file store" as db
-cloud "External OpenAI-compatible\nprovider" as provider
-folder "Backup volume" as volume
-
-user --> react
-react --> proxy : HTTPS
-proxy --> auth : REST/JSON
-proxy --> cards : REST/JSON
-proxy --> imports : REST/JSON + multipart
-proxy --> documents : REST/JSON
-proxy --> reporting : REST/JSON
-proxy --> gateway : explicit AI actions
-
-auth --> db
-cards --> db
-cards --> audit
-imports --> db
-imports --> ocr : optional internal HTTP
-imports --> audit
-documents --> db
-documents --> audit
-reporting --> db
-reporting --> audit
-gateway --> ocr
-gateway --> embeddings
-gateway --> rag
-gateway --> provider : HTTPS, if enabled
-gateway --> db : ai_requests/results\nsources + vectors
 auth --> audit
-backup_cmd --> volume : admin operation\n7 daily copies
-
-note right of provider
-  API key remains in Go secrets.
-  Attachments and excess PII
-  are not sent.
-end note
-note bottom of db
-  Browser has no database edge.
-end note
+cards --> audit
+imports --> audit
+documents --> audit
+reporting --> audit
+backup_cmd --> audit
+gateway --> audit
+ai --> provider : HTTPS\nLLM conclusion/NL/RAG
+backup_cmd --> volume : pg_dump
 @enduml
 ```
 
-## 6. Отказоустойчивость и безопасность маршрута
+### Обозначение границ
+
+- `Рабочий компьютер` и `Сервер` — физические узлы развертывания.
+- `Приложение` и `AI-сервис` — контейнеры внутри сервера.
+- Вложенные `component` — логические модули соответствующего контейнера.
+## 5. Отказоустойчивость и безопасность маршрута
 
 - Reverse proxy не публикует PostgreSQL, Python AI или backup volume.
 - Go проверяет роль и принадлежность подразделению до каждой операции изменения.
@@ -201,11 +157,11 @@ end note
 - AI-запросы имеют timeout, статус и источник результата в `ai_requests`/`ai_results`; при отказе AI карточки, согласование, документы, импорт без AI и аудит продолжают работать.
 - События входа, изменений, переходов статуса, импорта, генерации, AI и backup записываются с actor, entity, before/after и correlation id.
 
-## 7. Связанные документы
+## 6. Связанные документы
 
 - [Дизайн архитектуры](../architecture/2026-12-07-vniro-web-mvp-design.md)
 - [Согласованные требования](../requirements/REQUIREMENTS_AGREED.md)
-- [Реляционная схема IDEF1X/4НФ](../database/DATABASE_SCHEMA_IDEF1X_4NF.md)
-- [PostgreSQL DDL](../database/vniro_schema_erwin.sql)
+- [Целевая схема данных](../database/proposed-schema.md) и [диаграмма](../database/proposed-schema-idef1x.svg)
+- [Прежняя схема IDEF1X/4НФ](../database/DATABASE_SCHEMA_IDEF1X_4NF.md) и [DDL](../database/vniro_schema_erwin.sql)
 - [Roadmap реализации](../roadmap/2026-12-07-vniro-web-mvp-roadmap.md)
 - [README проекта](../../README.md)

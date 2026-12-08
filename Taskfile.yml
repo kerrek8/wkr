@@ -1,0 +1,67 @@
+version: '3'
+
+tasks:
+  generate:
+    desc: Regenerate the Go sqlc store
+    dir: backend
+    cmds:
+      - sqlc generate
+
+  test:
+    desc: Run backend, AI, and frontend tests/checks
+    cmds:
+      - task: test:backend
+      - task: test:ai
+      - task: check:frontend
+
+  test:backend:
+    desc: Run Go unit and HTTP tests
+    dir: backend
+    cmds:
+      - go test ./...
+
+  test:backend:integration:
+    desc: Run opt-in PostgreSQL integration tests
+    dir: backend
+    env:
+      VNIRO_INTEGRATION: '1'
+    cmds:
+      - go test ./internal/integration -count=1 -v
+
+  test:ai:
+    desc: Run AI service tests
+    dir: ai
+    cmds:
+      - python -m pytest
+
+  check:frontend:
+    desc: Type-check and build the frontend
+    dir: frontend
+    cmds:
+      - bun run check
+      - bun run build
+
+  compile:ai:
+    desc: Compile-check the AI service
+    dir: ai
+    cmds:
+      - python -m compileall -q app tests
+
+  build:backend:
+    desc: Build the API binary
+    dir: backend
+    cmds:
+      - go build ./cmd/api
+
+  build:frontend:
+    desc: Build the frontend bundle
+    dir: frontend
+    cmds:
+      - bun run build
+
+  build:
+    desc: Build API, AI bytecode, and frontend bundle
+    cmds:
+      - task: build:backend
+      - task: compile:ai
+      - task: build:frontend

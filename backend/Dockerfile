@@ -1,0 +1,12 @@
+FROM golang:1.27 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -o /out/api ./cmd/api
+
+FROM postgres:16-alpine
+COPY --from=build /out/api /api
+RUN mkdir -p /backups && chmod 700 /backups
+EXPOSE 8080
+ENTRYPOINT ["/api"]

@@ -1,0 +1,107 @@
+-- name: NextTemplateVersion :one
+SELECT COALESCE(max(version_number),0)+1 AS version FROM document_templates WHERE template_type=$1;
+
+-- name: DeactivateTemplates :exec
+UPDATE document_templates SET is_active=false,updated_at=CURRENT_TIMESTAMP WHERE template_type=$1;
+
+-- name: CreateTemplate :one
+INSERT INTO document_templates (template_type,version_number,file_name,content_type,content,sha256_hash,is_active,created_by)
+VALUES ($1,$2,$3,$4,$5,$6,true,$7) RETURNING id::bigint;
+
+-- name: ListTemplates :many
+SELECT id::bigint AS id,template_type AS template_type,version_number AS version_number,file_name AS file_name,sha256_hash AS sha256_hash,is_active AS is_active,created_at AS created_at
+FROM document_templates ORDER BY template_type,version_number DESC;
+
+-- name: GetActiveTemplate :one
+SELECT id,content,content_type FROM document_templates
+WHERE template_type=$1 AND is_active ORDER BY version_number DESC LIMIT 1;
+
+-- name: CreateGeneratedDocument :one
+INSERT INTO generated_documents (research_card_id,template_id,document_number,document_date,content_type,content,sha256_hash,generated_by,generation_metadata)
+VALUES ($1,$2,$3,CURRENT_DATE,$4,$5,$6,$7,$8) RETURNING id;
+
+-- name: GetGeneratedDocument :one
+SELECT d.research_card_id AS research_card_id,d.document_number AS document_number,d.content_type AS content_type,d.content AS content
+FROM generated_documents d
+JOIN research_cards c ON c.id=d.research_card_id
+JOIN users owner ON owner.id=c.created_by
+WHERE d.id=sqlc.arg('id')::bigint AND (sqlc.arg('role')::text='admin' OR (sqlc.arg('role')::text='researcher' AND c.created_by=sqlc.arg('user_id')::int) OR (sqlc.arg('role')::text='lab_manager' AND owner.department_id=sqlc.arg('department_id')::int));
+
+-- name: GetDocumentCard :one
+SELECT c.card_number AS card_number,c.title AS title,COALESCE(c.catch_period_text,'') AS catch_period_text,COALESCE(c.catch_date_start::text,'')::varchar AS catch_date_start,COALESCE(c.catch_date_end::text,'')::varchar AS catch_date_end,COALESCE(c.analysis_date_start::text,'')::varchar AS analysis_date_start,COALESCE(c.analysis_date_end::text,'')::varchar AS analysis_date_end,COALESCE(c.conclusion,'') AS conclusion,rt.name AS research_type,wb.name AS water_body,st.code AS status
+FROM research_cards c
+JOIN research_types rt ON rt.id=c.research_type_id
+JOIN water_bodies wb ON wb.id=c.water_body_id
+JOIN card_statuses st ON st.id=c.status_id
+WHERE c.id=$1;
+
+-- name: ListDocumentSamples :many
+SELECT fs.id AS id,COALESCE(f.common_name,'') AS fish_species,COALESCE(f.code,'') AS fish_code,COALESCE(fs.fish_age,'') AS fish_age,fs.examined_count AS examined_count,COALESCE(fs.sample_weight_or_size,'') AS weight,COALESCE(fs.note,'') AS note,COALESCE(ss.name,'') AS sanitary
+FROM fish_samples fs
+JOIN fish_species f ON f.id=fs.fish_species_id
+LEFT JOIN sanitary_statuses ss ON ss.id=fs.sanitary_status_id
+WHERE fs.research_card_id=$1 ORDER BY fs.id;
+
+-- name: ListDocumentMeasurements :many
+SELECT im.id AS id,COALESCE(i.code,'') AS code,COALESCE(i.name,'') AS name,im.value_qualifier AS qualifier,COALESCE(im.numeric_value::text,'')::varchar AS numeric_value,COALESCE(im.text_value,'') AS text_value,COALESCE(im.boolean_value::text,'')::varchar AS boolean_value,COALESCE(im.raw_display_value,'') AS raw_display_value
+FROM indicator_measurements im
+JOIN indicator_definitions i ON i.id=im.indicator_id
+WHERE im.fish_sample_id=$1 ORDER BY im.id;
+
+-- name: CreateImportBatch :one
+INSERT INTO import_batches (started_by,mode,status) VALUES ($1,$2,'running') RETURNING id;
+
+-- name: ImportFileExists :one
+SELECT EXISTS (SELECT 1 FROM import_files WHERE import_batch_id=$1 AND sha256_hash=$2);
+
+-- name: CreateSkippedImportFile :exec
+INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,sha256_hash,content,status,result)
+VALUES ($1,$2,$3,$4,$5,'skipped',$6);
+
+-- name: CreateProcessingImportFile :one
+INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,sha256_hash,content,status)
+VALUES ($1,$2,$3,$4,$5,'processing') RETURNING id;
+
+-- name: MarkImportFileError :exec
+UPDATE import_files SET status='error',error_count=1,result=$2 WHERE id=$1;
+
+-- name: CreateImportError :exec
+INSERT INTO import_errors (import_file_id,error_code,message,document_path,details)
+VALUES ($1,'parse_error',$2,'word/document.xml',$3);
+
+-- name: MarkValidatedImportFile :exec
+UPDATE import_files SET status='created',result=$2 WHERE id=$1;
+
+-- name: CreateImportedCard :one
+INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,conclusion)
+VALUES ($1,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM water_bodies ORDER BY id LIMIT 1),(SELECT id FROM card_statuses WHERE code='draft'),$2,$3,NULLIF($4,''),NULLIF($5,'')::date,NULLIF($6,'')::date,NULLIF($7,'')::date,NULLIF($8,'')::date,NULLIF($9,'')) RETURNING id;
+
+-- name: FindFishSpecies :one
+SELECT id FROM fish_species WHERE lower(code)=lower($1) OR lower(common_name)=lower($1) ORDER BY id LIMIT 1;
+
+-- name: FirstFishSpecies :one
+SELECT id FROM fish_species ORDER BY id LIMIT 1;
+
+-- name: CreateImportedSample :one
+INSERT INTO fish_samples (research_card_id,fish_species_id,fish_age,examined_count,sample_weight_or_size,note)
+VALUES ($1,$2,NULLIF($3,''),$4,NULLIF($5,''),NULLIF($6,'')) RETURNING id;
+
+-- name: MarkCreatedImportFile :exec
+UPDATE import_files SET status='created',research_card_id=$2,result=$3 WHERE id=$1;
+
+-- name: FinishImportBatch :exec
+UPDATE import_batches SET status=$2,finished_at=CURRENT_TIMESTAMP,summary=$3 WHERE id=$1;
+
+-- name: GetImportBatch :one
+SELECT started_by AS started_by,status AS status,mode AS mode,COALESCE(summary,'{}'::jsonb) AS summary FROM import_batches WHERE id=$1;
+-- name: ListImportFiles :many
+SELECT id AS id,file_name AS file_name,file_size_bytes AS file_size_bytes,sha256_hash AS sha256_hash,status AS status,research_card_id AS research_card_id,error_count AS error_count,COALESCE(result,'{}'::jsonb) AS result
+FROM import_files WHERE import_batch_id=$1 ORDER BY id;
+
+-- name: ListImportErrors :many
+SELECT id AS id,error_code AS error_code,message AS message,document_path AS document_path,COALESCE(details,'{}'::jsonb) AS details
+FROM import_errors WHERE import_file_id=$1 ORDER BY id;
+
+-- name: ListAuditLogs :many
+SELECT id AS id,actor_user_id AS actor_user_id,action AS action,entity_name AS entity_name,entity_id AS entity_id,occurred_at AS occurred_at,request_correlation_id AS request_correlation_id
+FROM audit_logs ORDER BY occurred_at DESC LIMIT 200;
