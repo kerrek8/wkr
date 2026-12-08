@@ -63,7 +63,9 @@ paths:
           application/json: { schema: { type: object, required: [login, password], properties: { login: { type: string }, password: { type: string, format: password } } } }
       responses:
         '200': { description: Сессия создана }
+        '400': { description: Некорректный запрос }
         '401': { description: Неверные учетные данные }
+        '500': { description: Не удалось создать сессию }
   /auth/logout:
     post: { summary: Завершить сессию, responses: { '200': { description: Выполнено } } }
   /auth/password:
@@ -78,32 +80,33 @@ paths:
         '200': { description: Пароль изменён; требуется повторный вход }
         '400': { description: Некорректный запрос или длина пароля }
         '401': { description: Неверный пароль или отсутствует сессия }
+        '500': { description: Не удалось изменить пароль или отозвать сессии }
   /me:
-    get: { security: [{ sessionCookie: [] }], summary: Текущий пользователь, responses: { '200': { description: Пользователь } } }
+    get: { security: [{ sessionCookie: [] }], summary: Текущий пользователь, responses: { '200': { description: Пользователь }, '401': { description: Требуется авторизация } } }
   /dictionaries:
-    get: { security: [{ sessionCookie: [] }], summary: Справочники формы карточки, responses: { '200': { description: Справочники } } }
+    get: { security: [{ sessionCookie: [] }], summary: Справочники формы карточки, responses: { '200': { description: Справочники }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения справочников } } }
   /research-cards/:
-    get: { security: [{ sessionCookie: [] }], summary: Реестр карточек, responses: { '200': { description: Страница реестра } } }
-    post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '200': { description: Карточка создана } } }
+    get: { security: [{ sessionCookie: [] }], summary: Реестр карточек, responses: { '200': { description: Страница реестра }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения реестра } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '200': { description: Карточка создана }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка сохранения или аудита } } }
   /research-cards/{cardID}/:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer } }]
-    get: { security: [{ sessionCookie: [] }], summary: Карточка и пробы, responses: { '200': { description: Карточка } } }
-    patch: { security: [{ sessionCookie: [] }], summary: Изменить черновик, responses: { '200': { description: Карточка изменена } } }
+    get: { security: [{ sessionCookie: [] }], summary: Карточка и пробы, responses: { '200': { description: Карточка }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна } } }
+    patch: { security: [{ sessionCookie: [] }], summary: Изменить черновик, responses: { '200': { description: Карточка изменена }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Карточка недоступна для изменения } } }
   /research-cards/{cardID}/submit:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Отправить на проверку, responses: { '200': { description: Выполнено } } }
+    post: { security: [{ sessionCookie: [] }], summary: Отправить на проверку, responses: { '200': { description: Выполнено }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Недопустимый переход }, '500': { description: Ошибка сохранения или аудита } } }
   /research-cards/{cardID}/return:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Вернуть с обязательным комментарием, responses: { '200': { description: Выполнено } } }
+    post: { security: [{ sessionCookie: [] }], summary: Вернуть с обязательным комментарием, responses: { '200': { description: Выполнено }, '400': { description: Некорректный идентификатор или отсутствует комментарий }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Недопустимый переход }, '500': { description: Ошибка сохранения или аудита } } }
   /research-cards/{cardID}/approve:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Утвердить, responses: { '200': { description: Выполнено } } }
+    post: { security: [{ sessionCookie: [] }], summary: Утвердить, responses: { '200': { description: Выполнено }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Недопустимый переход }, '500': { description: Ошибка сохранения или аудита } } }
   /research-cards/{cardID}/archive:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Архивировать, responses: { '200': { description: Выполнено } } }
+    post: { security: [{ sessionCookie: [] }], summary: Архивировать, responses: { '200': { description: Выполнено }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Недопустимый переход }, '500': { description: Ошибка сохранения или аудита } } }
   /research-cards/{cardID}/revision:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Создать новую ревизию, responses: { '200': { description: Ревизия создана } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать новую ревизию, responses: { '200': { description: Ревизия создана }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Исходная карточка недоступна }, '500': { description: Ошибка сохранения или аудита } } }
   /research-cards/{cardID}/methods:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post:
@@ -120,7 +123,7 @@ paths:
         '409': { description: Карточка недоступна для изменения }
   /research-cards/{cardID}/samples:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Добавить пробу, responses: { '201': { description: Проба создана } } }
+    post: { security: [{ sessionCookie: [] }], summary: Добавить пробу, responses: { '201': { description: Проба создана }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '409': { description: Карточка недоступна для изменения } } }
   /research-cards/{cardID}/samples/{sampleID}:
     parameters:
       - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -183,10 +186,10 @@ paths:
     parameters:
       - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
       - { name: sampleID, in: path, required: true, schema: { type: integer, minimum: 1 } }
-    post: { security: [{ sessionCookie: [] }], summary: Добавить измерение, responses: { '201': { description: Измерение создано } } }
+    post: { security: [{ sessionCookie: [] }], summary: Добавить измерение, responses: { '201': { description: Измерение создано }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '404': { description: Проба не найдена }, '409': { description: Проба недоступна для изменения } } }
   /research-cards/{cardID}/attachments:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Загрузить вложение, responses: { '201': { description: Вложение сохранено } } }
+    post: { security: [{ sessionCookie: [] }], summary: Загрузить вложение, responses: { '201': { description: Вложение сохранено }, '400': { description: Некорректный файл или идентификатор }, '401': { description: Требуется авторизация }, '409': { description: Карточка недоступна для изменения } } }
   /research-cards/{cardID}/attachments/{attachmentID}/process:
     parameters:
       - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -197,35 +200,40 @@ paths:
       description: DOCX/PDF/XLSX/CSV; ошибка не удаляет предыдущие чанки. Загрузка сама по себе AI не вызывает.
       responses:
         '200': { description: Вложение обработано, content: { application/json: { schema: { $ref: '#/components/schemas/AIResult' } } } }
+        '400': { description: Некорректный идентификатор }
+        '401': { description: Требуется авторизация }
         '404': { description: Вложение или карточка недоступны }
+        '409': { description: Вложение изменилось при обработке }
         '415': { description: unsupported_text_source — изображение или PDF без текстового слоя }
+        '500': { description: Ошибка сохранения результата }
+        '502': { description: Некорректный ответ AI }
         '503': { description: AI недоступен; предыдущий индекс сохранён }
   /research-cards/{cardID}/documents:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан } } }
+    post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна }, '409': { description: Нет активного шаблона }, '500': { description: Ошибка формирования или сохранения документа } } }
   /research-cards/export.csv:
-    get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в CSV, responses: { '200': { description: CSV } } }
+    get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в CSV, responses: { '200': { description: CSV }, '401': { description: Требуется авторизация }, '500': { description: Ошибка экспорта } } }
   /attachments/{attachmentID}:
     parameters: [{ name: attachmentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    get: { security: [{ sessionCookie: [] }], summary: Скачать вложение, responses: { '200': { description: Файл } } }
+    get: { security: [{ sessionCookie: [] }], summary: Скачать вложение, responses: { '200': { description: Файл }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Вложение недоступно } } }
   /documents/{documentID}:
     parameters: [{ name: documentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX } } }
+    get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Документ недоступен } } }
   /templates:
-    get: { security: [{ sessionCookie: [] }], summary: Список шаблонов, responses: { '200': { description: Шаблоны } } }
-    post: { security: [{ sessionCookie: [] }], summary: Загрузить DOCX-шаблон, responses: { '201': { description: Шаблон сохранен }, '413': { description: Размер запроса превышает допустимый } } }
+    get: { security: [{ sessionCookie: [] }], summary: Список шаблонов, responses: { '200': { description: Шаблоны }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения шаблонов } } }
+    post: { security: [{ sessionCookie: [] }], summary: Загрузить DOCX-шаблон, responses: { '201': { description: Шаблон сохранен }, '400': { description: Некорректный файл }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '413': { description: Размер запроса превышает допустимый }, '500': { description: Ошибка сохранения } } }
   /imports:
-    post: { security: [{ sessionCookie: [] }], summary: Запустить пакетный импорт, description: "Не более 10 файлов и 64 МиБ на весь multipart-запрос; файл не более 20 МиБ.", responses: { '202': { description: Пакет создан }, '413': { description: Превышен размер пакета или число файлов } } }
+    post: { security: [{ sessionCookie: [] }], summary: Запустить пакетный импорт, description: "Не более 10 файлов и 64 МиБ на весь multipart-запрос; файл не более 20 МиБ.", responses: { '202': { description: Пакет создан }, '400': { description: Некорректный пакет или профиль }, '401': { description: Требуется авторизация }, '403': { description: Прямая запись доступна администратору }, '413': { description: Превышен размер пакета или число файлов }, '500': { description: Ошибка сохранения пакета или отчёта } } }
   /imports/{batchID}:
     parameters: [{ name: batchID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус } } }
+    get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Импорт недоступен } } }
   /summaries:
-    get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, responses: { '200': { description: Сводка } } }
+    get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, responses: { '200': { description: Сводка }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } } }
   /audit:
-    get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит } } }
+    get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения аудита } } }
   /admin/users:
-    get: { security: [{ sessionCookie: [] }], summary: Список пользователей, responses: { '200': { description: Пользователи } } }
-    post: { security: [{ sessionCookie: [] }], summary: Создать пользователя, responses: { '201': { description: Пользователь создан } } }
+    get: { security: [{ sessionCookie: [] }], summary: Список пользователей, responses: { '200': { description: Пользователи }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка получения пользователей } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать пользователя, responses: { '201': { description: Пользователь создан }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка защиты пароля } } }
   /admin/users/{userID}/deactivate:
     parameters: [{ name: userID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post:
@@ -238,8 +246,9 @@ paths:
         '403': { description: Требуется активный администратор }
         '404': { description: Пользователь не найден }
         '409': { description: Нельзя отключить последнего администратора }
+        '500': { description: Ошибка изменения пользователя или аудита }
   /admin/backup:
-    post: { security: [{ sessionCookie: [] }], summary: Создать серверную backup-копию, responses: { '202': { description: Backup создан } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать серверную backup-копию, responses: { '202': { description: Backup создан }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка подготовки каталога }, '503': { description: Backup недоступен } } }
   /ai/conclusion-draft:
     post:
       security: [{ sessionCookie: [] }]
@@ -250,7 +259,11 @@ paths:
           application/json: { schema: { type: object, additionalProperties: false, required: [research_card_id], properties: { research_card_id: { type: integer, minimum: 1 } } } }
       responses:
         '200': { description: Результат AI с моделью/версией/источниками/request_id }
+        '400': { description: Некорректный запрос }
+        '401': { description: Требуется авторизация }
         '404': { description: Карточка недоступна }
+        '500': { description: Ошибка сохранения результата }
+        '502': { description: Некорректный ответ AI }
         '503': { description: AI недоступен }
   /ai/nl-search:
     post:
@@ -263,6 +276,9 @@ paths:
       responses:
         '200': { description: filters/items/page/page_size/total/fallback/warnings/request_id }
         '400': { description: Некорректный запрос или фильтры }
+        '401': { description: Требуется авторизация }
+        '500': { description: Ошибка сохранения результата }
+        '502': { description: Некорректный ответ AI }
         '503': { description: AI недоступен }
   /ai/retrieval:
     post:
@@ -275,6 +291,10 @@ paths:
       responses:
         '200': { description: Ranked sources с distance, идентификаторами и provenance }
         '400': { description: Некорректный запрос }
+        '401': { description: Требуется авторизация }
+        '404': { description: Карточка недоступна }
+        '500': { description: Ошибка сохранения результата }
+        '502': { description: Некорректный ответ AI }
         '503': { description: Локальная embedding-модель недоступна }
   /ai/rag-search:
     post:
@@ -288,5 +308,8 @@ paths:
       responses:
         '200': { description: answer/sources/pipeline_version/model/request_id }
         '400': { description: Некорректный запрос }
+        '401': { description: Требуется авторизация }
+        '404': { description: Карточка недоступна }
+        '500': { description: Ошибка сохранения результата }
         '502': { description: Некорректный ответ или подмена источников }
         '503': { description: AI/provider недоступен }
