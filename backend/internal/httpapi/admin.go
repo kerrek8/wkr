@@ -74,8 +74,8 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		Login        string `json:"login"`
 		Password     string `json:"password"`
 	}
-	if err := decodeJSON(r, &input); err != nil || input.DepartmentID < 1 || strings.TrimSpace(input.RoleCode) == "" || strings.TrimSpace(input.FullName) == "" || strings.TrimSpace(input.Login) == "" || len(input.Password) < 10 {
-		writeError(w, 400, "invalid_user", "Заполните данные пользователя; пароль минимум 10 символов")
+	if err := decodeJSON(r, &input); err != nil || input.DepartmentID < 1 || strings.TrimSpace(input.RoleCode) == "" || strings.TrimSpace(input.FullName) == "" || strings.TrimSpace(input.Login) == "" || len(input.Password) < 12 || len(input.Password) > 72 {
+		writeError(w, 400, "invalid_user", "Заполните данные пользователя; пароль должен содержать от 12 до 72 байт")
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)

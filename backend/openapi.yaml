@@ -233,7 +233,7 @@ paths:
     get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения аудита } } }
   /admin/users:
     get: { security: [{ sessionCookie: [] }], summary: Список пользователей, responses: { '200': { description: Пользователи }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка получения пользователей } } }
-    post: { security: [{ sessionCookie: [] }], summary: Создать пользователя, responses: { '201': { description: Пользователь создан }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка защиты пароля } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать пользователя, description: "Пароль должен содержать от 12 до 72 байт в UTF-8.", responses: { '201': { description: Пользователь создан }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка защиты пароля } } }
   /admin/users/{userID}/deactivate:
     parameters: [{ name: userID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post:
