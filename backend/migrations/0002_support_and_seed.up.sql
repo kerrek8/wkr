@@ -61,21 +61,3 @@ SELECT 'Общее', 'demo_indicator', 'Демонстрационный пок�
 FROM units WHERE code = 'unit'
 ON CONFLICT (category, code) DO NOTHING;
 
--- Демонстрационная учетная запись. Пароль рекомендуется изменить после первого входа.
-INSERT INTO users (department_id, role_id, full_name, position, login, password_hash)
-SELECT d.id, r.id, 'Администратор демонстрации', 'Администратор', 'admin', crypt('ChangeMe123!', gen_salt('bf'))
-FROM departments d CROSS JOIN roles r
-WHERE d.name = 'Лаборатория НИР' AND r.code = 'admin'
-  AND NOT EXISTS (SELECT 1 FROM users WHERE lower(login) = lower('admin'));
-
-INSERT INTO users (department_id, role_id, full_name, position, login, password_hash)
-SELECT d.id, r.id, 'Исследователь демонстрации', 'Исследователь', 'researcher', crypt('Researcher123!', gen_salt('bf'))
-FROM departments d CROSS JOIN roles r
-WHERE d.name = 'Лаборатория НИР' AND r.code = 'researcher'
-  AND NOT EXISTS (SELECT 1 FROM users WHERE lower(login) = lower('researcher'));
-
-INSERT INTO users (department_id, role_id, full_name, position, login, password_hash)
-SELECT d.id, r.id, 'Заведующий демонстрации', 'Заведующий лабораторией', 'manager', crypt('Manager123!', gen_salt('bf'))
-FROM departments d CROSS JOIN roles r
-WHERE d.name = 'Лаборатория НИР' AND r.code = 'lab_manager'
-  AND NOT EXISTS (SELECT 1 FROM users WHERE lower(login) = lower('manager'));

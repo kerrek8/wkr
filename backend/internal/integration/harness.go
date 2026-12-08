@@ -38,6 +38,25 @@ type integrationHarness struct {
 
 func newIntegrationHarness(t *testing.T) *integrationHarness {
 	t.Helper()
+	h := newEmptyIntegrationHarness(t)
+	_, err := h.pool.Exec(context.Background(), `
+INSERT INTO users (department_id, role_id, full_name, login, password_hash)
+SELECT d.id, r.id, seed.full_name, seed.login, crypt(seed.password, gen_salt('bf'))
+FROM departments d CROSS JOIN roles r
+JOIN (VALUES
+    ('admin', 'admin', 'Integration admin', 'ChangeMe123!'),
+    ('researcher', 'researcher', 'Integration researcher', 'Researcher123!'),
+    ('lab_manager', 'manager', 'Integration manager', 'Manager123!')
+) AS seed(role, login, full_name, password) ON seed.role = r.code
+WHERE d.name = 'Лаборатория НИР'`)
+	if err != nil {
+		t.Fatalf("seed integration users: %v", err)
+	}
+	return h
+}
+
+func newEmptyIntegrationHarness(t *testing.T) *integrationHarness {
+	t.Helper()
 	if os.Getenv("VNIRO_INTEGRATION") != "1" {
 		t.Skip("PostgreSQL integration tests disabled; set VNIRO_INTEGRATION=1")
 	}
