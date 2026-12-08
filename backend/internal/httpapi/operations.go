@@ -27,15 +27,27 @@ import (
 
 const docxContentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
+const (
+	maxImportFiles          = 10
+	maxImportBodySize int64 = 64 * 1024 * 1024
+)
+
 func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {
 	if !s.hasRole(r, "admin") {
 		writeError(w, 403, "forbidden", "Требуется роль администратора")
 		return
 	}
-	if err := r.ParseMultipartForm(maxFileSize + 1024); err != nil {
-		writeError(w, 400, "invalid_file", "Файл превышает лимит 20 МБ")
+	r.Body = http.MaxBytesReader(w, r.Body, maxFileSize+64*1024)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		var limitErr *http.MaxBytesError
+		if errors.As(err, &limitErr) {
+			writeError(w, 413, "request_too_large", "Размер запроса превышает допустимый")
+		} else {
+			writeError(w, 400, "invalid_file", "Некорректный запрос загрузки")
+		}
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, 400, "file_required", "Передайте поле file")
@@ -488,6 +500,25 @@ func importDocumentData(content []byte, profile importProfile) (map[string]strin
 }
 
 func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxImportBodySize)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		var limitErr *http.MaxBytesError
+		if errors.As(err, &limitErr) {
+			writeError(w, 413, "request_too_large", "Размер пакета превышает 64 МиБ")
+		} else {
+			writeError(w, 400, "invalid_batch", "Некорректный пакет")
+		}
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	fileCount := 0
+	for _, group := range r.MultipartForm.File {
+		fileCount += len(group)
+	}
+	if fileCount > maxImportFiles {
+		writeError(w, 413, "too_many_files", "Пакет может содержать не более 10 файлов")
+		return
+	}
 	user := userFromContext(r)
 	mode := r.FormValue("mode")
 	if mode == "" {
@@ -504,10 +535,6 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 	profile, err := importProfileFromRequest(r)
 	if err != nil {
 		writeError(w, 400, "invalid_profile", err.Error())
-		return
-	}
-	if err := r.ParseMultipartForm(maxFileSize*10 + 1024); err != nil {
-		writeError(w, 400, "invalid_batch", "Слишком большой пакет")
 		return
 	}
 	files := r.MultipartForm.File["files"]

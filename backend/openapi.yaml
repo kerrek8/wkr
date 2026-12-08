@@ -213,9 +213,9 @@ paths:
     get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX } } }
   /templates:
     get: { security: [{ sessionCookie: [] }], summary: Список шаблонов, responses: { '200': { description: Шаблоны } } }
-    post: { security: [{ sessionCookie: [] }], summary: Загрузить DOCX-шаблон, responses: { '201': { description: Шаблон сохранен } } }
+    post: { security: [{ sessionCookie: [] }], summary: Загрузить DOCX-шаблон, responses: { '201': { description: Шаблон сохранен }, '413': { description: Размер запроса превышает допустимый } } }
   /imports:
-    post: { security: [{ sessionCookie: [] }], summary: Запустить пакетный импорт, responses: { '202': { description: Пакет создан } } }
+    post: { security: [{ sessionCookie: [] }], summary: Запустить пакетный импорт, description: "Не более 10 файлов и 64 МиБ на весь multipart-запрос; файл не более 20 МиБ.", responses: { '202': { description: Пакет создан }, '413': { description: Превышен размер пакета или число файлов } } }
   /imports/{batchID}:
     parameters: [{ name: batchID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус } } }

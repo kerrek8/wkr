@@ -709,7 +709,7 @@ CREATE INDEX ix_attachments_content_type ON attachments (content_type);
 CREATE INDEX ix_import_batches_started_by_date ON import_batches (started_by, started_at);
 CREATE INDEX ix_import_batches_status_date ON import_batches (status, started_at);
 CREATE INDEX ix_import_files_batch_status ON import_files (import_batch_id, status);
-CREATE UNIQUE INDEX uq_import_files_batch_hash ON import_files (import_batch_id, sha256_hash);
+CREATE UNIQUE INDEX uq_import_files_batch_hash ON import_files (import_batch_id, sha256_hash) WHERE status <> 'skipped';
 CREATE INDEX ix_import_files_card ON import_files (research_card_id);
 CREATE INDEX ix_import_errors_file_created ON import_errors (import_file_id, created_at);
 CREATE INDEX ix_import_errors_code ON import_errors (error_code);
