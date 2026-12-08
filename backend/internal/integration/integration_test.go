@@ -109,6 +109,12 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 		if status != http.StatusOK || !strings.Contains(string(body), `"samples":[`) || !strings.Contains(string(body), `"methods":[`) {
 			t.Fatalf("card details status=%d body=%s", status, body)
 		}
+		samples := aiObjects(t, decodeObject(t, body), "samples")
+		measurements := aiObjects(t, samples[0], "measurements")
+		indicators := aiObjects(t, dictionaries, "indicators")
+		if len(measurements) != 1 || measurements[0]["indicator"] != indicators[0]["name"] {
+			t.Fatalf("measurement indicator missing: %s", body)
+		}
 		status, _, body = researcher.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/samples/%d/measurements", cardID, sampleID), map[string]any{"indicator_id": indicatorID})
 		if status != http.StatusBadRequest {
 			t.Fatalf("invalid measurement status=%d body=%s", status, body)
