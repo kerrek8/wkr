@@ -866,8 +866,18 @@ func (s *server) runBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "backup_error", "Не удалось подготовить каталог backup")
 		return
 	}
-	name := fmt.Sprintf("vniro-%s.dump", time.Now().UTC().Format("20060102T150405Z"))
-	target := filepath.Join(dir, name)
+	file, err := os.CreateTemp(dir, "vniro-"+time.Now().UTC().Format("20060102T150405Z")+"-*.dump")
+	if err != nil {
+		writeError(w, 500, "backup_error", "Не удалось создать файл backup")
+		return
+	}
+	target := file.Name()
+	if err := file.Close(); err != nil {
+		_ = os.Remove(target)
+		writeError(w, 500, "backup_error", "Не удалось подготовить файл backup")
+		return
+	}
+	name := filepath.Base(target)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, envOr("DATABASE_URL", ""), "--format=custom", "--file", target)
