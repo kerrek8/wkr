@@ -18,8 +18,8 @@ type sessionStoreFake struct {
 	touched bool
 }
 
-func (f *sessionStoreFake) CreateSession(context.Context, store.CreateSessionParams) error {
-	return nil
+func (f *sessionStoreFake) CreateSession(context.Context, store.CreateSessionParams) (int64, error) {
+	return 1, nil
 }
 func (f *sessionStoreFake) DeleteSession(context.Context, string) error { return nil }
 func (f *sessionStoreFake) GetUserBySessionToken(context.Context, string) (store.GetUserBySessionTokenRow, error) {
@@ -45,7 +45,7 @@ func TestAuthenticateMapsGeneratedRowToDTO(t *testing.T) {
 		ID: 9, DepartmentID: 3, FullName: "Researcher", Login: "researcher",
 		PasswordHash: string(hash), Role: "researcher",
 	}}
-	user, err := NewSessionService(fake).Authenticate(context.Background(), dto.LoginRequest{Login: " researcher ", Password: "secret"})
+	user, _, err := NewSessionService(fake).Authenticate(context.Background(), dto.LoginRequest{Login: " researcher ", Password: "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestAuthenticateMapsGeneratedRowToDTO(t *testing.T) {
 
 func TestAuthenticateRejectsWrongPassword(t *testing.T) {
 	fake := &sessionStoreFake{login: store.GetUserForLoginRow{ID: 9, PasswordHash: "not-a-bcrypt-hash"}}
-	_, err := NewSessionService(fake).Authenticate(context.Background(), dto.LoginRequest{Login: "researcher", Password: "wrong"})
+	_, _, err := NewSessionService(fake).Authenticate(context.Background(), dto.LoginRequest{Login: "researcher", Password: "wrong"})
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("err=%v", err)
 	}

@@ -4,13 +4,18 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/vniro/web-mvp/backend/internal/dto"
+	"github.com/vniro/web-mvp/backend/internal/service"
+	"github.com/vniro/web-mvp/backend/internal/store"
 )
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -20,7 +25,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := s.sessions.Authenticate(r.Context(), input)
+	user, passwordHash, err := s.sessions.Authenticate(r.Context(), input)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Неверный логин или пароль")
 		return
@@ -33,7 +38,11 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	token := hex.EncodeToString(tokenBytes)
 	expiresAt := time.Now().UTC().Add(s.sessionTTL)
-	err = s.sessions.Create(r.Context(), user.ID, hashToken(token), expiresAt)
+	err = s.sessions.Create(r.Context(), user.ID, passwordHash, hashToken(token), expiresAt)
+	if errors.Is(err, service.ErrInvalidCredentials) {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Неверный логин или пароль")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "session_error", "Не удалось сохранить сессию")
 		return
@@ -52,6 +61,58 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, userFromContext(r))
+}
+
+func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &input); err != nil || input.CurrentPassword == "" || len(input.NewPassword) < 12 || len(input.NewPassword) > 72 {
+		writeError(w, 400, "invalid_password", "Новый пароль должен содержать от 12 до 72 байт")
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeError(w, 500, "database_error", "Не удалось начать операцию")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	queries := s.store.WithTx(tx)
+	user := userFromContext(r)
+	currentHash, err := queries.GetPasswordForUpdate(r.Context(), int32(user.ID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 401, "invalid_credentials", "Неверный текущий пароль")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "database_error", "Не удалось получить пользователя")
+		return
+	}
+	if bcrypt.CompareHashAndPassword([]byte(currentHash), []byte(input.CurrentPassword)) != nil {
+		writeError(w, 401, "invalid_credentials", "Неверный текущий пароль")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(input.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		writeError(w, 500, "hash_error", "Не удалось защитить пароль")
+		return
+	}
+	if err := queries.UpdateUserPassword(r.Context(), store.UpdateUserPasswordParams{ID: int32(user.ID), PasswordHash: string(hash)}); err != nil {
+		writeError(w, 500, "database_error", "Не удалось изменить пароль")
+		return
+	}
+	if err := queries.DeleteUserSessions(r.Context(), int32(user.ID)); err != nil {
+		writeError(w, 500, "database_error", "Не удалось отозвать сессии")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, 500, "database_error", "Не удалось завершить операцию")
+		return
+	}
+	_ = s.audit(r.Context(), user.ID, "change_password", "users", strconv.Itoa(user.ID), nil, nil)
+	http.SetCookie(w, &http.Cookie{Name: "vniro_session", Value: "", Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	writeJSON(w, 200, map[string]string{"status": "password_changed"})
 }
 
 func (s *server) userFromRequest(r *http.Request) (currentUser, error) {

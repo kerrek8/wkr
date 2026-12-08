@@ -16,7 +16,7 @@ import (
 var ErrInvalidCredentials = errors.New("invalid credentials")
 
 type SessionStore interface {
-	CreateSession(context.Context, store.CreateSessionParams) error
+	CreateSession(context.Context, store.CreateSessionParams) (int64, error)
 	DeleteSession(context.Context, string) error
 	GetUserBySessionToken(context.Context, string) (store.GetUserBySessionTokenRow, error)
 	GetUserForLogin(context.Context, string) (store.GetUserForLoginRow, error)
@@ -31,15 +31,15 @@ func NewSessionService(queries SessionStore) *SessionService {
 	return &SessionService{queries: queries}
 }
 
-func (s *SessionService) Authenticate(ctx context.Context, request dto.LoginRequest) (dto.UserResponse, error) {
+func (s *SessionService) Authenticate(ctx context.Context, request dto.LoginRequest) (dto.UserResponse, string, error) {
 	row, err := s.queries.GetUserForLogin(ctx, strings.TrimSpace(request.Login))
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(row.PasswordHash), []byte(request.Password)) != nil {
-		return dto.UserResponse{}, ErrInvalidCredentials
+		return dto.UserResponse{}, "", ErrInvalidCredentials
 	}
 	return dto.UserResponse{
 		ID: int(row.ID), DepartmentID: int(row.DepartmentID), FullName: row.FullName,
 		Login: row.Login, Role: row.Role,
-	}, nil
+	}, row.PasswordHash, nil
 }
 
 func (s *SessionService) Resolve(ctx context.Context, tokenHash string) (dto.UserResponse, error) {
@@ -54,11 +54,18 @@ func (s *SessionService) Resolve(ctx context.Context, tokenHash string) (dto.Use
 	}, nil
 }
 
-func (s *SessionService) Create(ctx context.Context, userID int, tokenHash string, expiresAt time.Time) error {
-	return s.queries.CreateSession(ctx, store.CreateSessionParams{
-		UserID: int32(userID), TokenHash: tokenHash,
+func (s *SessionService) Create(ctx context.Context, userID int, passwordHash, tokenHash string, expiresAt time.Time) error {
+	count, err := s.queries.CreateSession(ctx, store.CreateSessionParams{
+		UserID: int32(userID), PasswordHash: passwordHash, TokenHash: tokenHash,
 		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
 	})
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrInvalidCredentials
+	}
+	return nil
 }
 
 func (s *SessionService) Delete(ctx context.Context, tokenHash string) error {

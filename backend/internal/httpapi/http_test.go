@@ -19,8 +19,8 @@ import (
 
 type rejectingQueries struct{}
 
-func (rejectingQueries) CreateSession(context.Context, store.CreateSessionParams) error {
-	return errors.New("unexpected session write")
+func (rejectingQueries) CreateSession(context.Context, store.CreateSessionParams) (int64, error) {
+	return 0, errors.New("unexpected session write")
 }
 func (rejectingQueries) DeleteSession(context.Context, string) error { return nil }
 func (rejectingQueries) GetUserBySessionToken(context.Context, string) (store.GetUserBySessionTokenRow, error) {
@@ -72,8 +72,8 @@ func TestSessionMiddlewareReturnsUnauthorizedWithoutToken(t *testing.T) {
 
 type authenticatedQueries struct{}
 
-func (authenticatedQueries) CreateSession(context.Context, store.CreateSessionParams) error {
-	return nil
+func (authenticatedQueries) CreateSession(context.Context, store.CreateSessionParams) (int64, error) {
+	return 1, nil
 }
 func (authenticatedQueries) DeleteSession(context.Context, string) error { return nil }
 func (authenticatedQueries) GetUserForLogin(context.Context, string) (store.GetUserForLoginRow, error) {

@@ -11,20 +11,33 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createSession = `-- name: CreateSession :exec
+const createSession = `-- name: CreateSession :execrows
+WITH active_user AS (
+    SELECT id FROM users WHERE id = $3::integer AND is_active
+      AND password_hash = $4::varchar FOR UPDATE
+)
 INSERT INTO sessions (user_id, token_hash, expires_at)
-VALUES ($1, $2, $3)
+SELECT id, $1::varchar, $2::timestamptz FROM active_user
 `
 
 type CreateSessionParams struct {
-	UserID    int32              `json:"user_id"`
-	TokenHash string             `json:"token_hash"`
-	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	TokenHash    string             `json:"token_hash"`
+	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
+	UserID       int32              `json:"user_id"`
+	PasswordHash string             `json:"password_hash"`
 }
 
-func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
-	_, err := q.db.Exec(ctx, createSession, arg.UserID, arg.TokenHash, arg.ExpiresAt)
-	return err
+func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createSession,
+		arg.TokenHash,
+		arg.ExpiresAt,
+		arg.UserID,
+		arg.PasswordHash,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSession = `-- name: DeleteSession :exec
@@ -34,6 +47,17 @@ DELETE FROM sessions WHERE token_hash = $1
 func (q *Queries) DeleteSession(ctx context.Context, tokenHash string) error {
 	_, err := q.db.Exec(ctx, deleteSession, tokenHash)
 	return err
+}
+
+const getPasswordForUpdate = `-- name: GetPasswordForUpdate :one
+SELECT password_hash FROM users WHERE id = $1 AND is_active FOR UPDATE
+`
+
+func (q *Queries) GetPasswordForUpdate(ctx context.Context, id int32) (string, error) {
+	row := q.db.QueryRow(ctx, getPasswordForUpdate, id)
+	var password_hash string
+	err := row.Scan(&password_hash)
+	return password_hash, err
 }
 
 const getUserBySessionToken = `-- name: GetUserBySessionToken :one
@@ -101,5 +125,19 @@ UPDATE sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE token_hash = $1
 
 func (q *Queries) TouchSession(ctx context.Context, tokenHash string) error {
 	_, err := q.db.Exec(ctx, touchSession, tokenHash)
+	return err
+}
+
+const updateUserPassword = `-- name: UpdateUserPassword :exec
+UPDATE users SET password_hash = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1
+`
+
+type UpdateUserPasswordParams struct {
+	ID           int32  `json:"id"`
+	PasswordHash string `json:"password_hash"`
+}
+
+func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
+	_, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordHash)
 	return err
 }

@@ -33,7 +33,7 @@ type Querier interface {
 	CreateRejectedImportFile(ctx context.Context, arg CreateRejectedImportFileParams) (int64, error)
 	CreateRevisionCard(ctx context.Context, arg CreateRevisionCardParams) (int32, error)
 	CreateSample(ctx context.Context, arg CreateSampleParams) (int32, error)
-	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	CreateSession(ctx context.Context, arg CreateSessionParams) (int64, error)
 	CreateSkippedImportFile(ctx context.Context, arg CreateSkippedImportFileParams) error
 	CreateTemplate(ctx context.Context, arg CreateTemplateParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int32, error)
@@ -52,6 +52,7 @@ type Querier interface {
 	GetDocumentCard(ctx context.Context, id int32) (GetDocumentCardRow, error)
 	GetGeneratedDocument(ctx context.Context, arg GetGeneratedDocumentParams) (GetGeneratedDocumentRow, error)
 	GetImportBatch(ctx context.Context, id int64) (GetImportBatchRow, error)
+	GetPasswordForUpdate(ctx context.Context, id int32) (string, error)
 	GetRevisionSource(ctx context.Context, arg GetRevisionSourceParams) (GetRevisionSourceRow, error)
 	GetSampleContext(ctx context.Context, id int32) (GetSampleContextRow, error)
 	GetUserBySessionToken(ctx context.Context, tokenHash string) (GetUserBySessionTokenRow, error)
@@ -91,6 +92,7 @@ type Querier interface {
 	TransitionCardOld(ctx context.Context, arg TransitionCardOldParams) ([]byte, error)
 	UpdateCard(ctx context.Context, arg UpdateCardParams) (pgconn.CommandTag, error)
 	UpdateSample(ctx context.Context, arg UpdateSampleParams) (pgconn.CommandTag, error)
+	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertAttachmentEmbedding(ctx context.Context, arg UpsertAttachmentEmbeddingParams) error
 	UserForDeactivation(ctx context.Context, id int32) (UserForDeactivationRow, error)
 }

@@ -66,6 +66,18 @@ paths:
         '401': { description: Неверные учетные данные }
   /auth/logout:
     post: { summary: Завершить сессию, responses: { '200': { description: Выполнено } } }
+  /auth/password:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Сменить собственный пароль и отозвать все сессии
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, additionalProperties: false, required: [current_password, new_password], properties: { current_password: { type: string, format: password }, new_password: { type: string, format: password, description: "12–72 байта" } } } }
+      responses:
+        '200': { description: Пароль изменён; требуется повторный вход }
+        '400': { description: Некорректный запрос или длина пароля }
+        '401': { description: Неверный пароль или отсутствует сессия }
   /me:
     get: { security: [{ sessionCookie: [] }], summary: Текущий пользователь, responses: { '200': { description: Пользователь } } }
   /dictionaries:

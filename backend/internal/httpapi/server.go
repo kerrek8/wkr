@@ -76,6 +76,7 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 		r.Post("/auth/logout", s.logout)
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireUser)
+			r.Post("/auth/password", s.changePassword)
 			r.Get("/me", s.me)
 			r.Get("/dictionaries", s.dictionaries)
 			r.Route("/research-cards", func(r chi.Router) {
