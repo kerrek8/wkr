@@ -550,31 +550,48 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		}
 		sum := sha256.Sum256(content)
 		hash := hex.EncodeToString(sum[:])
-		duplicate, _ := s.store.ImportFileExists(r.Context(), store.ImportFileExistsParams{ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true}})
+		duplicate, err := s.store.ImportFileExists(r.Context(), store.ImportFileExistsParams{ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true}})
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось проверить файл")
+			return
+		}
 		if duplicate {
 			result, _ := json.Marshal(map[string]any{"code": "duplicate", "message": "Файл с таким SHA-256 уже есть в пакете", "sha256_hash": hash})
-			_ = s.store.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content, Result: result})
+			if err := s.store.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content, Result: result}); err != nil {
+				writeError(w, 500, "database_error", "Не удалось сохранить отчёт о дубликате")
+				return
+			}
 			skipped++
 			continue
 		}
 		tx, err := s.db.Begin(r.Context())
 		if err != nil {
-			failed++
-			continue
+			writeError(w, 500, "database_error", "Не удалось начать импорт файла")
+			return
 		}
 		txStore := s.store.WithTx(tx)
 		fileID, err := txStore.CreateProcessingImportFile(r.Context(), store.CreateProcessingImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content})
 		if err != nil {
 			_ = tx.Rollback(r.Context())
-			failed++
-			continue
+			writeError(w, 500, "database_error", "Не удалось сохранить файл импорта")
+			return
 		}
 		data, parseErr := importDocumentData(content, profile)
 		if parseErr != nil {
 			result, _ := json.Marshal(map[string]string{"code": "parse_error", "message": parseErr.Error()})
-			_ = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result})
-			_ = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "parse_error", Message: parseErr.Error(), Details: result})
-			_ = tx.Commit(r.Context())
+			err = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result})
+			if err == nil {
+				err = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "parse_error", Message: parseErr.Error(), Details: result})
+			}
+			if err == nil {
+				err = tx.Commit(r.Context())
+			} else {
+				_ = tx.Rollback(r.Context())
+			}
+			if err != nil {
+				writeError(w, 500, "database_error", "Не удалось сохранить ошибку разбора")
+				return
+			}
 			failed++
 			continue
 		}
@@ -584,7 +601,6 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		if mode == "validate_only" {
 			result, _ := json.Marshal(resultData)
 			err = txStore.MarkValidatedImportFile(r.Context(), store.MarkValidatedImportFileParams{ID: fileID, Result: result})
-			validated++
 		} else {
 			hasSample := data["sample.fish_species"] != "" || data["sample.fish_age"] != "" || data["sample.examined_count"] != "" || data["sample.sample_weight_or_size"] != "" || data["sample.note"] != ""
 			var speciesID int32
@@ -596,8 +612,8 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 					validationErr = fmt.Errorf("неизвестный вид рыбы: %s", data["sample.fish_species"])
 				} else if err != nil {
 					_ = tx.Rollback(r.Context())
-					failed++
-					continue
+					writeError(w, 500, "database_error", "Не удалось проверить вид рыбы")
+					return
 				}
 				if data["sample.examined_count"] != "" {
 					examined, err = strconv.ParseInt(data["sample.examined_count"], 10, 32)
@@ -611,10 +627,14 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				if err = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result}); err == nil {
 					err = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "validation_error", Message: validationErr.Error(), Details: result})
 				}
-				if err != nil {
-					_ = tx.Rollback(r.Context())
+				if err == nil {
+					err = tx.Commit(r.Context())
 				} else {
-					_ = tx.Commit(r.Context())
+					_ = tx.Rollback(r.Context())
+				}
+				if err != nil {
+					writeError(w, 500, "database_error", "Не удалось сохранить ошибку проверки")
+					return
 				}
 				failed++
 				continue
@@ -642,16 +662,25 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				resultData["card_id"] = cardID
 				result, _ := json.Marshal(resultData)
 				err = txStore.MarkCreatedImportFile(r.Context(), store.MarkCreatedImportFileParams{ID: fileID, ResearchCardID: pgtype.Int4{Int32: cardID, Valid: true}, Result: result})
-				created++
 			}
 		}
 		if err != nil {
 			_ = tx.Rollback(r.Context())
+			if err := s.recordRejectedImportFile(r.Context(), batchID, header.Filename, header.Size, "import_error", "Не удалось записать данные файла"); err != nil {
+				writeError(w, 500, "database_error", "Не удалось сохранить ошибку импорта")
+				return
+			}
 			failed++
 			continue
 		}
 		if err = tx.Commit(r.Context()); err != nil {
-			failed++
+			writeError(w, 500, "database_error", "Не удалось завершить импорт файла")
+			return
+		}
+		if mode == "validate_only" {
+			validated++
+		} else {
+			created++
 		}
 	}
 	status := "completed"
@@ -659,7 +688,10 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		status = "completed_with_errors"
 	}
 	summary, _ := json.Marshal(map[string]int{"created": created, "validated": validated, "skipped": skipped, "error": failed})
-	_ = s.store.FinishImportBatch(r.Context(), store.FinishImportBatchParams{ID: batchID, Status: status, Summary: summary})
+	if err := s.store.FinishImportBatch(r.Context(), store.FinishImportBatchParams{ID: batchID, Status: status, Summary: summary}); err != nil {
+		writeError(w, 500, "database_error", "Не удалось завершить пакет импорта")
+		return
+	}
 	_ = s.audit(r.Context(), user.ID, "import", "import_batches", strconv.FormatInt(batchID, 10), nil, map[string]any{"status": status, "mode": mode, "profile": profile.name})
 	writeJSON(w, 202, map[string]any{"id": batchID, "status": status, "created": created, "validated": validated, "skipped": skipped, "error": failed})
 }

@@ -30,11 +30,12 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 	if err := writer.WriteField("mode", "direct_write"); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []struct{ name, species, count string }{
-		{"unknown.docx", "unknown-species", "2"},
-		{"nonnumeric.docx", species, "many"},
-		{"overflow.docx", species, "2147483648"},
-		{"valid.docx", species, "2"},
+	for _, item := range []struct{ name, species, count, date string }{
+		{"unknown.docx", "unknown-species", "2", ""},
+		{"nonnumeric.docx", species, "many", ""},
+		{"overflow.docx", species, "2147483648", ""},
+		{"invalid-date.docx", species, "2", "not-a-date"},
+		{"valid.docx", species, "2", ""},
 	} {
 		var doc bytes.Buffer
 		zipper := zip.NewWriter(&doc)
@@ -42,7 +43,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = fmt.Fprintf(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Fish species: %s</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: %s</w:t></w:r></w:p></w:body></w:document>`, item.species, item.count)
+		_, err = fmt.Fprintf(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Fish species: %s</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: %s</w:t></w:r></w:p><w:p><w:r><w:t>Catch date start: %s</w:t></w:r></w:p></w:body></w:document>`, item.species, item.count, item.date)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +79,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		t.Fatalf("import: %d %s", resp.StatusCode, body)
 	}
 	result := decodeObject(t, body)
-	if result["created"] != float64(1) || result["error"] != float64(3) {
+	if result["created"] != float64(1) || result["error"] != float64(4) {
 		t.Fatalf("summary: %s", body)
 	}
 	status, _, body = client.request(t, http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", responseID(t, body)), nil)
@@ -86,7 +87,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		t.Fatalf("report: %d %s", status, body)
 	}
 	files := aiObjects(t, decodeObject(t, body), "files")
-	if len(files) != 4 {
+	if len(files) != 5 {
 		t.Fatalf("report: %s", body)
 	}
 	for _, file := range files {
@@ -94,8 +95,12 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 			if file["status"] != "created" {
 				t.Fatalf("valid file: %s", mustJSON(file))
 			}
-		} else if file["status"] != "error" || len(aiObjects(t, file, "errors")) != 1 || aiObjects(t, file, "errors")[0]["code"] != "validation_error" {
+		} else if file["status"] != "error" || len(aiObjects(t, file, "errors")) != 1 {
 			t.Fatalf("invalid file: %s", mustJSON(file))
+		} else if file["file_name"] == "invalid-date.docx" && aiObjects(t, file, "errors")[0]["code"] != "import_error" {
+			t.Fatalf("write failure: %s", mustJSON(file))
+		} else if file["file_name"] != "invalid-date.docx" && aiObjects(t, file, "errors")[0]["code"] != "validation_error" {
+			t.Fatalf("validation failure: %s", mustJSON(file))
 		}
 	}
 	var cards, samples int
