@@ -47,8 +47,6 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-      ai:
-        condition: service_healthy
     volumes:
       - backups:/backups
 
