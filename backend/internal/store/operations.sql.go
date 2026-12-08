@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createFileImportError = `-- name: CreateFileImportError :exec
+INSERT INTO import_errors (import_file_id,error_code,message,details)
+VALUES ($1,$2,$3,$4)
+`
+
+type CreateFileImportErrorParams struct {
+	ImportFileID int64  `json:"import_file_id"`
+	ErrorCode    string `json:"error_code"`
+	Message      string `json:"message"`
+	Details      []byte `json:"details"`
+}
+
+func (q *Queries) CreateFileImportError(ctx context.Context, arg CreateFileImportErrorParams) error {
+	_, err := q.db.Exec(ctx, createFileImportError,
+		arg.ImportFileID,
+		arg.ErrorCode,
+		arg.Message,
+		arg.Details,
+	)
+	return err
+}
+
 const createGeneratedDocument = `-- name: CreateGeneratedDocument :one
 INSERT INTO generated_documents (research_card_id,template_id,document_number,document_date,content_type,content,sha256_hash,generated_by,generation_metadata)
 VALUES ($1,$2,$3,CURRENT_DATE,$4,$5,$6,$7,$8) RETURNING id
@@ -149,11 +171,11 @@ VALUES ($1,$2,$3,$4,$5,'processing') RETURNING id
 `
 
 type CreateProcessingImportFileParams struct {
-	ImportBatchID int64  `json:"import_batch_id"`
-	FileName      string `json:"file_name"`
-	FileSizeBytes int64  `json:"file_size_bytes"`
-	Sha256Hash    string `json:"sha256_hash"`
-	Content       []byte `json:"content"`
+	ImportBatchID int64       `json:"import_batch_id"`
+	FileName      string      `json:"file_name"`
+	FileSizeBytes int64       `json:"file_size_bytes"`
+	Sha256Hash    pgtype.Text `json:"sha256_hash"`
+	Content       []byte      `json:"content"`
 }
 
 func (q *Queries) CreateProcessingImportFile(ctx context.Context, arg CreateProcessingImportFileParams) (int64, error) {
@@ -169,18 +191,42 @@ func (q *Queries) CreateProcessingImportFile(ctx context.Context, arg CreateProc
 	return id, err
 }
 
+const createRejectedImportFile = `-- name: CreateRejectedImportFile :one
+INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,status,error_count,result)
+VALUES ($1,$2,$3,'error',1,$4) RETURNING id
+`
+
+type CreateRejectedImportFileParams struct {
+	ImportBatchID int64  `json:"import_batch_id"`
+	FileName      string `json:"file_name"`
+	FileSizeBytes int64  `json:"file_size_bytes"`
+	Result        []byte `json:"result"`
+}
+
+func (q *Queries) CreateRejectedImportFile(ctx context.Context, arg CreateRejectedImportFileParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createRejectedImportFile,
+		arg.ImportBatchID,
+		arg.FileName,
+		arg.FileSizeBytes,
+		arg.Result,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createSkippedImportFile = `-- name: CreateSkippedImportFile :exec
 INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,sha256_hash,content,status,result)
 VALUES ($1,$2,$3,$4,$5,'skipped',$6)
 `
 
 type CreateSkippedImportFileParams struct {
-	ImportBatchID int64  `json:"import_batch_id"`
-	FileName      string `json:"file_name"`
-	FileSizeBytes int64  `json:"file_size_bytes"`
-	Sha256Hash    string `json:"sha256_hash"`
-	Content       []byte `json:"content"`
-	Result        []byte `json:"result"`
+	ImportBatchID int64       `json:"import_batch_id"`
+	FileName      string      `json:"file_name"`
+	FileSizeBytes int64       `json:"file_size_bytes"`
+	Sha256Hash    pgtype.Text `json:"sha256_hash"`
+	Content       []byte      `json:"content"`
+	Result        []byte      `json:"result"`
 }
 
 func (q *Queries) CreateSkippedImportFile(ctx context.Context, arg CreateSkippedImportFileParams) error {
@@ -387,8 +433,8 @@ SELECT EXISTS (SELECT 1 FROM import_files WHERE import_batch_id=$1 AND sha256_ha
 `
 
 type ImportFileExistsParams struct {
-	ImportBatchID int64  `json:"import_batch_id"`
-	Sha256Hash    string `json:"sha256_hash"`
+	ImportBatchID int64       `json:"import_batch_id"`
+	Sha256Hash    pgtype.Text `json:"sha256_hash"`
 }
 
 func (q *Queries) ImportFileExists(ctx context.Context, arg ImportFileExistsParams) (bool, error) {
@@ -576,7 +622,7 @@ func (q *Queries) ListImportErrors(ctx context.Context, importFileID int64) ([]L
 }
 
 const listImportFiles = `-- name: ListImportFiles :many
-SELECT id AS id,file_name AS file_name,file_size_bytes AS file_size_bytes,sha256_hash AS sha256_hash,status AS status,research_card_id AS research_card_id,error_count AS error_count,COALESCE(result,'{}'::jsonb) AS result
+SELECT id AS id,file_name AS file_name,file_size_bytes AS file_size_bytes,COALESCE(sha256_hash,'')::varchar AS sha256_hash,status AS status,research_card_id AS research_card_id,error_count AS error_count,COALESCE(result,'{}'::jsonb) AS result
 FROM import_files WHERE import_batch_id=$1 ORDER BY id
 `
 

@@ -223,7 +223,7 @@ type ImportFile struct {
 	ImportBatchID  int64              `json:"import_batch_id"`
 	FileName       string             `json:"file_name"`
 	FileSizeBytes  int64              `json:"file_size_bytes"`
-	Sha256Hash     string             `json:"sha256_hash"`
+	Sha256Hash     pgtype.Text        `json:"sha256_hash"`
 	Content        []byte             `json:"content"`
 	Status         string             `json:"status"`
 	ResearchCardID pgtype.Int4        `json:"research_card_id"`

@@ -62,6 +62,14 @@ VALUES ($1,$2,$3,$4,$5,'skipped',$6);
 INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,sha256_hash,content,status)
 VALUES ($1,$2,$3,$4,$5,'processing') RETURNING id;
 
+-- name: CreateRejectedImportFile :one
+INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,status,error_count,result)
+VALUES ($1,$2,$3,'error',1,$4) RETURNING id;
+
+-- name: CreateFileImportError :exec
+INSERT INTO import_errors (import_file_id,error_code,message,details)
+VALUES ($1,$2,$3,$4);
+
 -- name: MarkImportFileError :exec
 UPDATE import_files SET status='error',error_count=1,result=$2 WHERE id=$1;
 
@@ -92,7 +100,7 @@ UPDATE import_batches SET status=$2,finished_at=CURRENT_TIMESTAMP,summary=$3 WHE
 -- name: GetImportBatch :one
 SELECT started_by AS started_by,status AS status,mode AS mode,COALESCE(summary,'{}'::jsonb) AS summary FROM import_batches WHERE id=$1;
 -- name: ListImportFiles :many
-SELECT id AS id,file_name AS file_name,file_size_bytes AS file_size_bytes,sha256_hash AS sha256_hash,status AS status,research_card_id AS research_card_id,error_count AS error_count,COALESCE(result,'{}'::jsonb) AS result
+SELECT id AS id,file_name AS file_name,file_size_bytes AS file_size_bytes,COALESCE(sha256_hash,'')::varchar AS sha256_hash,status AS status,research_card_id AS research_card_id,error_count AS error_count,COALESCE(result,'{}'::jsonb) AS result
 FROM import_files WHERE import_batch_id=$1 ORDER BY id;
 
 -- name: ListImportErrors :many

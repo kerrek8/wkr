@@ -522,23 +522,38 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 	}
 	created, validated, skipped, failed := 0, 0, 0, 0
 	for _, header := range files {
+		var content []byte
+		var failureCode, failureMessage string
 		file, openErr := header.Open()
 		if openErr != nil {
-			failed++
-			continue
+			failureCode, failureMessage = "read_error", "Не удалось открыть файл"
+		} else {
+			var readErr error
+			content, readErr = io.ReadAll(io.LimitReader(file, maxFileSize+1))
+			_ = file.Close()
+			switch {
+			case readErr != nil:
+				failureCode, failureMessage = "read_error", "Не удалось прочитать файл"
+			case len(content) == 0:
+				failureCode, failureMessage = "invalid_size", "Файл пуст"
+			case int64(len(content)) > maxFileSize:
+				failureCode, failureMessage = "invalid_size", "Файл превышает лимит 20 МБ"
+			}
 		}
-		content, readErr := io.ReadAll(io.LimitReader(file, maxFileSize+1))
-		_ = file.Close()
-		if readErr != nil || len(content) < 1 || int64(len(content)) > maxFileSize {
+		if failureCode != "" {
+			if err := s.recordRejectedImportFile(r.Context(), batchID, header.Filename, header.Size, failureCode, failureMessage); err != nil {
+				writeError(w, 500, "database_error", "Не удалось сохранить отчёт об ошибке файла")
+				return
+			}
 			failed++
 			continue
 		}
 		sum := sha256.Sum256(content)
 		hash := hex.EncodeToString(sum[:])
-		duplicate, _ := s.store.ImportFileExists(r.Context(), store.ImportFileExistsParams{ImportBatchID: batchID, Sha256Hash: hash})
+		duplicate, _ := s.store.ImportFileExists(r.Context(), store.ImportFileExistsParams{ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true}})
 		if duplicate {
 			result, _ := json.Marshal(map[string]any{"code": "duplicate", "message": "Файл с таким SHA-256 уже есть в пакете", "sha256_hash": hash})
-			_ = s.store.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: hash, Content: content, Result: result})
+			_ = s.store.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content, Result: result})
 			skipped++
 			continue
 		}
@@ -548,7 +563,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		txStore := s.store.WithTx(tx)
-		fileID, err := txStore.CreateProcessingImportFile(r.Context(), store.CreateProcessingImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: hash, Content: content})
+		fileID, err := txStore.CreateProcessingImportFile(r.Context(), store.CreateProcessingImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content})
 		if err != nil {
 			_ = tx.Rollback(r.Context())
 			failed++
@@ -647,6 +662,28 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.FinishImportBatch(r.Context(), store.FinishImportBatchParams{ID: batchID, Status: status, Summary: summary})
 	_ = s.audit(r.Context(), user.ID, "import", "import_batches", strconv.FormatInt(batchID, 10), nil, map[string]any{"status": status, "mode": mode, "profile": profile.name})
 	writeJSON(w, 202, map[string]any{"id": batchID, "status": status, "created": created, "validated": validated, "skipped": skipped, "error": failed})
+}
+
+func (s *server) recordRejectedImportFile(ctx context.Context, batchID int64, name string, size int64, code, message string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	queries := s.store.WithTx(tx)
+	result, _ := json.Marshal(map[string]string{"code": code, "message": message})
+	id, err := queries.CreateRejectedImportFile(ctx, store.CreateRejectedImportFileParams{
+		ImportBatchID: batchID, FileName: name, FileSizeBytes: size, Result: result,
+	})
+	if err != nil {
+		return err
+	}
+	if err := queries.CreateFileImportError(ctx, store.CreateFileImportErrorParams{
+		ImportFileID: id, ErrorCode: code, Message: message, Details: result,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func extractDocxText(content []byte) (string, error) {

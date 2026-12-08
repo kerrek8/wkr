@@ -20,6 +20,7 @@ type Querier interface {
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (int64, error)
 	CreateCard(ctx context.Context, arg CreateCardParams) (int32, error)
 	CreateCardMethod(ctx context.Context, arg CreateCardMethodParams) (int32, error)
+	CreateFileImportError(ctx context.Context, arg CreateFileImportErrorParams) error
 	CreateGeneratedDocument(ctx context.Context, arg CreateGeneratedDocumentParams) (int64, error)
 	CreateImportBatch(ctx context.Context, arg CreateImportBatchParams) (int64, error)
 	CreateImportError(ctx context.Context, arg CreateImportErrorParams) error
@@ -28,6 +29,7 @@ type Querier interface {
 	CreateMeasurement(ctx context.Context, arg CreateMeasurementParams) (int32, error)
 	CreateParasitologyFinding(ctx context.Context, arg CreateParasitologyFindingParams) (int32, error)
 	CreateProcessingImportFile(ctx context.Context, arg CreateProcessingImportFileParams) (int64, error)
+	CreateRejectedImportFile(ctx context.Context, arg CreateRejectedImportFileParams) (int64, error)
 	CreateRevisionCard(ctx context.Context, arg CreateRevisionCardParams) (int32, error)
 	CreateSample(ctx context.Context, arg CreateSampleParams) (int32, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) error

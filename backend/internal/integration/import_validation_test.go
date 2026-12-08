@@ -109,3 +109,109 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		t.Fatalf("partial writes: %d cards, %d samples", cards, samples)
 	}
 }
+
+func TestImportReportsRejectedFiles(t *testing.T) {
+	h := newIntegrationHarness(t)
+	handler := integrationHandler(h.pool)
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
+	var batch bytes.Buffer
+	writer := multipart.NewWriter(&batch)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{"empty.docx", nil},
+		{"large.docx", bytes.Repeat([]byte{'x'}, 20*1024*1024+1)},
+		{"valid.docx", integrationDOCX(t)},
+	} {
+		part, err := writer.CreateFormFile("files", file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/imports", &batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := client.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("import: %v %d %s", err, resp.StatusCode, body)
+	}
+	result := decodeObject(t, body)
+	if result["validated"] != float64(1) || result["error"] != float64(2) {
+		t.Fatalf("summary: %s", body)
+	}
+	status, _, body = client.request(t, http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", responseID(t, body)), nil)
+	if status != http.StatusOK {
+		t.Fatalf("report: %d %s", status, body)
+	}
+	files := aiObjects(t, decodeObject(t, body), "files")
+	if len(files) != 3 {
+		t.Fatalf("report: %s", body)
+	}
+	for _, file := range files {
+		if file["file_name"] == "valid.docx" {
+			if file["status"] != "created" {
+				t.Fatalf("valid file: %s", mustJSON(file))
+			}
+		} else if file["status"] != "error" || len(aiObjects(t, file, "errors")) != 1 || aiObjects(t, file, "errors")[0]["code"] != "invalid_size" || file["sha256_hash"] != "" {
+			t.Fatalf("rejected file: %s", mustJSON(file))
+		}
+	}
+
+	var broken bytes.Buffer
+	brokenWriter := multipart.NewWriter(&broken)
+	part, err := brokenWriter.CreateFormFile("files", "unreadable.docx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("unreadable")); err != nil {
+		t.Fatal(err)
+	}
+	if err := brokenWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	form, err := multipart.NewReader(&broken, brokenWriter.Boundary()).ReadForm(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := form.RemoveAll(); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodPost, server.URL+"/api/v1/imports", nil)
+	req.MultipartForm = form
+	for _, cookie := range client.client.Jar.Cookies(req.URL) {
+		req.AddCookie(cookie)
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("unreadable import: %d %s", recorder.Code, recorder.Body.String())
+	}
+	status, _, body = client.request(t, http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", responseID(t, recorder.Body.Bytes())), nil)
+	if status != http.StatusOK {
+		t.Fatalf("unreadable report: %d %s", status, body)
+	}
+	files = aiObjects(t, decodeObject(t, body), "files")
+	if len(files) != 1 || files[0]["status"] != "error" || len(aiObjects(t, files[0], "errors")) != 1 || aiObjects(t, files[0], "errors")[0]["code"] != "read_error" {
+		t.Fatalf("unreadable file report: %s", body)
+	}
+}
