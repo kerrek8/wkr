@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/vniro/web-mvp/backend/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -94,4 +97,66 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.audit(r.Context(), userFromContext(r).ID, "create", "users", strconv.Itoa(int(id)), nil, map[string]any{"login": input.Login, "role": input.RoleCode})
 	writeJSON(w, 201, map[string]int{"id": int(id)})
+}
+
+func (s *server) deactivateUser(w http.ResponseWriter, r *http.Request) {
+	if !s.hasRole(r, "admin") {
+		writeError(w, 403, "forbidden", "Требуется роль администратора")
+		return
+	}
+	id, err := strconv.ParseInt(chi.URLParam(r, "userID"), 10, 32)
+	if err != nil || id < 1 {
+		writeError(w, 400, "invalid_id", "Некорректный идентификатор пользователя")
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		writeError(w, 500, "database_error", "Не удалось начать операцию")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	queries := s.store.WithTx(tx)
+	if err := queries.LockUsersForAdministration(r.Context()); err != nil {
+		writeError(w, 500, "database_error", "Не удалось заблокировать пользователей")
+		return
+	}
+	actor, err := queries.UserForDeactivation(r.Context(), int32(userFromContext(r).ID))
+	if err != nil || !actor.IsActive || actor.Role != "admin" {
+		writeError(w, 403, "forbidden", "Требуется активная учётная запись администратора")
+		return
+	}
+	target, err := queries.UserForDeactivation(r.Context(), int32(id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 404, "not_found", "Пользователь не найден")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "database_error", "Не удалось получить пользователя")
+		return
+	}
+	if target.IsActive && target.Role == "admin" {
+		count, err := queries.CountActiveAdministrators(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось проверить администраторов")
+			return
+		}
+		if count <= 1 {
+			writeError(w, 409, "last_admin", "Нельзя отключить последнего администратора")
+			return
+		}
+	}
+	if err := queries.DeactivateUser(r.Context(), int32(id)); err != nil {
+		writeError(w, 500, "database_error", "Не удалось отключить пользователя")
+		return
+	}
+	if err := queries.DeleteUserSessions(r.Context(), int32(id)); err != nil {
+		writeError(w, 500, "database_error", "Не удалось отозвать сессии")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, 500, "database_error", "Не удалось завершить операцию")
+		return
+	}
+	_ = s.audit(r.Context(), userFromContext(r).ID, "deactivate", "users", strconv.FormatInt(id, 10), nil, nil)
+	writeJSON(w, 200, map[string]string{"status": "deactivated"})
 }

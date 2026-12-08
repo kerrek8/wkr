@@ -9,6 +9,18 @@ import (
 	"context"
 )
 
+const countActiveAdministrators = `-- name: CountActiveAdministrators :one
+SELECT count(*) FROM users u JOIN roles r ON r.id = u.role_id
+WHERE u.is_active AND r.code = 'admin'
+`
+
+func (q *Queries) CountActiveAdministrators(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAdministrators)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (department_id, role_id, full_name, position, login, password_hash)
 VALUES ($1::integer, (SELECT id FROM roles WHERE code = $2::varchar), $3::varchar, $4::varchar, $5::varchar, $6::varchar)
@@ -36,6 +48,24 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int32, 
 	var id int32
 	err := row.Scan(&id)
 	return id, err
+}
+
+const deactivateUser = `-- name: DeactivateUser :exec
+UPDATE users SET is_active = false, updated_at = CURRENT_TIMESTAMP WHERE id = $1
+`
+
+func (q *Queries) DeactivateUser(ctx context.Context, id int32) error {
+	_, err := q.db.Exec(ctx, deactivateUser, id)
+	return err
+}
+
+const deleteUserSessions = `-- name: DeleteUserSessions :exec
+DELETE FROM sessions WHERE user_id = $1
+`
+
+func (q *Queries) DeleteUserSessions(ctx context.Context, userID int32) error {
+	_, err := q.db.Exec(ctx, deleteUserSessions, userID)
+	return err
 }
 
 const listCardSummaries = `-- name: ListCardSummaries :many
@@ -132,4 +162,31 @@ func (q *Queries) ListUsers(ctx context.Context) ([]ListUsersRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockUsersForAdministration = `-- name: LockUsersForAdministration :exec
+LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE
+`
+
+func (q *Queries) LockUsersForAdministration(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockUsersForAdministration)
+	return err
+}
+
+const userForDeactivation = `-- name: UserForDeactivation :one
+SELECT u.is_active, r.code AS role
+FROM users u JOIN roles r ON r.id = u.role_id
+WHERE u.id = $1 FOR UPDATE OF u
+`
+
+type UserForDeactivationRow struct {
+	IsActive bool   `json:"is_active"`
+	Role     string `json:"role"`
+}
+
+func (q *Queries) UserForDeactivation(ctx context.Context, id int32) (UserForDeactivationRow, error) {
+	row := q.db.QueryRow(ctx, userForDeactivation, id)
+	var i UserForDeactivationRow
+	err := row.Scan(&i.IsActive, &i.Role)
+	return i, err
 }

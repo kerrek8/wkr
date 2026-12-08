@@ -22,3 +22,21 @@ ORDER BY u.id;
 INSERT INTO users (department_id, role_id, full_name, position, login, password_hash)
 VALUES (sqlc.arg('department_id')::integer, (SELECT id FROM roles WHERE code = sqlc.arg('role_code')::varchar), sqlc.arg('full_name')::varchar, sqlc.arg('position')::varchar, sqlc.arg('login')::varchar, sqlc.arg('password_hash')::varchar)
 RETURNING id;
+
+-- name: LockUsersForAdministration :exec
+LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE;
+
+-- name: UserForDeactivation :one
+SELECT u.is_active, r.code AS role
+FROM users u JOIN roles r ON r.id = u.role_id
+WHERE u.id = $1 FOR UPDATE OF u;
+
+-- name: CountActiveAdministrators :one
+SELECT count(*) FROM users u JOIN roles r ON r.id = u.role_id
+WHERE u.is_active AND r.code = 'admin';
+
+-- name: DeactivateUser :exec
+UPDATE users SET is_active = false, updated_at = CURRENT_TIMESTAMP WHERE id = $1;
+
+-- name: DeleteUserSessions :exec
+DELETE FROM sessions WHERE user_id = $1;

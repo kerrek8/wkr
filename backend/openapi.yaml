@@ -128,6 +128,18 @@ paths:
   /admin/users:
     get: { security: [{ sessionCookie: [] }], summary: Список пользователей, responses: { '200': { description: Пользователи } } }
     post: { security: [{ sessionCookie: [] }], summary: Создать пользователя, responses: { '201': { description: Пользователь создан } } }
+  /admin/users/{userID}/deactivate:
+    parameters: [{ name: userID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Отключить пользователя и отозвать его сессии
+      responses:
+        '200': { description: Пользователь отключён }
+        '400': { description: Некорректный идентификатор }
+        '401': { description: Требуется авторизация }
+        '403': { description: Требуется активный администратор }
+        '404': { description: Пользователь не найден }
+        '409': { description: Нельзя отключить последнего администратора }
   /admin/backup:
     post: { security: [{ sessionCookie: [] }], summary: Создать серверную backup-копию, responses: { '202': { description: Backup создан } } }
   /ai/conclusion-draft:

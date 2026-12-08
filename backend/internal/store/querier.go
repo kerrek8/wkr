@@ -13,6 +13,7 @@ import (
 type Querier interface {
 	CardEditable(ctx context.Context, arg CardEditableParams) (bool, error)
 	CardVisible(ctx context.Context, arg CardVisibleParams) (bool, error)
+	CountActiveAdministrators(ctx context.Context) (int64, error)
 	CountCards(ctx context.Context, arg CountCardsParams) (int32, error)
 	CreateAIAudit(ctx context.Context, arg CreateAIAuditParams) error
 	CreateAIRequest(ctx context.Context, arg CreateAIRequestParams) (int64, error)
@@ -37,8 +38,10 @@ type Querier interface {
 	CreateTemplate(ctx context.Context, arg CreateTemplateParams) (int64, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (int32, error)
 	DeactivateTemplates(ctx context.Context, templateType string) error
+	DeactivateUser(ctx context.Context, id int32) error
 	DeleteAttachmentEmbeddings(ctx context.Context, attachmentID int64) error
 	DeleteSession(ctx context.Context, tokenHash string) error
+	DeleteUserSessions(ctx context.Context, userID int32) error
 	ExportCards(ctx context.Context, arg ExportCardsParams) ([]ExportCardsRow, error)
 	FailAIRequest(ctx context.Context, arg FailAIRequestParams) error
 	FindFishSpecies(ctx context.Context, lower string) (int32, error)
@@ -76,6 +79,7 @@ type Querier interface {
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	ListVisibleCardEmbeddingSources(ctx context.Context, arg ListVisibleCardEmbeddingSourcesParams) ([]ListVisibleCardEmbeddingSourcesRow, error)
 	ListWaterBodies(ctx context.Context) ([]ListWaterBodiesRow, error)
+	LockUsersForAdministration(ctx context.Context) error
 	MarkCreatedImportFile(ctx context.Context, arg MarkCreatedImportFileParams) error
 	MarkImportFileError(ctx context.Context, arg MarkImportFileErrorParams) error
 	MarkValidatedImportFile(ctx context.Context, arg MarkValidatedImportFileParams) error
@@ -88,6 +92,7 @@ type Querier interface {
 	UpdateCard(ctx context.Context, arg UpdateCardParams) (pgconn.CommandTag, error)
 	UpdateSample(ctx context.Context, arg UpdateSampleParams) (pgconn.CommandTag, error)
 	UpsertAttachmentEmbedding(ctx context.Context, arg UpsertAttachmentEmbeddingParams) error
+	UserForDeactivation(ctx context.Context, id int32) (UserForDeactivationRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

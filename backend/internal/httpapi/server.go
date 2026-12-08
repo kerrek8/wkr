@@ -109,6 +109,7 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 			r.Get("/summaries", s.summaries)
 			r.Get("/admin/users", s.listUsers)
 			r.Post("/admin/users", s.createUser)
+			r.Post("/admin/users/{userID}/deactivate", s.deactivateUser)
 			r.Post("/admin/backup", s.runBackup)
 			r.Get("/research-cards/export.csv", s.exportCardsCSV)
 			r.Post("/ai/conclusion-draft", s.aiConclusionDraft)
