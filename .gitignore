@@ -1,5 +1,7 @@
 # Project documentation is versioned; source/user files remain local inputs.
 docs/user/
+docs/uml/
+docs/database/
 .codegraph/
 # Operating System Files
 Thumbs.db

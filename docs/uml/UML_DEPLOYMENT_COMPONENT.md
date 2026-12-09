@@ -159,9 +159,7 @@ backup_cmd --> volume : pg_dump
 
 ## 6. Связанные документы
 
-- [Дизайн архитектуры](../architecture/2026-12-07-vniro-web-mvp-design.md)
-- [Согласованные требования](../requirements/REQUIREMENTS_AGREED.md)
 - [Целевая схема данных](../database/proposed-schema.md) и [диаграмма](../database/proposed-schema-idef1x.svg)
-- [Прежняя схема IDEF1X/4НФ](../database/DATABASE_SCHEMA_IDEF1X_4NF.md) и [DDL](../database/vniro_schema_erwin.sql)
-- [Roadmap реализации](../roadmap/2026-12-07-vniro-web-mvp-roadmap.md)
+- [Документация проекта](../PROJECT.md)
+- [План исправлений и развития](../ROADMAP.md)
 - [README проекта](../../README.md)
