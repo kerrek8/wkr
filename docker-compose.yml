@@ -29,6 +29,27 @@ services:
       postgres:
         condition: service_healthy
 
+
+  bootstrap-admin:
+    build: ./backend
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ -z "$$BOOTSTRAP_ADMIN_PASSWORD" ]; then
+          echo "BOOTSTRAP_ADMIN_PASSWORD must be set in .env" >&2
+          exit 1
+        fi
+        exec /bootstrap-admin -login admin -name 'Администратор' -department-id 1
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
   api:
     build: ./backend
     ports:
@@ -36,7 +57,6 @@ services:
     environment:
       <<: *ai-runtime
       DATABASE_URL: ${DATABASE_URL}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       AI_URL: ${AI_URL:-http://ai:8000}
       API_ADDR: :8080
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
@@ -47,6 +67,8 @@ services:
       postgres:
         condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      bootstrap-admin:
         condition: service_completed_successfully
       backup-init:
         condition: service_completed_successfully

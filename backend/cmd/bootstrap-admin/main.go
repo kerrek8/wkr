@@ -51,6 +51,10 @@ func run() int {
 		defer db.Close()
 		err = service.BootstrapFirstAdmin(ctx, db, *login, *name, int32(departmentID), password)
 	}
+	if errors.Is(err, service.ErrBootstrapNotEmpty) {
+		fmt.Println("administrator already initialized")
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "administrator not created:", err)
 		return 1
