@@ -249,6 +249,8 @@ paths:
         '404': { description: Пользователь не найден }
         '409': { description: Нельзя отключить последнего администратора }
         '500': { description: Ошибка изменения пользователя или аудита }
+  /admin/backups:
+    get: { security: [{ sessionCookie: [] }], summary: Список последних серверных backup-копий, responses: { '200': { description: Последние семь файлов }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка чтения backup-каталога } } }
   /admin/backup:
     post: { security: [{ sessionCookie: [] }], summary: Создать серверную backup-копию, responses: { '202': { description: Backup создан }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка подготовки каталога }, '503': { description: Backup недоступен } } }
   /ai/conclusion-draft:

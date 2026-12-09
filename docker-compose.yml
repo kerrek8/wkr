@@ -50,6 +50,35 @@ services:
     volumes:
       - backups:/backups
 
+  backup:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      BACKUP_DIR: /backups
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p "$${BACKUP_DIR}"
+        while :; do
+          stamp="$$(date -u +%Y%m%d)"
+          file="$${BACKUP_DIR}/vniro-$${stamp}.dump"
+          if [ ! -f "$${file}" ]; then
+            pg_dump "$${DATABASE_URL}" --format=custom --file="$${file}.tmp"
+            mv "$${file}.tmp" "$${file}"
+          fi
+          find "$${BACKUP_DIR}" -type f -name 'vniro-*.dump' -printf '%T@ %p\n' | sort -nr | tail -n +8 | cut -d ' ' -f2- | xargs -r rm -f --
+          sleep 86400
+        done
+    volumes:
+      - backups:/backups
+
   ai:
     build: ./ai
     environment:

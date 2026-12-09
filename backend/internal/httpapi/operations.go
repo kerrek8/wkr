@@ -1,24 +1,25 @@
 package httpapi
 
 import (
-	"archive/zip"
-	"bytes"
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"encoding/xml"
-	"errors"
-	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"time"
+"archive/zip"
+"bytes"
+"context"
+"crypto/sha256"
+"encoding/hex"
+"encoding/json"
+"encoding/xml"
+"errors"
+"fmt"
+"io"
+"log/slog"
+"net/http"
+"os"
+"os/exec"
+"path/filepath"
+"sort"
+"strconv"
+"strings"
+"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -898,6 +899,44 @@ func (s *server) auditList(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, map[string]any{"id": row.ID, "actor_user_id": row.ActorUserID, "action": row.Action, "entity_name": row.EntityName, "entity_id": row.EntityID, "occurred_at": row.OccurredAt, "correlation_id": row.RequestCorrelationID})
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
+}
+
+func (s *server) listBackups(w http.ResponseWriter, r *http.Request) {
+	if !s.hasRole(r, "admin") {
+		writeError(w, 403, "forbidden", "Требуется роль администратора")
+		return
+	}
+	entries, err := os.ReadDir(envOr("BACKUP_DIR", "/backups"))
+	if errors.Is(err, os.ErrNotExist) {
+		writeJSON(w, 200, map[string]any{"items": []any{}})
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "backup_error", "Не удалось получить список резервных копий")
+		return
+	}
+	type backupFile struct {
+		File       string    `json:"file"`
+		SizeBytes  int64     `json:"size_bytes"`
+		ModifiedAt time.Time `json:"modified_at"`
+	}
+	items := make([]backupFile, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "vniro-") || !strings.HasSuffix(entry.Name(), ".dump") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			writeError(w, 500, "backup_error", "Не удалось получить сведения о резервной копии")
+			return
+		}
+		items = append(items, backupFile{File: entry.Name(), SizeBytes: info.Size(), ModifiedAt: info.ModTime().UTC()})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ModifiedAt.After(items[j].ModifiedAt) })
+	if len(items) > 7 {
+		items = items[:7]
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
 }
