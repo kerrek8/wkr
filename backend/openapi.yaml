@@ -228,7 +228,7 @@ paths:
     parameters: [{ name: batchID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Импорт недоступен } } }
   /summaries:
-    get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, responses: { '200': { description: Сводка }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } } }
+    get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, description: "Поддерживает фильтры q, status, date_from и date_to, как реестр.", responses: { '200': { description: Сводка }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } } }
   /audit:
     get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения аудита } } }
   /admin/users:

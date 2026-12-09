@@ -73,9 +73,13 @@ SELECT st.code AS status, st.name AS status_name, count(*)::bigint AS card_count
 FROM research_cards c
 JOIN card_statuses st ON st.id = c.status_id
 JOIN users owner ON owner.id = c.created_by
-WHERE ($1::varchar NOT IN ('researcher', 'lab_manager')
+WHERE ($1::varchar = 'admin'
   OR ($1::varchar = 'researcher' AND c.created_by = $2::integer)
   OR ($1::varchar = 'lab_manager' AND owner.department_id = $3::integer))
+  AND ($4::text = '' OR st.code = $4::text)
+  AND ($5::text = '' OR c.title ILIKE '%' || $5::text || '%' OR c.card_number ILIKE '%' || $5::text || '%')
+  AND ($6::text = '' OR c.catch_date_start >= NULLIF($6::text, '')::date)
+  AND ($7::text = '' OR c.catch_date_start <= NULLIF($7::text, '')::date)
 GROUP BY st.code, st.name, st.sort_order
 ORDER BY st.sort_order
 `
@@ -84,6 +88,10 @@ type ListCardSummariesParams struct {
 	Role         string `json:"role"`
 	UserID       int32  `json:"user_id"`
 	DepartmentID int32  `json:"department_id"`
+	Status       string `json:"status"`
+	Search       string `json:"search"`
+	DateFrom     string `json:"date_from"`
+	DateTo       string `json:"date_to"`
 }
 
 type ListCardSummariesRow struct {
@@ -93,7 +101,15 @@ type ListCardSummariesRow struct {
 }
 
 func (q *Queries) ListCardSummaries(ctx context.Context, arg ListCardSummariesParams) ([]ListCardSummariesRow, error) {
-	rows, err := q.db.Query(ctx, listCardSummaries, arg.Role, arg.UserID, arg.DepartmentID)
+	rows, err := q.db.Query(ctx, listCardSummaries,
+		arg.Role,
+		arg.UserID,
+		arg.DepartmentID,
+		arg.Status,
+		arg.Search,
+		arg.DateFrom,
+		arg.DateTo,
+	)
 	if err != nil {
 		return nil, err
 	}

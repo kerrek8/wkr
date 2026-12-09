@@ -3,9 +3,13 @@ SELECT st.code AS status, st.name AS status_name, count(*)::bigint AS card_count
 FROM research_cards c
 JOIN card_statuses st ON st.id = c.status_id
 JOIN users owner ON owner.id = c.created_by
-WHERE (sqlc.arg('role')::varchar NOT IN ('researcher', 'lab_manager')
+WHERE (sqlc.arg('role')::varchar = 'admin'
   OR (sqlc.arg('role')::varchar = 'researcher' AND c.created_by = sqlc.arg('user_id')::integer)
   OR (sqlc.arg('role')::varchar = 'lab_manager' AND owner.department_id = sqlc.arg('department_id')::integer))
+  AND (sqlc.arg('status')::text = '' OR st.code = sqlc.arg('status')::text)
+  AND (sqlc.arg('search')::text = '' OR c.title ILIKE '%' || sqlc.arg('search')::text || '%' OR c.card_number ILIKE '%' || sqlc.arg('search')::text || '%')
+  AND (sqlc.arg('date_from')::text = '' OR c.catch_date_start >= NULLIF(sqlc.arg('date_from')::text, '')::date)
+  AND (sqlc.arg('date_to')::text = '' OR c.catch_date_start <= NULLIF(sqlc.arg('date_to')::text, '')::date)
 GROUP BY st.code, st.name, st.sort_order
 ORDER BY st.sort_order;
 
