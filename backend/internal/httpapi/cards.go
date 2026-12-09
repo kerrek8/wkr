@@ -460,7 +460,8 @@ func auditTx(ctx context.Context, q *store.Queries, actor int, action, entity, e
 func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
 	filters := r.URL.Query()
-	rows, err := s.store.ExportCards(r.Context(), store.ExportCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to"))})
+	params := store.ExportCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to"))}
+	rows, err := s.store.ExportCards(r.Context(), params)
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось экспортировать данные")
 		return
@@ -483,7 +484,7 @@ func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
 	if err := writer.Error(); err != nil {
 		return
 	}
-	if err := s.audit(r.Context(), user.ID, "export", "research_cards", "csv", map[string]any{"format": "csv"}); err != nil {
+	if err := s.audit(r.Context(), user.ID, "export", "research_cards", "csv", map[string]any{"format": "csv", "filters": map[string]string{"q": params.Search, "status": params.Status, "date_from": params.DateFrom, "date_to": params.DateTo}}); err != nil {
 		s.logger.Error("auditing card export", "error", err)
 	}
 }
