@@ -179,13 +179,17 @@ func (q *Queries) CreateSample(ctx context.Context, arg CreateSampleParams) (int
 }
 
 const exportCards = `-- name: ExportCards :many
-SELECT c.card_number,c.title,st.name AS status,rt.name AS research_type,wb.name AS water_body,c.updated_at FROM research_cards c JOIN card_statuses st ON st.id=c.status_id JOIN research_types rt ON rt.id=c.research_type_id JOIN water_bodies wb ON wb.id=c.water_body_id JOIN users owner ON owner.id=c.created_by WHERE ($1::text='' OR ($1::text='researcher' AND c.created_by=$2::int) OR ($1::text='lab_manager' AND owner.department_id=$3::int)) ORDER BY c.updated_at DESC
+SELECT c.card_number,c.title,st.name AS status,rt.name AS research_type,wb.name AS water_body,c.updated_at FROM research_cards c JOIN card_statuses st ON st.id=c.status_id JOIN research_types rt ON rt.id=c.research_type_id JOIN water_bodies wb ON wb.id=c.water_body_id JOIN users owner ON owner.id=c.created_by WHERE ($1::text='admin' OR ($1::text='researcher' AND c.created_by=$2::int) OR ($1::text='lab_manager' AND owner.department_id=$3::int)) AND ($4::text='' OR st.code=$4::text) AND ($5::text='' OR c.title ILIKE '%' || $5::text || '%' OR c.card_number ILIKE '%' || $5::text || '%') AND ($6::text='' OR c.catch_date_start >= NULLIF($6::text,'')::date) AND ($7::text='' OR c.catch_date_start <= NULLIF($7::text,'')::date) ORDER BY c.updated_at DESC
 `
 
 type ExportCardsParams struct {
 	Role         string `json:"role"`
 	UserID       int32  `json:"user_id"`
 	DepartmentID int32  `json:"department_id"`
+	Status       string `json:"status"`
+	Search       string `json:"search"`
+	DateFrom     string `json:"date_from"`
+	DateTo       string `json:"date_to"`
 }
 
 type ExportCardsRow struct {
@@ -198,7 +202,15 @@ type ExportCardsRow struct {
 }
 
 func (q *Queries) ExportCards(ctx context.Context, arg ExportCardsParams) ([]ExportCardsRow, error) {
-	rows, err := q.db.Query(ctx, exportCards, arg.Role, arg.UserID, arg.DepartmentID)
+	rows, err := q.db.Query(ctx, exportCards,
+		arg.Role,
+		arg.UserID,
+		arg.DepartmentID,
+		arg.Status,
+		arg.Search,
+		arg.DateFrom,
+		arg.DateTo,
+	)
 	if err != nil {
 		return nil, err
 	}

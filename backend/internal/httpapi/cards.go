@@ -431,7 +431,8 @@ func auditTx(ctx context.Context, q *store.Queries, actor int, action, entity, e
 
 func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
-	rows, err := s.store.ExportCards(r.Context(), store.ExportCardsParams{Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
+	filters := r.URL.Query()
+	rows, err := s.store.ExportCards(r.Context(), store.ExportCardsParams{Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to"))})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось экспортировать данные")
 		return
