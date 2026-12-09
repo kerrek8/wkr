@@ -34,7 +34,7 @@ SELECT EXISTS (SELECT 1 FROM research_cards c JOIN users owner ON owner.id=c.cre
 SELECT EXISTS (SELECT 1 FROM research_cards c JOIN users owner ON owner.id=c.created_by JOIN card_statuses st ON st.id=c.status_id WHERE c.id=sqlc.arg('id')::int AND st.code='draft' AND (sqlc.arg('role')::text='admin' OR (sqlc.arg('role')::text='researcher' AND c.created_by=sqlc.arg('user_id')::int) OR (sqlc.arg('role')::text='lab_manager' AND owner.department_id=sqlc.arg('department_id')::int)));
 
 -- name: TransitionCardOld :one
-SELECT row_to_json(c) FROM research_cards c JOIN card_statuses st ON st.id=c.status_id WHERE c.id=$1 AND st.code=$2 FOR UPDATE;
+SELECT row_to_json(c) FROM research_cards c JOIN card_statuses st ON st.id=c.status_id JOIN users owner ON owner.id=c.created_by WHERE c.id=sqlc.arg('id')::int AND st.code=sqlc.arg('code')::text AND (sqlc.arg('role')::text='admin' OR (sqlc.arg('role')::text='researcher' AND c.created_by=sqlc.arg('user_id')::int) OR (sqlc.arg('role')::text='lab_manager' AND owner.department_id=sqlc.arg('department_id')::int)) FOR UPDATE OF c;
 -- name: TransitionCard :exec
 UPDATE research_cards SET status_id=(SELECT id FROM card_statuses WHERE code=$2), review_comment=$3, approved_at=CASE WHEN $2='approved' THEN CURRENT_TIMESTAMP ELSE NULL END, updated_at=CURRENT_TIMESTAMP WHERE research_cards.id=$1;
 

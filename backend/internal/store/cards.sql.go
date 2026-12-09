@@ -647,16 +647,25 @@ func (q *Queries) TransitionCard(ctx context.Context, arg TransitionCardParams) 
 }
 
 const transitionCardOld = `-- name: TransitionCardOld :one
-SELECT row_to_json(c) FROM research_cards c JOIN card_statuses st ON st.id=c.status_id WHERE c.id=$1 AND st.code=$2 FOR UPDATE
+SELECT row_to_json(c) FROM research_cards c JOIN card_statuses st ON st.id=c.status_id JOIN users owner ON owner.id=c.created_by WHERE c.id=$1::int AND st.code=$2::text AND ($3::text='admin' OR ($3::text='researcher' AND c.created_by=$4::int) OR ($3::text='lab_manager' AND owner.department_id=$5::int)) FOR UPDATE OF c
 `
 
 type TransitionCardOldParams struct {
-	ID   int32  `json:"id"`
-	Code string `json:"code"`
+	ID           int32  `json:"id"`
+	Code         string `json:"code"`
+	Role         string `json:"role"`
+	UserID       int32  `json:"user_id"`
+	DepartmentID int32  `json:"department_id"`
 }
 
 func (q *Queries) TransitionCardOld(ctx context.Context, arg TransitionCardOldParams) ([]byte, error) {
-	row := q.db.QueryRow(ctx, transitionCardOld, arg.ID, arg.Code)
+	row := q.db.QueryRow(ctx, transitionCardOld,
+		arg.ID,
+		arg.Code,
+		arg.Role,
+		arg.UserID,
+		arg.DepartmentID,
+	)
 	var row_to_json []byte
 	err := row.Scan(&row_to_json)
 	return row_to_json, err

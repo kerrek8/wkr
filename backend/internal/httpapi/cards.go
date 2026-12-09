@@ -184,9 +184,8 @@ func (s *server) transitionCard(w http.ResponseWriter, r *http.Request, from, to
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var oldJSON []byte
 	txStore := s.store.WithTx(tx)
-	oldJSON, err = txStore.TransitionCardOld(r.Context(), store.TransitionCardOldParams{ID: int32(id), Code: from})
+	oldJSON, err := txStore.TransitionCardOld(r.Context(), store.TransitionCardOldParams{ID: int32(id), Code: from, Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
 	if err != nil {
 		writeError(w, 409, "invalid_transition", "Недопустимый переход карточки")
 		return
