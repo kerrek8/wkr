@@ -27,6 +27,7 @@ small, .muted { color: #63778a; }
 .search { padding: 16px; border-bottom: 1px solid #e6edf3; }
 .search input { flex: 1; }
 .table-wrap { overflow-x: auto; }
+.pagination { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 16px; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 14px 16px; border-bottom: 1px solid #edf1f5; text-align: left; white-space: nowrap; }
 th { font-size: .78rem; color: #63778a; text-transform: uppercase; letter-spacing: .04em; }
