@@ -17,14 +17,23 @@ import (
 func (s *server) summaries(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
 	filters := r.URL.Query()
+	ids, ok := parseRegistryFilters(w, r)
+	if !ok {
+		return
+	}
 	rows, err := s.store.ListCardSummaries(r.Context(), store.ListCardSummariesParams{
-		Role:         user.Role,
-		UserID:       int32Value(user.ID),
-		DepartmentID: int32Value(user.DepartmentID),
-		Status:       strings.TrimSpace(filters.Get("status")),
-		Search:       strings.TrimSpace(filters.Get("q")),
-		DateFrom:     strings.TrimSpace(filters.Get("date_from")),
-		DateTo:       strings.TrimSpace(filters.Get("date_to")),
+		Role:               user.Role,
+		UserID:             int32Value(user.ID),
+		DepartmentID:       int32Value(user.DepartmentID),
+		Status:             strings.TrimSpace(filters.Get("status")),
+		Search:             strings.TrimSpace(filters.Get("q")),
+		DateFrom:           strings.TrimSpace(filters.Get("date_from")),
+		DateTo:             strings.TrimSpace(filters.Get("date_to")),
+		WaterBodyID:        ids.WaterBodyID,
+		ZoneID:             ids.ZoneID,
+		FishSpeciesID:      ids.FishSpeciesID,
+		FilterDepartmentID: ids.DepartmentID,
+		ExecutorID:         ids.ExecutorID,
 	})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось получить сводку")

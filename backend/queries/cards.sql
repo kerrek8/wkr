@@ -24,6 +24,11 @@ WHERE (sqlc.arg('role')::text = '' OR sqlc.arg('role')::text = 'admin' OR (sqlc.
           OR search_species.code ILIKE '%' || sqlc.arg('search')::text || '%')
     )
   )
+  AND (sqlc.arg('water_body_id')::int = 0 OR c.water_body_id = sqlc.arg('water_body_id')::int)
+  AND (sqlc.arg('zone_id')::int = 0 OR EXISTS (SELECT 1 FROM water_bodies filter_body WHERE filter_body.id = c.water_body_id AND filter_body.zone_id = sqlc.arg('zone_id')::int))
+  AND (sqlc.arg('fish_species_id')::int = 0 OR EXISTS (SELECT 1 FROM fish_samples filter_sample WHERE filter_sample.research_card_id = c.id AND filter_sample.fish_species_id = sqlc.arg('fish_species_id')::int))
+  AND (sqlc.arg('filter_department_id')::int = 0 OR owner.department_id = sqlc.arg('filter_department_id')::int)
+  AND (sqlc.arg('executor_id')::int = 0 OR c.created_by = sqlc.arg('executor_id')::int)
   AND (sqlc.arg('date_from')::text = '' OR c.catch_date_start >= NULLIF(sqlc.arg('date_from')::text,'')::date) AND (sqlc.arg('date_to')::text = '' OR c.catch_date_start <= NULLIF(sqlc.arg('date_to')::text,'')::date);
 
 -- name: ListCards :many
@@ -54,6 +59,11 @@ WHERE (sqlc.arg('role')::text = '' OR sqlc.arg('role')::text = 'admin' OR (sqlc.
           OR search_species.code ILIKE '%' || sqlc.arg('search')::text || '%')
     )
   )
+  AND (sqlc.arg('water_body_id')::int = 0 OR c.water_body_id = sqlc.arg('water_body_id')::int)
+  AND (sqlc.arg('zone_id')::int = 0 OR EXISTS (SELECT 1 FROM water_bodies filter_body WHERE filter_body.id = c.water_body_id AND filter_body.zone_id = sqlc.arg('zone_id')::int))
+  AND (sqlc.arg('fish_species_id')::int = 0 OR EXISTS (SELECT 1 FROM fish_samples filter_sample WHERE filter_sample.research_card_id = c.id AND filter_sample.fish_species_id = sqlc.arg('fish_species_id')::int))
+  AND (sqlc.arg('filter_department_id')::int = 0 OR owner.department_id = sqlc.arg('filter_department_id')::int)
+  AND (sqlc.arg('executor_id')::int = 0 OR c.created_by = sqlc.arg('executor_id')::int)
   AND (sqlc.arg('date_from')::text = '' OR c.catch_date_start >= NULLIF(sqlc.arg('date_from')::text,'')::date) AND (sqlc.arg('date_to')::text = '' OR c.catch_date_start <= NULLIF(sqlc.arg('date_to')::text,'')::date)
 ORDER BY c.updated_at DESC LIMIT sqlc.arg('limit')::int OFFSET sqlc.arg('offset')::int;
 
@@ -120,6 +130,11 @@ WHERE (sqlc.arg('role')::text='admin' OR (sqlc.arg('role')::text='researcher' AN
           OR search_species.code ILIKE '%' || sqlc.arg('search')::text || '%')
     )
   )
+  AND (sqlc.arg('water_body_id')::int = 0 OR c.water_body_id = sqlc.arg('water_body_id')::int)
+  AND (sqlc.arg('zone_id')::int = 0 OR EXISTS (SELECT 1 FROM water_bodies filter_body WHERE filter_body.id = c.water_body_id AND filter_body.zone_id = sqlc.arg('zone_id')::int))
+  AND (sqlc.arg('fish_species_id')::int = 0 OR EXISTS (SELECT 1 FROM fish_samples filter_sample WHERE filter_sample.research_card_id = c.id AND filter_sample.fish_species_id = sqlc.arg('fish_species_id')::int))
+  AND (sqlc.arg('filter_department_id')::int = 0 OR owner.department_id = sqlc.arg('filter_department_id')::int)
+  AND (sqlc.arg('executor_id')::int = 0 OR c.created_by = sqlc.arg('executor_id')::int)
   AND (sqlc.arg('date_from')::text='' OR c.catch_date_start >= NULLIF(sqlc.arg('date_from')::text,'')::date)
   AND (sqlc.arg('date_to')::text='' OR c.catch_date_start <= NULLIF(sqlc.arg('date_to')::text,'')::date)
 ORDER BY c.updated_at DESC LIMIT sqlc.arg('row_limit')::int;

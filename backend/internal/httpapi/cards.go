@@ -27,17 +27,32 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "Некорректная страница")
 		return
 	}
+	filters, ok := parseRegistryFilters(w, r)
+	if !ok {
+		return
+	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	dateFrom := strings.TrimSpace(r.URL.Query().Get("date_from"))
 	dateTo := strings.TrimSpace(r.URL.Query().Get("date_to"))
-	params := store.CountCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo}
+	params := store.CountCardsParams{
+		Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID),
+		Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo,
+		WaterBodyID: filters.WaterBodyID, ZoneID: filters.ZoneID, FishSpeciesID: filters.FishSpeciesID,
+		FilterDepartmentID: filters.DepartmentID, ExecutorID: filters.ExecutorID,
+	}
 	total, err := s.store.CountCards(r.Context(), params)
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось получить реестр")
 		return
 	}
-	rows, err := s.store.ListCards(r.Context(), store.ListCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo, Limit: int32Value(pageSize), Offset: int32Value((page - 1) * pageSize)})
+	rows, err := s.store.ListCards(r.Context(), store.ListCardsParams{
+		Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID),
+		Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo,
+		WaterBodyID: filters.WaterBodyID, ZoneID: filters.ZoneID, FishSpeciesID: filters.FishSpeciesID,
+		FilterDepartmentID: filters.DepartmentID, ExecutorID: filters.ExecutorID,
+		Limit: int32Value(pageSize), Offset: int32Value((page - 1) * pageSize),
+	})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось получить карточки")
 		return
@@ -302,6 +317,7 @@ func (s *server) createSample(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) dictionaries(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r)
 	result := map[string]any{}
 	{
 		rows, err := s.store.ListResearchTypes(r.Context())
@@ -422,6 +438,57 @@ func (s *server) dictionaries(w http.ResponseWriter, r *http.Request) {
 		}
 		result["sanitary_statuses"] = v
 	}
+	for key, query := range map[string]string{
+		"zones":       `SELECT id, name FROM zones ORDER BY name`,
+		"departments": `SELECT id, name FROM departments ORDER BY name`,
+	} {
+		rows, err := s.db.Query(r.Context(), query)
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
+		options := []map[string]any{}
+		for rows.Next() {
+			var id int32
+			var name string
+			if err := rows.Scan(&id, &name); err != nil {
+				rows.Close()
+				writeError(w, 500, "database_error", "Не удалось получить справочники")
+				return
+			}
+			options = append(options, map[string]any{"id": id, "name": name})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
+		rows.Close()
+		result[key] = options
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT id, full_name FROM users WHERE is_active AND ($1::text = 'admin' OR ($1::text = 'lab_manager' AND department_id = $2::int) OR ($1::text = 'researcher' AND id = $3::int)) ORDER BY full_name`, user.Role, int32Value(user.DepartmentID), int32Value(user.ID))
+	if err != nil {
+		writeError(w, 500, "database_error", "Не удалось получить справочники")
+		return
+	}
+	users := []map[string]any{}
+	for rows.Next() {
+		var id int32
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			rows.Close()
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
+		users = append(users, map[string]any{"id": id, "name": name})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeError(w, 500, "database_error", "Не удалось получить справочники")
+		return
+	}
+	rows.Close()
+	result["users"] = users
 	writeJSON(w, 200, result)
 }
 
@@ -443,6 +510,41 @@ func positiveInt(value string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+type registryFilters struct {
+	WaterBodyID   int32
+	ZoneID        int32
+	FishSpeciesID int32
+	DepartmentID  int32
+	ExecutorID    int32
+}
+
+func parseRegistryFilters(w http.ResponseWriter, r *http.Request) (registryFilters, bool) {
+	var filters registryFilters
+	fields := []struct {
+		name  string
+		value *int32
+	}{
+		{"water_body_id", &filters.WaterBodyID},
+		{"zone_id", &filters.ZoneID},
+		{"fish_species_id", &filters.FishSpeciesID},
+		{"filter_department_id", &filters.DepartmentID},
+		{"executor_id", &filters.ExecutorID},
+	}
+	for _, field := range fields {
+		value := strings.TrimSpace(r.URL.Query().Get(field.name))
+		if value == "" {
+			continue
+		}
+		parsed, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || parsed < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное значение фильтра: "+field.name)
+			return registryFilters{}, false
+		}
+		*field.value = int32(parsed)
+	}
+	return filters, true
 }
 func nullableComment(value string) pgtype.Text {
 	if strings.TrimSpace(value) == "" {
@@ -484,7 +586,17 @@ const maxExportCards = 10000
 
 func (s *server) exportRows(w http.ResponseWriter, r *http.Request, user currentUser) ([]store.ExportCardsRow, store.ExportCardsParams, bool) {
 	filters := r.URL.Query()
-	params := store.ExportCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to")), RowLimit: maxExportCards + 1}
+	ids, ok := parseRegistryFilters(w, r)
+	if !ok {
+		return nil, store.ExportCardsParams{}, false
+	}
+	params := store.ExportCardsParams{
+		Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID),
+		Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")),
+		DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to")),
+		WaterBodyID: ids.WaterBodyID, ZoneID: ids.ZoneID, FishSpeciesID: ids.FishSpeciesID,
+		FilterDepartmentID: ids.DepartmentID, ExecutorID: ids.ExecutorID, RowLimit: maxExportCards + 1,
+	}
 	rows, err := s.store.ExportCards(r.Context(), params)
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось экспортировать данные")
@@ -498,11 +610,10 @@ func (s *server) exportRows(w http.ResponseWriter, r *http.Request, user current
 }
 
 func (s *server) auditExport(r *http.Request, user currentUser, params store.ExportCardsParams, format string) {
-	if err := s.audit(r.Context(), user.ID, "export", "research_cards", format, map[string]any{"format": format, "filters": map[string]string{"q": params.Search, "status": params.Status, "date_from": params.DateFrom, "date_to": params.DateTo}}); err != nil {
+	if err := s.audit(r.Context(), user.ID, "export", "research_cards", format, map[string]any{"format": format, "filters": map[string]any{"q": params.Search, "status": params.Status, "date_from": params.DateFrom, "date_to": params.DateTo, "water_body_id": params.WaterBodyID, "zone_id": params.ZoneID, "fish_species_id": params.FishSpeciesID, "filter_department_id": params.FilterDepartmentID, "executor_id": params.ExecutorID}}); err != nil {
 		s.logger.Error("auditing card export", "error", err)
 	}
 }
-
 func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
 	rows, params, ok := s.exportRows(w, r, user)

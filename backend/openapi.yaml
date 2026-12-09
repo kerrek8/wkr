@@ -11,6 +11,32 @@ components:
       type: apiKey
       in: cookie
       name: vniro_session
+  parameters:
+    RegistryWaterBody:
+      name: water_body_id
+      in: query
+      description: Ограничить выбранным водоёмом.
+      schema: { type: integer, minimum: 1 }
+    RegistryZone:
+      name: zone_id
+      in: query
+      description: Ограничить выбранной зоной.
+      schema: { type: integer, minimum: 1 }
+    RegistryFishSpecies:
+      name: fish_species_id
+      in: query
+      description: Ограничить видом рыбы, встречающимся в пробе.
+      schema: { type: integer, minimum: 1 }
+    RegistryDepartment:
+      name: filter_department_id
+      in: query
+      description: Ограничить подразделением; доступные карточки всё равно определяются ролью.
+      schema: { type: integer, minimum: 1 }
+    RegistryExecutor:
+      name: executor_id
+      in: query
+      description: Ограничить исполнителем; доступные карточки всё равно определяются ролью.
+      schema: { type: integer, minimum: 1 }
   schemas:
     Error:
       type: object
@@ -84,9 +110,19 @@ paths:
   /me:
     get: { security: [{ sessionCookie: [] }], summary: Текущий пользователь, responses: { '200': { description: Пользователь }, '401': { description: Требуется авторизация } } }
   /dictionaries:
-    get: { security: [{ sessionCookie: [] }], summary: Справочники формы карточки, description: "Включает активные записи fishing_gears для необязательного поля «Орудие лова».", responses: { '200': { description: Справочники }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения справочников } } }
+    get: { security: [{ sessionCookie: [] }], summary: Справочники формы и фильтров, description: "Включает активные записи fishing_gears, зоны и подразделения, а также активных исполнителей, доступных текущему пользователю.", responses: { '200': { description: Справочники }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения справочников } } }
   /research-cards/:
-    get: { security: [{ sessionCookie: [] }], summary: Реестр карточек, description: "q ищет по номеру, названию, водоёму, зоне, бассейну и видам рыб; фильтры применяются к реестру, сводке и выгрузке.", responses: { '200': { description: Страница реестра }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения реестра } } }
+    get:
+      security: [{ sessionCookie: [] }]
+      summary: Реестр карточек
+      description: "q ищет по номеру, названию, водоёму, зоне, бассейну и видам рыб; структурированные фильтры применяются к реестру, сводке и выгрузке."
+      parameters:
+        - { $ref: '#/components/parameters/RegistryWaterBody' }
+        - { $ref: '#/components/parameters/RegistryZone' }
+        - { $ref: '#/components/parameters/RegistryFishSpecies' }
+        - { $ref: '#/components/parameters/RegistryDepartment' }
+        - { $ref: '#/components/parameters/RegistryExecutor' }
+      responses: { '200': { description: Страница реестра }, '400': { description: Некорректный фильтр или страница }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения реестра } }
     post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '200': { description: Карточка создана }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка сохранения или аудита } } }
   /research-cards/{cardID}/:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer } }]
@@ -264,9 +300,29 @@ paths:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна }, '409': { description: Нет активного шаблона }, '500': { description: Ошибка формирования или сохранения документа } } }
   /research-cards/export.csv:
-    get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в CSV, description: "Не более 10000 записей; при превышении уточните фильтры.", responses: { '200': { description: CSV }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } } }
+    get:
+      security: [{ sessionCookie: [] }]
+      summary: Выгрузить доступные карточки в CSV
+      description: "Поддерживает общие фильтры реестра; не более 10000 записей."
+      parameters:
+        - { $ref: '#/components/parameters/RegistryWaterBody' }
+        - { $ref: '#/components/parameters/RegistryZone' }
+        - { $ref: '#/components/parameters/RegistryFishSpecies' }
+        - { $ref: '#/components/parameters/RegistryDepartment' }
+        - { $ref: '#/components/parameters/RegistryExecutor' }
+      responses: { '200': { description: CSV }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } }
   /research-cards/export.xlsx:
-    get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в XLSX, description: "Поддерживает фильтры реестра, не более 10000 записей.", responses: { '200': { description: XLSX }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } } }
+    get:
+      security: [{ sessionCookie: [] }]
+      summary: Выгрузить доступные карточки в XLSX
+      description: "Поддерживает общие фильтры реестра; не более 10000 записей."
+      parameters:
+        - { $ref: '#/components/parameters/RegistryWaterBody' }
+        - { $ref: '#/components/parameters/RegistryZone' }
+        - { $ref: '#/components/parameters/RegistryFishSpecies' }
+        - { $ref: '#/components/parameters/RegistryDepartment' }
+        - { $ref: '#/components/parameters/RegistryExecutor' }
+      responses: { '200': { description: XLSX }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } }
   /attachments/{attachmentID}:
     parameters: [{ name: attachmentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Скачать вложение, responses: { '200': { description: Файл }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Вложение недоступно } } }
@@ -282,7 +338,17 @@ paths:
     parameters: [{ name: batchID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Импорт недоступен } } }
   /summaries:
-    get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, description: "Поддерживает фильтры q, status, date_from и date_to, как реестр.", responses: { '200': { description: Сводка }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } } }
+    get:
+      security: [{ sessionCookie: [] }]
+      summary: Сводка по статусам
+      description: "Поддерживает фильтры q, status, date_from, date_to и структурированные фильтры реестра."
+      parameters:
+        - { $ref: '#/components/parameters/RegistryWaterBody' }
+        - { $ref: '#/components/parameters/RegistryZone' }
+        - { $ref: '#/components/parameters/RegistryFishSpecies' }
+        - { $ref: '#/components/parameters/RegistryDepartment' }
+        - { $ref: '#/components/parameters/RegistryExecutor' }
+      responses: { '200': { description: Сводка }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } }
   /audit:
     get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения аудита } } }
   /admin/references:

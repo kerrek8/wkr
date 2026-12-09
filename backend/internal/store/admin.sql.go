@@ -99,20 +99,30 @@ WHERE ($1::varchar = 'admin'
           OR search_species.code ILIKE '%' || $5::text || '%')
     )
   )
-  AND ($6::text = '' OR c.catch_date_start >= NULLIF($6::text, '')::date)
-  AND ($7::text = '' OR c.catch_date_start <= NULLIF($7::text, '')::date)
+  AND ($6::int = 0 OR c.water_body_id = $6::int)
+  AND ($7::int = 0 OR EXISTS (SELECT 1 FROM water_bodies filter_body WHERE filter_body.id = c.water_body_id AND filter_body.zone_id = $7::int))
+  AND ($8::int = 0 OR EXISTS (SELECT 1 FROM fish_samples filter_sample WHERE filter_sample.research_card_id = c.id AND filter_sample.fish_species_id = $8::int))
+  AND ($9::int = 0 OR owner.department_id = $9::int)
+  AND ($10::int = 0 OR c.created_by = $10::int)
+  AND ($11::text = '' OR c.catch_date_start >= NULLIF($11::text, '')::date)
+  AND ($12::text = '' OR c.catch_date_start <= NULLIF($12::text, '')::date)
 GROUP BY st.code, st.name, st.sort_order
 ORDER BY st.sort_order
 `
 
 type ListCardSummariesParams struct {
-	Role         string `json:"role"`
-	UserID       int32  `json:"user_id"`
-	DepartmentID int32  `json:"department_id"`
-	Status       string `json:"status"`
-	Search       string `json:"search"`
-	DateFrom     string `json:"date_from"`
-	DateTo       string `json:"date_to"`
+	Role               string `json:"role"`
+	UserID             int32  `json:"user_id"`
+	DepartmentID       int32  `json:"department_id"`
+	Status             string `json:"status"`
+	Search             string `json:"search"`
+	WaterBodyID        int32  `json:"water_body_id"`
+	ZoneID             int32  `json:"zone_id"`
+	FishSpeciesID      int32  `json:"fish_species_id"`
+	FilterDepartmentID int32  `json:"filter_department_id"`
+	ExecutorID         int32  `json:"executor_id"`
+	DateFrom           string `json:"date_from"`
+	DateTo             string `json:"date_to"`
 }
 
 type ListCardSummariesRow struct {
@@ -128,6 +138,11 @@ func (q *Queries) ListCardSummaries(ctx context.Context, arg ListCardSummariesPa
 		arg.DepartmentID,
 		arg.Status,
 		arg.Search,
+		arg.WaterBodyID,
+		arg.ZoneID,
+		arg.FishSpeciesID,
+		arg.FilterDepartmentID,
+		arg.ExecutorID,
 		arg.DateFrom,
 		arg.DateTo,
 	)
