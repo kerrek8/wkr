@@ -350,7 +350,7 @@ paths:
         - { $ref: '#/components/parameters/RegistryExecutor' }
       responses: { '200': { description: Сводка }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } }
   /audit:
-    get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения аудита } } }
+    get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для администратора (последние 200 действий), responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Требуется роль администратора }, '500': { description: Ошибка получения аудита } } }
   /admin/references:
     get: { security: [{ sessionCookie: [] }], summary: Список доступных справочников и полей, responses: { '200': { description: Метаданные таблиц с labels и типами полей }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор } } }
   /admin/references/{table}:

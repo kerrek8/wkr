@@ -887,7 +887,7 @@ func (s *server) getImport(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) auditList(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
-	if user.Role != "admin" && user.Role != "lab_manager" {
+	if user.Role != "admin" {
 		writeError(w, 403, "forbidden", "Недостаточно прав")
 		return
 	}
