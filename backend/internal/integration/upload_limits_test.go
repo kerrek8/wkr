@@ -32,7 +32,7 @@ func TestImportBatchLimits(t *testing.T) {
 		if err := writer.Close(); err != nil {
 			t.Fatal(err)
 		}
-		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/imports", &body)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &body)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,13 +77,13 @@ func TestTemplateRequestSizeLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := part.Write(bytes.Repeat([]byte{'x'}, 20*1024*1024+64*1024)); err != nil {
+	if _, err = part.Write(bytes.Repeat([]byte{'x'}, 20*1024*1024+64*1024)); err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Close(); err != nil {
+	if err = writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/templates", &body)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/templates", &body)
 	if err != nil {
 		t.Fatal(err)
 	}

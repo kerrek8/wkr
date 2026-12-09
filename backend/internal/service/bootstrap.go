@@ -1,16 +1,20 @@
+// Package service implements application services.
 package service
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ErrBootstrapNotEmpty indicates that a user already exists.
 var ErrBootstrapNotEmpty = errors.New("initial administrator requires an empty user table")
 
 // BootstrapFirstAdmin creates the first administrator only while no users exist.
@@ -27,13 +31,17 @@ func BootstrapFirstAdmin(ctx context.Context, db *pgxpool.Pool, login, fullName 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+	defer func() {
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			slog.Warn("rollback administrator bootstrap", "error", rollbackErr)
+		}
+	}()
+	if _, err = tx.Exec(ctx, `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return err
 	}
 	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists); err != nil {
-		return err
+	if scanErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists); scanErr != nil {
+		return scanErr
 	}
 	if exists {
 		return ErrBootstrapNotEmpty

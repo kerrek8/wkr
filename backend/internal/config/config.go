@@ -1,3 +1,4 @@
+// Package config loads runtime settings from the environment.
 package config
 
 import (
@@ -25,9 +26,10 @@ type Config struct {
 	AIMaxTextBytes      int
 }
 
+// Load returns the runtime configuration.
 func Load() Config {
-	ttlHours, _ := strconv.Atoi(envOr("SESSION_TTL_HOURS", "12"))
-	if ttlHours < 1 {
+	ttlHours, err := strconv.Atoi(envOr("SESSION_TTL_HOURS", "12"))
+	if err != nil || ttlHours < 1 {
 		ttlHours = 12
 	}
 	return Config{

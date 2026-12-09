@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	integrationNERModel = "Davlan/xlm-roberta-base-ner-hrl"
+	integrationNERModel       = "Davlan/xlm-roberta-base-ner-hrl"
 	integrationEmbeddingModel = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-	integrationDOCXType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	integrationDOCXType       = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 )
 
 // This suite exercises the real gateway and PostgreSQL while replacing only the
@@ -97,9 +97,9 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 	if !t.Run("authenticated DOCX and CSV uploads index local vectors", func(t *testing.T) {
 		doc := integrationDOCX(t)
 		anonymous := newAPIClient(t, server.URL)
-		status, _, body := uploadAIFile(t, anonymous, cardID, "anonymous.docx", integrationDOCXType, doc)
+		status, body := uploadAIFile(t, anonymous, cardID, "anonymous.docx", integrationDOCXType, doc)
 		assertAIHTTPStatus(t, status, http.StatusUnauthorized, body)
-		status, _, body = uploadAIFile(t, owner, cardID, "research.docx", integrationDOCXType, doc)
+		status, body = uploadAIFile(t, owner, cardID, "research.docx", integrationDOCXType, doc)
 		assertAIHTTPStatus(t, status, http.StatusCreated, body)
 		docID = responseID(t, body)
 		assertAIEmbeddingCount(t, h, docID, 0)
@@ -107,7 +107,7 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		assertAITerminalResponse(t, result, "document-ner-v1")
 		assertAIEmbeddingCount(t, h, docID, 2)
 		assertAILifecycle(t, h, result, "succeeded")
-		status, _, body = uploadAIFile(t, owner, cardID, "research.csv", "text/csv", []byte("species,count\nSalmo salar,12\n"))
+		status, body = uploadAIFile(t, owner, cardID, "research.csv", "text/csv", []byte("species,count\nSalmo salar,12\n"))
 		assertAIHTTPStatus(t, status, http.StatusCreated, body)
 		csvID = responseID(t, body)
 		result = process(t, owner, cardID, csvID, http.StatusOK)
@@ -124,8 +124,11 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 
 	// Other owners' draft chunks must not enter researcher retrieval; managers
 	// may retrieve their laboratory's chunks, and administrators may retrieve all.
-	for _, fixture := range []struct{ client *apiClient; cardID int }{{peer, peerCardID}, {isolated, isolatedCardID}} {
-		status, _, body := uploadAIFile(t, fixture.client, fixture.cardID, "private.csv", "text/csv", []byte("private,value\nsecret,1\n"))
+	for _, fixture := range []struct {
+		client *apiClient
+		cardID int
+	}{{peer, peerCardID}, {isolated, isolatedCardID}} {
+		status, body := uploadAIFile(t, fixture.client, fixture.cardID, "private.csv", "text/csv", []byte("private,value\nsecret,1\n"))
 		assertAIHTTPStatus(t, status, http.StatusCreated, body)
 		process(t, fixture.client, fixture.cardID, responseID(t, body), http.StatusOK)
 	}
@@ -149,7 +152,11 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 	})
 
 	t.Run("cosine ranking card scope and role department isolation", func(t *testing.T) {
-		for _, scenario := range []struct{ name string; client *apiClient; cards map[int]bool }{
+		for _, scenario := range []struct {
+			name   string
+			client *apiClient
+			cards  map[int]bool
+		}{
 			{"researcher", owner, map[int]bool{cardID: true}},
 			{"manager", manager, map[int]bool{cardID: true, peerCardID: true}},
 			{"admin", admin, map[int]bool{cardID: true, peerCardID: true, isolatedCardID: true}},
@@ -291,13 +298,16 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 	})
 
 	t.Run("images and scanned PDF remain downloadable but processing returns 415", func(t *testing.T) {
-		for _, fixture := range []struct{ name, mime string; content []byte }{
+		for _, fixture := range []struct {
+			name, mime string
+			content    []byte
+		}{
 			{"scan.png", "image/png", []byte("\x89PNG\r\n\x1a\nimage fixture")},
 			{"scan.jpg", "image/jpeg", []byte("\xff\xd8\xffimage fixture")},
 			{"scan.pdf", "application/pdf", []byte("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF")},
 		} {
 			t.Run(fixture.name, func(t *testing.T) {
-				status, _, body := uploadAIFile(t, owner, cardID, fixture.name, fixture.mime, fixture.content)
+				status, body := uploadAIFile(t, owner, cardID, fixture.name, fixture.mime, fixture.content)
 				assertAIHTTPStatus(t, status, http.StatusCreated, body)
 				id := responseID(t, body)
 				result := process(t, owner, cardID, id, http.StatusUnsupportedMediaType)
@@ -328,9 +338,10 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		}
 		for _, path := range []string{"retrieval", "rag-search", "nl-search", "conclusion-draft"} {
 			payload := map[string]any{"query": "salmon", "research_card_id": cardID}
-			if path == "nl-search" {
+			switch path {
+			case "nl-search":
 				payload = map[string]any{"query": "salmon"}
-			} else if path == "conclusion-draft" {
+			case "conclusion-draft":
 				payload = map[string]any{"research_card_id": cardID}
 			}
 			status, _, body := owner.request(t, http.MethodPost, "/api/v1/ai/"+path, payload)
@@ -345,7 +356,7 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		if !bytes.Contains(body, []byte("Updated during AI outage")) {
 			t.Fatalf("CRUD failed while AI unavailable: %s", body)
 		}
-		status, _, body = uploadAIFile(t, owner, newID, "outage.csv", "text/csv", []byte("value\n1\n"))
+		status, body = uploadAIFile(t, owner, newID, "outage.csv", "text/csv", []byte("value\n1\n"))
 		assertAIHTTPStatus(t, status, http.StatusCreated, body)
 		assertAIEmbeddingCount(t, h, responseID(t, body), 0)
 	})
@@ -363,26 +374,38 @@ func aiProcessPath(cardID, attachmentID int) string {
 	return fmt.Sprintf("/api/v1/research-cards/%d/attachments/%d/process", cardID, attachmentID)
 }
 
-func uploadAIFile(t *testing.T, client *apiClient, cardID int, name, mime string, content []byte) (int, http.Header, []byte) {
+func uploadAIFile(t *testing.T, client *apiClient, cardID int, name, mime string, content []byte) (status int, contents []byte) {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, name))
+	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename=%q`, name))
 	header.Set("Content-Type", mime)
 	part, err := writer.CreatePart(header)
-	if err != nil { t.Fatalf("create multipart file: %v", err) }
-	if _, err := part.Write(content); err != nil { t.Fatalf("write multipart file: %v", err) }
-	if err := writer.Close(); err != nil { t.Fatalf("close multipart form: %v", err) }
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/v1/research-cards/%d/attachments", client.base, cardID), &body)
-	if err != nil { t.Fatalf("create upload request: %v", err) }
+	if err != nil {
+		t.Fatalf("create multipart file: %v", err)
+	}
+	if _, err = part.Write(content); err != nil {
+		t.Fatalf("write multipart file: %v", err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatalf("close multipart form: %v", err)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, fmt.Sprintf("%s/api/v1/research-cards/%d/attachments", client.base, cardID), &body)
+	if err != nil {
+		t.Fatalf("create upload request: %v", err)
+	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	resp, err := client.client.Do(req)
-	if err != nil { t.Fatalf("upload attachment: %v", err) }
+	if err != nil {
+		t.Fatalf("upload attachment: %v", err)
+	}
 	defer resp.Body.Close()
-	contents, err := io.ReadAll(resp.Body)
-	if err != nil { t.Fatalf("read upload response: %v", err) }
-	return resp.StatusCode, resp.Header, contents
+	contents, err = io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read upload response: %v", err)
+	}
+	return resp.StatusCode, contents
 }
 
 func integrationDOCX(t *testing.T) []byte {
@@ -395,33 +418,47 @@ func integrationDOCX(t *testing.T) []byte {
 		{"word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Salmon evidence from integration research.</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`},
 	} {
 		part, err := writer.Create(entry.name)
-		if err != nil { t.Fatalf("create DOCX member: %v", err) }
-		if _, err := io.WriteString(part, entry.text); err != nil { t.Fatalf("write DOCX member: %v", err) }
+		if err != nil {
+			t.Fatalf("create DOCX member: %v", err)
+		}
+		if _, err := io.WriteString(part, entry.text); err != nil {
+			t.Fatalf("write DOCX member: %v", err)
+		}
 	}
-	if err := writer.Close(); err != nil { t.Fatalf("close DOCX: %v", err) }
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close DOCX: %v", err)
+	}
 	return buffer.Bytes()
 }
 
 func assertAIHTTPStatus(t *testing.T, got, want int, body []byte) {
 	t.Helper()
-	if got != want { t.Fatalf("HTTP status=%d want=%d body=%s", got, want, body) }
+	if got != want {
+		t.Fatalf("HTTP status=%d want=%d body=%s", got, want, body)
+	}
 }
 
 func aiInt(t *testing.T, object map[string]any, key string) int {
 	t.Helper()
 	number, ok := object[key].(float64)
-	if !ok || number != float64(int(number)) { t.Fatalf("%q is not an integer: %s", key, mustJSON(object)) }
+	if !ok || number != float64(int(number)) {
+		t.Fatalf("%q is not an integer: %s", key, mustJSON(object))
+	}
 	return int(number)
 }
 
 func aiObjects(t *testing.T, object map[string]any, key string) []map[string]any {
 	t.Helper()
 	values, ok := object[key].([]any)
-	if !ok { t.Fatalf("%q is not an array: %s", key, mustJSON(object)) }
+	if !ok {
+		t.Fatalf("%q is not an array: %s", key, mustJSON(object))
+	}
 	result := make([]map[string]any, 0, len(values))
 	for _, value := range values {
 		item, ok := value.(map[string]any)
-		if !ok { t.Fatalf("%q contains a non-object: %s", key, mustJSON(object)) }
+		if !ok {
+			t.Fatalf("%q contains a non-object: %s", key, mustJSON(object))
+		}
 		result = append(result, item)
 	}
 	return result
@@ -443,7 +480,9 @@ func assertAIEmbeddingCount(t *testing.T, h *integrationHarness, attachmentID, w
 	err := h.pool.QueryRow(ctx, `SELECT count(*)::int,COALESCE(min(vector_dims(embedding)),0)::int,count(DISTINCT chunk_number)::int,
 count(*) FILTER (WHERE model_name<>$2 OR pipeline_version<>'embedding-v1' OR content_hash IS NULL OR source_text IS NULL OR research_card_id IS NOT NULL OR generated_document_id IS NOT NULL)::int
 FROM document_embeddings WHERE attachment_id=$1`, attachmentID, integrationEmbeddingModel).Scan(&count, &dimensions, &distinct, &invalid)
-	if err != nil { t.Fatalf("query attachment embeddings: %v", err) }
+	if err != nil {
+		t.Fatalf("query attachment embeddings: %v", err)
+	}
 	if count != want || distinct != want || invalid != 0 || (want > 0 && dimensions != 384) {
 		t.Fatalf("attachment %d chunks=%d distinct=%d dimensions=%d invalid=%d want=%d", attachmentID, count, distinct, dimensions, invalid, want)
 	}
@@ -455,7 +494,9 @@ func aiEmbeddingSnapshot(t *testing.T, h *integrationHarness, attachmentID int) 
 	defer cancel()
 	var snapshot []byte
 	err := h.pool.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('chunk',chunk_number,'text',source_text,'hash',content_hash,'embedding',embedding::text,'model',model_name,'pipeline',pipeline_version) ORDER BY chunk_number),'[]'::jsonb) FROM document_embeddings WHERE attachment_id=$1`, attachmentID).Scan(&snapshot)
-	if err != nil { t.Fatalf("snapshot indexed chunks: %v", err) }
+	if err != nil {
+		t.Fatalf("snapshot indexed chunks: %v", err)
+	}
 	return snapshot
 }
 
@@ -472,7 +513,9 @@ COALESCE(r.failure_code,'')<>'' AND x.error_code=r.failure_code,
 EXISTS(SELECT 1 FROM audit_logs a WHERE a.entity_name='ai_requests' AND a.entity_id=r.id::text
 AND a.action='ai_operation' AND a.metadata->>'status'=r.status AND a.request_correlation_id IS NOT NULL)
 FROM ai_requests r JOIN ai_results x ON x.ai_request_id=r.id WHERE r.id=$1`, id).Scan(&requestStatus, &resultStatus, &model, &version, &finished, &prompt, &failure, &audit)
-	if err != nil { t.Fatalf("query AI request %d lifecycle: %v", id, err) }
+	if err != nil {
+		t.Fatalf("query AI request %d lifecycle: %v", id, err)
+	}
 	if requestStatus != want || resultStatus != want || model == "" || version == "" || !finished || !prompt || !audit || (want == "failed" && !failure) {
 		t.Fatalf("AI %d lifecycle request=%s result=%s model=%q pipeline=%q finished=%v prompt=%v failure=%v audit=%v", id, requestStatus, resultStatus, model, version, finished, prompt, failure, audit)
 	}
@@ -481,13 +524,13 @@ FROM ai_requests r JOIN ai_results x ON x.ai_request_id=r.id WHERE r.id=$1`, id)
 // integrationAI is deterministic and does not load a model or call an LLM.
 // A mutex also protects handler state when the race detector is enabled.
 type integrationAI struct {
-	t *testing.T
-	mu sync.Mutex
+	t           *testing.T
+	mu          sync.Mutex
 	replacement bool
 	unavailable bool
-	spoof bool
-	ragCalls int
-	conclusion map[string]any
+	spoof       bool
+	ragCalls    int
+	conclusion  map[string]any
 }
 
 func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -512,16 +555,25 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer r.MultipartForm.RemoveAll()
 		file, header, err := r.FormFile("file")
-		if err != nil { f.t.Errorf("missing document file: %v", err); respond(400, map[string]any{"error": "file required"}); return }
+		if err != nil {
+			f.t.Errorf("missing document file: %v", err)
+			respond(400, map[string]any{"error": "file required"})
+			return
+		}
 		defer file.Close()
 		content, err := io.ReadAll(file)
-		if err != nil { f.t.Errorf("read document file: %v", err); respond(400, map[string]any{"error": "read failed"}); return }
+		if err != nil {
+			f.t.Errorf("read document file: %v", err)
+			respond(400, map[string]any{"error": "read failed"})
+			return
+		}
 		cardID, cardErr := strconv.Atoi(r.FormValue("research_card_id"))
 		attachmentID, attachmentErr := strconv.Atoi(r.FormValue("attachment_id"))
 		hash := aiHash(content)
 		if cardErr != nil || attachmentErr != nil || cardID < 1 || attachmentID < 1 || r.FormValue("sha256") != hash {
 			f.t.Errorf("document metadata invalid: card=%q attachment=%q sha256=%q expected=%s", r.FormValue("research_card_id"), r.FormValue("attachment_id"), r.FormValue("sha256"), hash)
-			respond(400, map[string]any{"error": "invalid metadata"}); return
+			respond(400, map[string]any{"error": "invalid metadata"})
+			return
 		}
 		mime := header.Header.Get("Content-Type")
 		if strings.HasPrefix(mime, "image/") || mime == "application/pdf" {
@@ -531,12 +583,16 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		texts := []string{"salmon CSV evidence"}
 		if mime == integrationDOCXType {
 			texts = []string{"salmon primary evidence", "salmon secondary evidence"}
-			if f.replacement { texts = []string{"replacement salmon evidence"} }
+			if f.replacement {
+				texts = []string{"replacement salmon evidence"}
+			}
 		}
 		chunks := make([]map[string]any, 0, len(texts))
 		for i, text := range texts {
 			vector := integrationVector(0)
-			if mime == "text/csv" { vector[0], vector[1] = 0.8, 0.6 }
+			if mime == "text/csv" {
+				vector[0], vector[1] = 0.8, 0.6
+			}
 			chunks = append(chunks, map[string]any{
 				"id": fmt.Sprintf("attachment:%d:chunk:%d", attachmentID, i), "chunk_number": i, "text": text,
 				"char_start": 0, "char_end": len(text), "content_hash": aiHash([]byte(text)), "embedding": vector,
@@ -547,19 +603,31 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil { f.t.Errorf("invalid AI JSON: %v", err); respond(400, map[string]any{"error": "invalid JSON"}); return }
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		f.t.Errorf("invalid AI JSON: %v", err)
+		respond(400, map[string]any{"error": "invalid JSON"})
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/embeddings":
-		if text, ok := input["text"].(string); !ok || strings.TrimSpace(text) == "" { f.t.Error("embedding request lacks query text") }
+		if text, ok := input["text"].(string); !ok || strings.TrimSpace(text) == "" {
+			f.t.Error("embedding request lacks query text")
+		}
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "embedding-v1", "model": integrationEmbeddingModel, "dimensions": 384, "embedding": integrationVector(0)})
 	case "/v1/nl-search":
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "nl-search-v2", "model": "integration-llm", "filters": map[string]any{"q": "searchable", "status": "draft"}, "warnings": []any{}, "fallback": false})
 	case "/v1/rag-search":
 		f.ragCalls++
 		sources, ok := input["sources"].([]any)
-		if !ok || len(sources) == 0 { f.t.Error("RAG request lacks retrieved sources"); respond(400, map[string]any{"error": "no sources"}); return }
+		if !ok || len(sources) == 0 {
+			f.t.Error("RAG request lacks retrieved sources")
+			respond(400, map[string]any{"error": "no sources"})
+			return
+		}
 		selected := sources[:1]
-		if f.spoof { selected = []any{map[string]any{"id": "chunk:999999999", "text": "forged private source", "provenance": map[string]any{"research_card_id": 999999999}}} }
+		if f.spoof {
+			selected = []any{map[string]any{"id": "chunk:999999999", "text": "forged private source", "provenance": map[string]any{"research_card_id": 999999999}}}
+		}
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "rag-v2", "model": "integration-llm", "answer": "Verified salmon answer", "sources": selected, "warnings": []any{}})
 	case "/v1/conclusion-draft":
 		f.conclusion = input

@@ -27,7 +27,7 @@ var allowedAttachmentTypes = map[string]bool{
 
 func (s *server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	cardID, ok := pathID(r)
-	if !ok || cardID > 1<<31-1 {
+	if !ok || cardID >= 1<<31 {
 		writeError(w, 400, "invalid_id", "Некорректный идентификатор")
 		return
 	}
@@ -37,17 +37,26 @@ func (s *server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxFileSize+64*1024)
+	//nolint:gosec // MaxBytesReader above bounds the entire multipart request body.
 	if err := r.ParseMultipartForm(maxFileSize + 1024); err != nil {
 		writeError(w, 400, "invalid_file", "Файл превышает лимит 20 МБ")
 		return
 	}
-	defer r.MultipartForm.RemoveAll()
+	defer func() {
+		if err := r.MultipartForm.RemoveAll(); err != nil {
+			s.logger.Error("failed to remove upload temporary files", "error", err)
+		}
+	}()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, 400, "file_required", "Передайте поле file")
 		return
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			s.logger.Error("failed to close upload", "error", closeErr)
+		}
+	}()
 	if header.Size < 1 || header.Size > maxFileSize {
 		writeError(w, 400, "invalid_file", "Размер файла должен быть от 1 байта до 20 МБ")
 		return
@@ -68,19 +77,21 @@ func (s *server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256(content)
 	hash := hex.EncodeToString(sum[:])
 	id, err := s.store.CreateAttachment(r.Context(), store.CreateAttachmentParams{
-		ResearchCardID: int32(cardID),
+		ResearchCardID: int32Value(cardID),
 		FileName:       header.Filename,
 		ContentType:    contentType,
 		FileSizeBytes:  int64(len(content)),
 		Sha256Hash:     hash,
 		Content:        content,
-		UploadedBy:     int32(user.ID),
+		UploadedBy:     int32Value(user.ID),
 	})
 	if err != nil {
 		writeError(w, 400, "attachment_error", "Не удалось сохранить вложение")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "create", "attachments", strconv.FormatInt(id, 10), nil, map[string]any{"research_card_id": cardID, "file_name": header.Filename, "sha256_hash": hash})
+	if auditErr := s.audit(r.Context(), user.ID, "create", "attachments", strconv.FormatInt(id, 10), map[string]any{"research_card_id": cardID, "file_name": header.Filename, "sha256_hash": hash}); auditErr != nil {
+		s.logger.Error("failed to record attachment audit", "error", auditErr)
+	}
 	writeJSON(w, 201, map[string]any{"id": id, "file_name": header.Filename, "content_type": contentType, "file_size_bytes": len(content)})
 }
 
@@ -94,19 +105,20 @@ func (s *server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 	row, err := s.store.GetVisibleAttachment(r.Context(), store.GetVisibleAttachmentParams{
 		ID:           id,
 		Role:         user.Role,
-		UserID:       int32(user.ID),
-		DepartmentID: int32(user.DepartmentID),
+		UserID:       int32Value(user.ID),
+		DepartmentID: int32Value(user.DepartmentID),
 	})
 	if err != nil {
 		writeError(w, 404, "not_found", "Вложение не найдено")
 		return
 	}
 	name, contentType, content := row.FileName, row.ContentType, row.Content
-	_ = row.ResearchCardID
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", urlEscape(name)))
 	w.WriteHeader(200)
-	_, _ = io.Copy(w, bytes.NewReader(content))
+	if _, copyErr := io.Copy(w, bytes.NewReader(content)); copyErr != nil {
+		s.logger.Error("failed to write attachment", "error", copyErr)
+	}
 }
 
 func chiParam(r *http.Request, key string) string { return chi.URLParam(r, key) }

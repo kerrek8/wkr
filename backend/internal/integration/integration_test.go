@@ -66,7 +66,7 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 	title := fmt.Sprintf("Integration card %d", time.Now().UTC().UnixNano())
 	var cardID, sampleID int
 	t.Run("card CRUD and scientific records", func(t *testing.T) {
-		status, _, body := researcher.request(t, http.MethodPost, "/api/v1/research-cards/", map[string]any{"research_type_id": typeID, "water_body_id": waterBodyID})
+		status, _, body = researcher.request(t, http.MethodPost, "/api/v1/research-cards/", map[string]any{"research_type_id": typeID, "water_body_id": waterBodyID})
 		if status != http.StatusBadRequest {
 			t.Fatalf("invalid card status=%d body=%s", status, body)
 		}
@@ -154,11 +154,12 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 	})
 
 	t.Run("summaries export audit and AI unavailable", func(t *testing.T) {
-		status, _, body := researcher.request(t, http.MethodGet, "/api/v1/summaries", nil)
+		status, _, body = researcher.request(t, http.MethodGet, "/api/v1/summaries", nil)
 		if status != http.StatusOK || !strings.Contains(string(body), "cards_by_status") {
 			t.Fatalf("summaries status=%d body=%s", status, body)
 		}
-		status, headers, body := researcher.request(t, http.MethodGet, "/api/v1/research-cards/export.csv", nil)
+		var headers http.Header
+		status, headers, body = researcher.request(t, http.MethodGet, "/api/v1/research-cards/export.csv", nil)
 		if status != http.StatusOK || !strings.HasPrefix(headers.Get("Content-Type"), "text/csv") || !strings.Contains(string(body), title) {
 			t.Fatalf("CSV export status=%d content-type=%q body=%s", status, headers.Get("Content-Type"), body)
 		}
@@ -188,7 +189,7 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 	})
 
 	t.Run("workflow RBAC transitions", func(t *testing.T) {
-		status, _, body := manager.request(t, http.MethodPost, "/api/v1/auth/login", map[string]any{"login": "manager", "password": "Manager123!"})
+		status, _, body = manager.request(t, http.MethodPost, "/api/v1/auth/login", map[string]any{"login": "manager", "password": "Manager123!"})
 		if status != http.StatusOK {
 			t.Fatalf("manager login status=%d body=%s", status, body)
 		}

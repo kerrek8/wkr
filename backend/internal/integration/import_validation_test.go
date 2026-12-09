@@ -47,7 +47,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := zipper.Close(); err != nil {
+		if err = zipper.Close(); err != nil {
 			t.Fatal(err)
 		}
 		file, err := writer.CreateFormFile("files", item.name)
@@ -61,7 +61,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/imports", &batch)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,15 +91,16 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		t.Fatalf("report: %s", body)
 	}
 	for _, file := range files {
-		if file["file_name"] == "valid.docx" {
+		switch {
+		case file["file_name"] == "valid.docx":
 			if file["status"] != "created" {
 				t.Fatalf("valid file: %s", mustJSON(file))
 			}
-		} else if file["status"] != "error" || len(aiObjects(t, file, "errors")) != 1 {
+		case file["status"] != "error" || len(aiObjects(t, file, "errors")) != 1:
 			t.Fatalf("invalid file: %s", mustJSON(file))
-		} else if file["file_name"] == "invalid-date.docx" && aiObjects(t, file, "errors")[0]["code"] != "import_error" {
+		case file["file_name"] == "invalid-date.docx" && aiObjects(t, file, "errors")[0]["code"] != "import_error":
 			t.Fatalf("write failure: %s", mustJSON(file))
-		} else if file["file_name"] != "invalid-date.docx" && aiObjects(t, file, "errors")[0]["code"] != "validation_error" {
+		case file["file_name"] != "invalid-date.docx" && aiObjects(t, file, "errors")[0]["code"] != "validation_error":
 			t.Fatalf("validation failure: %s", mustJSON(file))
 		}
 	}
@@ -146,7 +147,7 @@ func TestImportReportsRejectedFiles(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/imports", &batch)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +189,10 @@ func TestImportReportsRejectedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := part.Write([]byte("unreadable")); err != nil {
+	if _, err = part.Write([]byte("unreadable")); err != nil {
 		t.Fatal(err)
 	}
-	if err := brokenWriter.Close(); err != nil {
+	if err = brokenWriter.Close(); err != nil {
 		t.Fatal(err)
 	}
 	form, err := multipart.NewReader(&broken, brokenWriter.Boundary()).ReadForm(0)
@@ -201,7 +202,7 @@ func TestImportReportsRejectedFiles(t *testing.T) {
 	if err := form.RemoveAll(); err != nil {
 		t.Fatal(err)
 	}
-	req = httptest.NewRequest(http.MethodPost, server.URL+"/api/v1/imports", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", http.NoBody)
 	req.MultipartForm = form
 	for _, cookie := range client.client.Jar.Cookies(req.URL) {
 		req.AddCookie(cookie)

@@ -63,26 +63,27 @@ func (s *server) retrieveAISources(r *http.Request, input aiSearchInput) ([]aiSo
 	if err != nil {
 		return nil, err
 	}
-	if err = validateAIResult(embedding, "embedding-v1"); err != nil {
-		return nil, err
+	if validationErr := validateAIResult(embedding, "embedding-v1"); validationErr != nil {
+		return nil, validationErr
 	}
 	if embedding["status"] != "succeeded" || embedding["model"] != s.embeddingModelName() {
 		return nil, invalidAI()
 	}
 	if embedding["dimensions"] != float64(384) {
-		return nil, &aiFailure{502, "embedding_dimension_mismatch"}
+		return nil, &aiError{502, "embedding_dimension_mismatch"}
 	}
 	vector, err := vectorLiteral(embedding["embedding"])
 	if err != nil {
 		return nil, err
 	}
 	user := userFromContext(r)
-	rows, err := s.store.RetrieveVisibleEmbeddings(r.Context(), store.RetrieveVisibleEmbeddingsParams{QueryVector: vector, CardID: input.ResearchCardID, Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1", ResultLimit: input.Limit})
+	rows, err := s.store.RetrieveVisibleEmbeddings(r.Context(), store.RetrieveVisibleEmbeddingsParams{QueryVector: vector, CardID: input.ResearchCardID, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1", ResultLimit: input.Limit})
 	if err != nil {
 		return nil, err
 	}
 	sources := make([]aiSource, 0, len(rows))
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		if math.IsNaN(row.Distance) || math.IsInf(row.Distance, 0) || len(row.SourceText) > 16000 {
 			return nil, invalidAI()
 		}
@@ -151,7 +152,8 @@ func (s *server) aiRAGSearch(w http.ResponseWriter, r *http.Request) {
 }
 func ragInputSources(sources []aiSource) []map[string]any {
 	result := make([]map[string]any, 0, len(sources))
-	for _, source := range sources {
+	for i := range sources {
+		source := &sources[i]
 		result = append(result, map[string]any{"id": source.ID, "text": source.Text, "title": fmt.Sprintf("Карточка %d, фрагмент %d", source.ResearchCardID, source.ChunkNumber), "provenance": source.Provenance})
 	}
 	return result
@@ -164,8 +166,8 @@ func constrainAISources(result map[string]any, allowed []aiSource) error {
 		return invalidAI()
 	}
 	byID := make(map[string]aiSource, len(allowed))
-	for _, source := range allowed {
-		byID[source.ID] = source
+	for i := range allowed {
+		byID[allowed[i].ID] = allowed[i]
 	}
 	selected := make([]aiSource, 0, len(values))
 	seen := make(map[string]bool, len(values))
@@ -216,14 +218,15 @@ func (s *server) aiConclusionDraft(w http.ResponseWriter, r *http.Request) {
 		s.failAI(w, r, run, invalidAI())
 		return
 	}
-	rows, err := s.store.ListVisibleCardEmbeddingSources(r.Context(), store.ListVisibleCardEmbeddingSourcesParams{CardID: input.ResearchCardID, Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1", ResultLimit: 10})
+	rows, err := s.store.ListVisibleCardEmbeddingSources(r.Context(), store.ListVisibleCardEmbeddingSourcesParams{CardID: input.ResearchCardID, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1", ResultLimit: 10})
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
 	}
 	sources := make([]aiSource, 0, len(rows))
 	textBytes := 0
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		if len(row.SourceText) > 16000 || textBytes+len(row.SourceText) > 40000 {
 			break
 		}
@@ -323,18 +326,19 @@ func (s *server) aiNLSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := userFromContext(r)
-	total, err := s.store.CountCards(r.Context(), store.CountCardsParams{Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), Status: filters["status"], Search: filters["q"], DateFrom: filters["date_from"], DateTo: filters["date_to"]})
+	total, err := s.store.CountCards(r.Context(), store.CountCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: filters["status"], Search: filters["q"], DateFrom: filters["date_from"], DateTo: filters["date_to"]})
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
 	}
-	rows, err := s.store.ListCards(r.Context(), store.ListCardsParams{Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), Status: filters["status"], Search: filters["q"], DateFrom: filters["date_from"], DateTo: filters["date_to"], Limit: int32(input.PageSize), Offset: int32((input.Page - 1) * input.PageSize)})
+	rows, err := s.store.ListCards(r.Context(), store.ListCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: filters["status"], Search: filters["q"], DateFrom: filters["date_from"], DateTo: filters["date_to"], Limit: int32Value(input.PageSize), Offset: int32Value((input.Page - 1) * input.PageSize)})
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
 	}
 	items := make([]dto.CardListItem, 0, len(rows))
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		items = append(items, dto.CardListItem{ID: int(row.ID), CardNumber: row.CardNumber, Title: row.Title, Status: row.Status, StatusName: row.StatusName, ResearchType: row.ResearchType, WaterBody: row.WaterBody, UpdatedAt: row.UpdatedAt.Time})
 	}
 	result["filters"], result["items"], result["page"], result["page_size"], result["total"] = filters, items, input.Page, input.PageSize, total
@@ -354,7 +358,7 @@ func (s *server) validateDocumentResult(result map[string]any, cardID int32, att
 		return nil, invalidAI()
 	}
 	if result["dimensions"] != float64(384) {
-		return nil, &aiFailure{502, "embedding_dimension_mismatch"}
+		return nil, &aiError{502, "embedding_dimension_mismatch"}
 	}
 	if result["model"] != s.nerModelName() || result["ner_model"] != s.nerModelName() || result["embedding_model"] != s.embeddingModelName() || result["sha256"] != hash {
 		return nil, invalidAI()
@@ -402,10 +406,10 @@ func (s *server) validateDocumentResult(result map[string]any, cardID int32, att
 		if err != nil {
 			return nil, err
 		}
-		if !validDocumentProvenance(chunk["provenance"], cardID, attachmentID, hash) {
+		provenance, ok := chunk["provenance"].(map[string]any)
+		if !ok || !validDocumentProvenance(provenance, cardID, attachmentID, hash) {
 			return nil, invalidAI()
 		}
-		provenance := chunk["provenance"].(map[string]any)
 		if provenance["chunk_id"] != id || provenance["chunk_number"] != float64(i) || provenance["char_start"] != start || provenance["char_end"] != end {
 			return nil, invalidAI()
 		}
@@ -446,13 +450,13 @@ func documentMultipart(fileName, contentType string, content []byte, cardID int,
 func (s *server) aiProcessAttachment(w http.ResponseWriter, r *http.Request) {
 	cardID, ok := pathID(r)
 	attachmentID, err := strconv.ParseInt(chiParam(r, "attachmentID"), 10, 64)
-	if !ok || cardID > 1<<31-1 || err != nil || attachmentID < 1 {
+	if !ok || cardID >= 1<<31 || err != nil || attachmentID < 1 {
 		writeError(w, 400, "invalid_id", "Некорректный идентификатор")
 		return
 	}
 	user := userFromContext(r)
-	attachment, err := s.store.GetVisibleAttachment(r.Context(), store.GetVisibleAttachmentParams{ID: attachmentID, Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
-	if err != nil || attachment.ResearchCardID != int32(cardID) {
+	attachment, err := s.store.GetVisibleAttachment(r.Context(), store.GetVisibleAttachmentParams{ID: attachmentID, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID)})
+	if err != nil || attachment.ResearchCardID != int32Value(cardID) {
 		writeError(w, 404, "not_found", "Вложение не найдено")
 		return
 	}
@@ -462,7 +466,7 @@ func (s *server) aiProcessAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if attachment.ContentType == "image/jpeg" || attachment.ContentType == "image/png" {
-		s.failAI(w, r, run, &aiFailure{415, "unsupported_text_source"})
+		s.failAI(w, r, run, &aiError{415, "unsupported_text_source"})
 		return
 	}
 	if len(attachment.Content) == 0 || int64(len(attachment.Content)) > maxFileSize {
@@ -479,26 +483,26 @@ func (s *server) aiProcessAttachment(w http.ResponseWriter, r *http.Request) {
 	result, err := s.aiCall(r, "/v1/document-process", contentType, body)
 	var chunks []processedChunk
 	if err == nil {
-		chunks, err = s.validateDocumentResult(result, int32(cardID), attachmentID, hash)
+		chunks, err = s.validateDocumentResult(result, int32Value(cardID), attachmentID, hash)
 	}
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
 	}
-	err = s.finishAI(r, run, result, func(ctx context.Context, tx pgx.Tx, q *store.Queries) error {
-		current, err := q.GetVisibleAttachmentForProcessing(ctx, store.GetVisibleAttachmentForProcessingParams{ID: attachmentID, ResearchCardID: int32(cardID), Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
-		if err != nil {
-			return err
+	err = s.finishAI(r, run, result, func(ctx context.Context, _ pgx.Tx, q *store.Queries) error {
+		current, queryErr := q.GetVisibleAttachmentForProcessing(ctx, store.GetVisibleAttachmentForProcessingParams{ID: attachmentID, ResearchCardID: int32Value(cardID), Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID)})
+		if queryErr != nil {
+			return queryErr
 		}
 		if current.Sha256Hash != hash {
-			return &aiFailure{409, "attachment_changed"}
+			return &aiError{409, "attachment_changed"}
 		}
-		if err = q.DeleteAttachmentEmbeddings(ctx, attachmentID); err != nil {
-			return err
+		if deleteErr := q.DeleteAttachmentEmbeddings(ctx, attachmentID); deleteErr != nil {
+			return deleteErr
 		}
 		for _, chunk := range chunks {
-			if err = q.UpsertAttachmentEmbedding(ctx, store.UpsertAttachmentEmbeddingParams{AttachmentID: attachmentID, ChunkNumber: chunk.number, ContentHash: chunk.hash, SourceText: chunk.text, Embedding: chunk.vector, ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1"}); err != nil {
-				return err
+			if upsertErr := q.UpsertAttachmentEmbedding(ctx, store.UpsertAttachmentEmbeddingParams{AttachmentID: attachmentID, ChunkNumber: chunk.number, ContentHash: chunk.hash, SourceText: chunk.text, Embedding: chunk.vector, ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1"}); upsertErr != nil {
+				return upsertErr
 			}
 		}
 		return nil

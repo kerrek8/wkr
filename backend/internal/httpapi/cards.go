@@ -23,23 +23,28 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request) {
 	if pageSize > 100 {
 		pageSize = 100
 	}
+	if page-1 > (1<<31-1)/pageSize {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Некорректная страница")
+		return
+	}
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	dateFrom := strings.TrimSpace(r.URL.Query().Get("date_from"))
 	dateTo := strings.TrimSpace(r.URL.Query().Get("date_to"))
-	params := store.CountCardsParams{Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo}
+	params := store.CountCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo}
 	total, err := s.store.CountCards(r.Context(), params)
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось получить реестр")
 		return
 	}
-	rows, err := s.store.ListCards(r.Context(), store.ListCardsParams{Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo, Limit: int32(pageSize), Offset: int32((page - 1) * pageSize)})
+	rows, err := s.store.ListCards(r.Context(), store.ListCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: status, Search: q, DateFrom: dateFrom, DateTo: dateTo, Limit: int32Value(pageSize), Offset: int32Value((page - 1) * pageSize)})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось получить карточки")
 		return
 	}
 	cards := make([]dto.CardListItem, 0, len(rows))
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		cards = append(cards, dto.CardListItem{ID: int(row.ID), CardNumber: row.CardNumber, Title: row.Title, Status: row.Status, StatusName: row.StatusName, ResearchType: row.ResearchType, WaterBody: row.WaterBody, UpdatedAt: row.UpdatedAt.Time})
 	}
 	writeJSON(w, http.StatusOK, dto.CardListResponse{Items: cards, Page: page, PageSize: pageSize, Total: int(total)})
@@ -47,7 +52,7 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) createCard(w http.ResponseWriter, r *http.Request) {
 	input := dto.CardCreateRequest{}
-	if err := decodeJSON(r, &input); err != nil || input.ResearchTypeID < 1 || input.WaterBodyID < 1 || strings.TrimSpace(input.Title) == "" {
+	if err := decodeJSON(r, &input); err != nil || input.ResearchTypeID < 1 || input.ResearchTypeID >= 1<<31 || input.WaterBodyID < 1 || input.WaterBodyID >= 1<<31 || (input.FishingGearID != nil && (*input.FishingGearID < -1<<31 || *input.FishingGearID >= 1<<31)) || strings.TrimSpace(input.Title) == "" {
 		writeError(w, 400, "invalid_request", "Не заполнены обязательные поля карточки")
 		return
 	}
@@ -61,10 +66,10 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось начать операцию")
 		return
 	}
-	defer tx.Rollback(r.Context())
+	defer s.rollbackAI(r.Context(), tx)
 	txStore := s.store.WithTx(tx)
 	number := fmt.Sprintf("НИР-%s-%d", time.Now().UTC().Format("20060102"), time.Now().UnixNano()%1000000)
-	id, err := txStore.CreateCard(r.Context(), store.CreateCardParams{CardNumber: number, ResearchTypeID: int32(input.ResearchTypeID), WaterBodyID: int32(input.WaterBodyID), FishingGearID: nullableInt4(input.FishingGearID), CreatedBy: int32(user.ID), Title: input.Title, CatchPeriodText: input.CatchPeriodText, CatchDateStart: input.CatchDateStart, CatchDateEnd: input.CatchDateEnd, AnalysisDateStart: input.AnalysisDateStart, AnalysisDateEnd: input.AnalysisDateEnd, Conclusion: input.Conclusion})
+	id, err := txStore.CreateCard(r.Context(), store.CreateCardParams{CardNumber: number, ResearchTypeID: int32Value(input.ResearchTypeID), WaterBodyID: int32Value(input.WaterBodyID), FishingGearID: nullableInt4(input.FishingGearID), CreatedBy: int32Value(user.ID), Title: input.Title, CatchPeriodText: input.CatchPeriodText, CatchDateStart: input.CatchDateStart, CatchDateEnd: input.CatchDateEnd, AnalysisDateStart: input.AnalysisDateStart, AnalysisDateEnd: input.AnalysisDateEnd, Conclusion: input.Conclusion})
 	if err != nil {
 		writeError(w, 400, "invalid_card", "Карточка не прошла проверку: "+err.Error())
 		return
@@ -93,7 +98,7 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) getCardByID(w http.ResponseWriter, r *http.Request, id int) {
-	payload, err := s.store.GetCardJSON(r.Context(), int32(id))
+	payload, err := s.store.GetCardJSON(r.Context(), int32Value(id))
 	if err != nil {
 		writeError(w, 404, "not_found", "Карточка не найдена")
 		return
@@ -130,12 +135,14 @@ func (s *server) updateCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "empty_update", "Нет полей для изменения")
 		return
 	}
-	result, err := s.store.UpdateCard(r.Context(), store.UpdateCardParams{ID: int32(id), Title: nullableText(input.Title), CatchPeriodText: nullableText(input.CatchPeriodText), CatchDateStart: nullableText(input.CatchDateStart), CatchDateEnd: nullableText(input.CatchDateEnd), AnalysisDateStart: nullableText(input.AnalysisDateStart), AnalysisDateEnd: nullableText(input.AnalysisDateEnd), Conclusion: nullableText(input.Conclusion)})
+	result, err := s.store.UpdateCard(r.Context(), store.UpdateCardParams{ID: int32Value(id), Title: nullableText(input.Title), CatchPeriodText: nullableText(input.CatchPeriodText), CatchDateStart: nullableText(input.CatchDateStart), CatchDateEnd: nullableText(input.CatchDateEnd), AnalysisDateStart: nullableText(input.AnalysisDateStart), AnalysisDateEnd: nullableText(input.AnalysisDateEnd), Conclusion: nullableText(input.Conclusion)})
 	if err != nil || result.RowsAffected() != 1 {
 		writeError(w, 409, "immutable_card", "Карточка не может быть изменена")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "update", "research_cards", strconv.Itoa(id), nil, input)
+	if err := s.audit(r.Context(), user.ID, "update", "research_cards", strconv.Itoa(id), input); err != nil {
+		s.logger.Error("auditing card update", "error", err)
+	}
 	s.getCardByID(w, r, id)
 }
 
@@ -172,7 +179,9 @@ func (s *server) transitionCard(w http.ResponseWriter, r *http.Request, from, to
 		Comment string `json:"comment"`
 	}
 	if r.Body != nil {
-		_ = decodeJSON(r, &body)
+		if err := decodeJSON(r, &body); err != nil {
+			s.logger.Debug("decoding optional transition body", "error", err)
+		}
 	}
 	if needsComment && strings.TrimSpace(body.Comment) == "" {
 		writeError(w, 400, "comment_required", "Комментарий возврата обязателен")
@@ -183,14 +192,14 @@ func (s *server) transitionCard(w http.ResponseWriter, r *http.Request, from, to
 		writeError(w, 500, "database_error", "Не удалось начать операцию")
 		return
 	}
-	defer tx.Rollback(r.Context())
+	defer s.rollbackAI(r.Context(), tx)
 	txStore := s.store.WithTx(tx)
-	oldJSON, err := txStore.TransitionCardOld(r.Context(), store.TransitionCardOldParams{ID: int32(id), Code: from, Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
+	oldJSON, err := txStore.TransitionCardOld(r.Context(), store.TransitionCardOldParams{ID: int32Value(id), Code: from, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID)})
 	if err != nil {
 		writeError(w, 409, "invalid_transition", "Недопустимый переход карточки")
 		return
 	}
-	err = txStore.TransitionCard(r.Context(), store.TransitionCardParams{ID: int32(id), Code: to, ReviewComment: nullableComment(body.Comment)})
+	err = txStore.TransitionCard(r.Context(), store.TransitionCardParams{ID: int32Value(id), Code: to, ReviewComment: nullableComment(body.Comment)})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось изменить статус")
 		return
@@ -223,9 +232,9 @@ func (s *server) createRevision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось начать операцию")
 		return
 	}
-	defer tx.Rollback(r.Context())
+	defer s.rollbackAI(r.Context(), tx)
 	txStore := s.store.WithTx(tx)
-	row, err := txStore.GetRevisionSource(r.Context(), store.GetRevisionSourceParams{ID: int32(id), CreatedBy: int32(user.ID), Column3: user.Role})
+	row, err := txStore.GetRevisionSource(r.Context(), store.GetRevisionSourceParams{ID: int32Value(id), CreatedBy: int32Value(user.ID), Column3: user.Role})
 	if err != nil {
 		writeError(w, 409, "revision_not_allowed", "Новая ревизия доступна только утвержденной карточке")
 		return
@@ -237,12 +246,12 @@ func (s *server) createRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newNumber := fmt.Sprintf("%s-r%d", currentNumber, revision)
-	newID, err := txStore.CreateRevisionCard(r.Context(), store.CreateRevisionCardParams{ID: int32(id), CardNumber: newNumber, CreatedBy: int32(user.ID)})
+	newID, err := txStore.CreateRevisionCard(r.Context(), store.CreateRevisionCardParams{ID: int32Value(id), CardNumber: newNumber, CreatedBy: int32Value(user.ID)})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось сохранить ревизию")
 		return
 	}
-	if err = txStore.InsertRevision(r.Context(), store.InsertRevisionParams{ResearchCardID: newID, RevisionNumber: revision, CreatedBy: int32(user.ID), Snapshot: snapshot}); err != nil {
+	if err = txStore.InsertRevision(r.Context(), store.InsertRevisionParams{ResearchCardID: newID, RevisionNumber: revision, CreatedBy: int32Value(user.ID), Snapshot: snapshot}); err != nil {
 		writeError(w, 500, "database_error", "Не удалось записать ревизию")
 		return
 	}
@@ -277,115 +286,133 @@ func (s *server) createSample(w http.ResponseWriter, r *http.Request) {
 		ParasitesInMusclesAbsent bool   `json:"parasites_in_muscles_absent"`
 		Note                     string `json:"note"`
 	}
-	if err := decodeJSON(r, &input); err != nil || input.FishSpeciesID < 1 || input.ExaminedCount < 0 {
+	if err := decodeJSON(r, &input); err != nil || input.FishSpeciesID < 1 || input.FishSpeciesID >= 1<<31 || input.ExaminedCount < 0 || input.ExaminedCount >= 1<<31 || (input.SanitaryStatusID != nil && (*input.SanitaryStatusID < -1<<31 || *input.SanitaryStatusID >= 1<<31)) {
 		writeError(w, 400, "invalid_sample", "Некорректные данные пробы")
 		return
 	}
-	sampleID, err := s.store.CreateSample(r.Context(), store.CreateSampleParams{ResearchCardID: int32(id), FishSpeciesID: int32(input.FishSpeciesID), SanitaryStatusID: nullableInt4(input.SanitaryStatusID), FishAge: nullableText(&input.FishAge), ExaminedCount: int32(input.ExaminedCount), SampleWeightOrSize: nullableText(&input.SampleWeightOrSize), ParasitesInMusclesAbsent: input.ParasitesInMusclesAbsent, Note: nullableText(&input.Note)})
+	sampleID, err := s.store.CreateSample(r.Context(), store.CreateSampleParams{ResearchCardID: int32Value(id), FishSpeciesID: int32Value(input.FishSpeciesID), SanitaryStatusID: nullableInt4(input.SanitaryStatusID), FishAge: nullableText(&input.FishAge), ExaminedCount: int32Value(input.ExaminedCount), SampleWeightOrSize: nullableText(&input.SampleWeightOrSize), ParasitesInMusclesAbsent: input.ParasitesInMusclesAbsent, Note: nullableText(&input.Note)})
 	if err != nil {
 		writeError(w, 400, "invalid_sample", "Проба не прошла проверку")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "create", "fish_samples", strconv.Itoa(int(sampleID)), nil, input)
+	if err := s.audit(r.Context(), user.ID, "create", "fish_samples", strconv.Itoa(int(sampleID)), input); err != nil {
+		s.logger.Error("auditing sample creation", "error", err)
+	}
 	writeJSON(w, 201, map[string]any{"id": sampleID})
 }
 
 func (s *server) dictionaries(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{}
-	if rows, err := s.store.ListResearchTypes(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListResearchTypes(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "code": x.Code, "name": x.Name})
 		}
 		result["research_types"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
-	if rows, err := s.store.ListWaterBodies(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListWaterBodies(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "name": x.Name, "district": x.District})
 		}
 		result["water_bodies"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
-	if rows, err := s.store.ListFishSpecies(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListFishSpecies(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "code": x.Code, "name": x.Name})
 		}
 		result["fish_species"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
-	if rows, err := s.store.ListIndicators(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListIndicators(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "category": x.Category, "code": x.Code, "name": x.Name, "value_kind": x.ValueKind})
 		}
 		result["indicators"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
-	if rows, err := s.store.ListResearchMethods(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListResearchMethods(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "code": x.Code, "name": x.Name})
 		}
 		result["research_methods"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
-	if rows, err := s.store.ListParasites(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListParasites(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "code": x.Code, "name": x.Name})
 		}
 		result["parasites"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
-	if rows, err := s.store.ListOrganLocalizations(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListOrganLocalizations(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "code": x.Code, "name": x.Name})
 		}
 		result["organ_localizations"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
-	if rows, err := s.store.ListSanitaryStatuses(r.Context()); err == nil {
+	{
+		rows, err := s.store.ListSanitaryStatuses(r.Context())
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
 		v := []map[string]any{}
 		for _, x := range rows {
 			v = append(v, map[string]any{"id": x.ID, "code": x.Code, "name": x.Name})
 		}
 		result["sanitary_statuses"] = v
-	} else {
-		writeError(w, 500, "database_error", "Не удалось получить справочники")
-		return
 	}
 	writeJSON(w, 200, result)
 }
 
 func (s *server) cardVisible(ctx context.Context, id int, user currentUser) bool {
-	exists, err := s.store.CardVisible(ctx, store.CardVisibleParams{ID: int32(id), Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
+	exists, err := s.store.CardVisible(ctx, store.CardVisibleParams{ID: int32Value(id), Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID)})
 	return err == nil && exists
 }
 func (s *server) cardEditable(ctx context.Context, id int, user currentUser) bool {
-	exists, err := s.store.CardEditable(ctx, store.CardEditableParams{ID: int32(id), Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
+	exists, err := s.store.CardEditable(ctx, store.CardEditableParams{ID: int32Value(id), Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID)})
 	return err == nil && exists && (user.Role == "admin" || user.Role == "researcher")
 }
 func pathID(r *http.Request) (int, bool) {
 	id, err := strconv.Atoi(chi.URLParam(r, "cardID"))
-	return id, err == nil && id > 0 && id <= 1<<31-1
+	return id, err == nil && id > 0 && id < 1<<31
 }
 func positiveInt(value string, fallback int) int {
 	n, err := strconv.Atoi(value)
@@ -393,12 +420,6 @@ func positiveInt(value string, fallback int) int {
 		return fallback
 	}
 	return n
-}
-func valueOrEmpty(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
 }
 func nullableComment(value string) pgtype.Text {
 	if strings.TrimSpace(value) == "" {
@@ -411,8 +432,8 @@ func correlationID(r *http.Request) string {
 	return value
 }
 
-func (s *server) audit(ctx context.Context, actor int, action, entity, entityID string, before, after any) error {
-	return auditTx(ctx, s.store, actor, action, entity, entityID, before, after, correlationIDFromContext(ctx))
+func (s *server) audit(ctx context.Context, actor int, action, entity, entityID string, after any) error {
+	return auditTx(ctx, s.store, actor, action, entity, entityID, nil, after, correlationIDFromContext(ctx))
 }
 func correlationIDFromContext(ctx context.Context) string {
 	value, _ := ctx.Value(correlationContextKey).(string)
@@ -420,31 +441,49 @@ func correlationIDFromContext(ctx context.Context) string {
 }
 func auditTx(ctx context.Context, q *store.Queries, actor int, action, entity, entityID string, before, after any, correlation string) error {
 	var beforeJSON, afterJSON []byte
+	var err error
 	if before != nil {
-		beforeJSON, _ = json.Marshal(before)
+		beforeJSON, err = json.Marshal(before)
+		if err != nil {
+			return err
+		}
 	}
 	if after != nil {
-		afterJSON, _ = json.Marshal(after)
+		afterJSON, err = json.Marshal(after)
+		if err != nil {
+			return err
+		}
 	}
-	return q.InsertAudit(ctx, store.InsertAuditParams{ActorUserID: pgtype.Int4{Int32: int32(actor), Valid: true}, Action: action, EntityName: entity, EntityID: entityID, BeforeJson: beforeJSON, AfterJson: afterJSON, RequestCorrelationID: pgtype.Text{String: correlation, Valid: correlation != ""}})
+	return q.InsertAudit(ctx, store.InsertAuditParams{ActorUserID: pgtype.Int4{Int32: int32Value(actor), Valid: true}, Action: action, EntityName: entity, EntityID: entityID, BeforeJson: beforeJSON, AfterJson: afterJSON, RequestCorrelationID: pgtype.Text{String: correlation, Valid: correlation != ""}})
 }
 
 func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
 	filters := r.URL.Query()
-	rows, err := s.store.ExportCards(r.Context(), store.ExportCardsParams{Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to"))})
+	rows, err := s.store.ExportCards(r.Context(), store.ExportCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to"))})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось экспортировать данные")
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", "attachment; filename=research-cards.csv")
-	_, _ = w.Write([]byte("\xEF\xBB\xBF"))
+	if _, err := w.Write([]byte("\xEF\xBB\xBF")); err != nil {
+		return
+	}
 	writer := csv.NewWriter(w)
-	_ = writer.Write([]string{"Номер", "Название", "Статус", "Тип", "Водоём", "Изменено"})
+	if err := writer.Write([]string{"Номер", "Название", "Статус", "Тип", "Водоём", "Изменено"}); err != nil {
+		return
+	}
 	for _, row := range rows {
-		_ = writer.Write([]string{row.CardNumber, row.Title, row.Status, row.ResearchType, row.WaterBody, row.UpdatedAt.Time.Format(time.RFC3339)})
+		if err := writer.Write([]string{row.CardNumber, row.Title, row.Status, row.ResearchType, row.WaterBody, row.UpdatedAt.Time.Format(time.RFC3339)}); err != nil {
+			return
+		}
 	}
 	writer.Flush()
-	_ = s.audit(r.Context(), user.ID, "export", "research_cards", "csv", nil, map[string]any{"format": "csv"})
+	if err := writer.Error(); err != nil {
+		return
+	}
+	if err := s.audit(r.Context(), user.ID, "export", "research_cards", "csv", map[string]any{"format": "csv"}); err != nil {
+		s.logger.Error("auditing card export", "error", err)
+	}
 }

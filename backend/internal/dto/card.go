@@ -1,7 +1,9 @@
+// Package dto defines the API's data transfer objects.
 package dto
 
 import "time"
 
+// CardCreateRequest contains fields for creating a research card.
 type CardCreateRequest struct {
 	ResearchTypeID    int    `json:"research_type_id"`
 	WaterBodyID       int    `json:"water_body_id"`
@@ -38,6 +40,7 @@ type CardListItem struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+// CardListResponse contains a page of research cards.
 type CardListResponse struct {
 	Items    []CardListItem `json:"items"`
 	Page     int            `json:"page"`

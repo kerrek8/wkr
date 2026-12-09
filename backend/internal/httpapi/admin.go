@@ -1,6 +1,8 @@
+// Package httpapi provides the application's HTTP API.
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -16,8 +18,8 @@ func (s *server) summaries(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
 	rows, err := s.store.ListCardSummaries(r.Context(), store.ListCardSummariesParams{
 		Role:         user.Role,
-		UserID:       int32(user.ID),
-		DepartmentID: int32(user.DepartmentID),
+		UserID:       int32Value(user.ID),
+		DepartmentID: int32Value(user.DepartmentID),
 	})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось получить сводку")
@@ -74,7 +76,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		Login        string `json:"login"`
 		Password     string `json:"password"`
 	}
-	if err := decodeJSON(r, &input); err != nil || input.DepartmentID < 1 || strings.TrimSpace(input.RoleCode) == "" || strings.TrimSpace(input.FullName) == "" || strings.TrimSpace(input.Login) == "" || len(input.Password) < 12 || len(input.Password) > 72 {
+	if err := decodeJSON(r, &input); err != nil || input.DepartmentID < 1 || input.DepartmentID >= 1<<31 || strings.TrimSpace(input.RoleCode) == "" || strings.TrimSpace(input.FullName) == "" || strings.TrimSpace(input.Login) == "" || len(input.Password) < 12 || len(input.Password) > 72 {
 		writeError(w, 400, "invalid_user", "Заполните данные пользователя; пароль должен содержать от 12 до 72 байт")
 		return
 	}
@@ -95,7 +97,9 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_user", "Пользователь не создан: проверьте логин, роль и подразделение")
 		return
 	}
-	_ = s.audit(r.Context(), userFromContext(r).ID, "create", "users", strconv.Itoa(int(id)), nil, map[string]any{"login": input.Login, "role": input.RoleCode})
+	if auditErr := s.audit(r.Context(), userFromContext(r).ID, "create", "users", strconv.Itoa(int(id)), map[string]any{"login": input.Login, "role": input.RoleCode}); auditErr != nil {
+		s.logger.Error("failed to record user creation audit", "error", auditErr)
+	}
 	writeJSON(w, 201, map[string]int{"id": int(id)})
 }
 
@@ -114,13 +118,17 @@ func (s *server) deactivateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось начать операцию")
 		return
 	}
-	defer tx.Rollback(r.Context())
+	defer func(ctx context.Context) {
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			s.logger.Error("failed to roll back user deactivation", "error", rollbackErr)
+		}
+	}(r.Context())
 	queries := s.store.WithTx(tx)
-	if err := queries.LockUsersForAdministration(r.Context()); err != nil {
+	if lockErr := queries.LockUsersForAdministration(r.Context()); lockErr != nil {
 		writeError(w, 500, "database_error", "Не удалось заблокировать пользователей")
 		return
 	}
-	actor, err := queries.UserForDeactivation(r.Context(), int32(userFromContext(r).ID))
+	actor, err := queries.UserForDeactivation(r.Context(), int32Value(userFromContext(r).ID))
 	if err != nil || !actor.IsActive || actor.Role != "admin" {
 		writeError(w, 403, "forbidden", "Требуется активная учётная запись администратора")
 		return
@@ -157,6 +165,8 @@ func (s *server) deactivateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось завершить операцию")
 		return
 	}
-	_ = s.audit(r.Context(), userFromContext(r).ID, "deactivate", "users", strconv.FormatInt(id, 10), nil, nil)
+	if auditErr := s.audit(r.Context(), userFromContext(r).ID, "deactivate", "users", strconv.FormatInt(id, 10), nil); auditErr != nil {
+		s.logger.Error("failed to record user deactivation audit", "error", auditErr)
+	}
 	writeJSON(w, 200, map[string]string{"status": "deactivated"})
 }

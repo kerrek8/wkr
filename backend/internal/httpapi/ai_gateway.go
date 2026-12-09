@@ -23,15 +23,15 @@ const (
 	defaultNERModel       = "Davlan/xlm-roberta-base-ner-hrl"
 )
 
-type aiFailure struct {
+type aiError struct {
 	status int
 	code   string
 }
 
-func (e *aiFailure) Error() string { return e.code }
-func invalidAI() error             { return &aiFailure{http.StatusBadGateway, "provider_invalid_response"} }
-func aiFailureDetails(err error) (int, string) {
-	var failure *aiFailure
+func (e *aiError) Error() string { return e.code }
+func invalidAI() error           { return &aiError{http.StatusBadGateway, "provider_invalid_response"} }
+func aiFailureDetails(err error) (status int, code string) {
+	var failure *aiError
 	if errors.As(err, &failure) {
 		return failure.status, failure.code
 	}
@@ -72,7 +72,7 @@ func (s *server) textLimit() int {
 // are exposed to clients or logs, and redirects never forward attachment content.
 func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reader) (map[string]any, error) {
 	if strings.TrimSpace(s.aiURL) == "" {
-		return nil, &aiFailure{503, "ai_unavailable"}
+		return nil, &aiError{503, "ai_unavailable"}
 	}
 	timeout := s.aiTimeout
 	if timeout < time.Second || timeout > 120*time.Second {
@@ -82,19 +82,23 @@ func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reade
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.aiURL, "/")+path, body)
 	if err != nil {
-		return nil, &aiFailure{503, "ai_unavailable"}
+		return nil, &aiError{503, "ai_unavailable"}
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Correlation-ID", correlationIDFromContext(r.Context()))
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, &aiFailure{503, "ai_unavailable"}
+		return nil, &aiError{503, "ai_unavailable"}
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			s.logger.Warn("closing AI response body", "error", closeErr)
+		}
+	}()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, aiResponseLimit+1))
 	if err != nil {
-		return nil, &aiFailure{503, "ai_unavailable"}
+		return nil, &aiError{503, "ai_unavailable"}
 	}
 	if len(data) > aiResponseLimit {
 		return nil, invalidAI()
@@ -107,15 +111,17 @@ func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reade
 				} `json:"error"`
 			} `json:"detail"`
 		}
-		_ = json.Unmarshal(data, &envelope)
+		if err := json.Unmarshal(data, &envelope); err != nil {
+			envelope.Detail.Error.Code = ""
+		}
 		if resp.StatusCode == 415 && envelope.Detail.Error.Code == "unsupported_text_source" {
-			return nil, &aiFailure{415, "unsupported_text_source"}
+			return nil, &aiError{415, "unsupported_text_source"}
 		}
 		if envelope.Detail.Error.Code == "embedding_dimension_mismatch" {
-			return nil, &aiFailure{502, "embedding_dimension_mismatch"}
+			return nil, &aiError{502, "embedding_dimension_mismatch"}
 		}
 		if resp.StatusCode >= 500 && resp.StatusCode != 502 {
-			return nil, &aiFailure{503, "ai_unavailable"}
+			return nil, &aiError{503, "ai_unavailable"}
 		}
 		return nil, invalidAI()
 	}
@@ -148,7 +154,7 @@ func validateAIResult(result map[string]any, version string) error {
 func vectorLiteral(value any) (string, error) {
 	values, ok := value.([]any)
 	if !ok || len(values) != 384 {
-		return "", &aiFailure{502, "embedding_dimension_mismatch"}
+		return "", &aiError{502, "embedding_dimension_mismatch"}
 	}
 	var b strings.Builder
 	b.Grow(384 * 12)
@@ -186,7 +192,7 @@ func (s *server) beginAI(r *http.Request, operation, version, model string, meta
 	if err != nil {
 		return run, err
 	}
-	defer tx.Rollback(ctx)
+	defer s.rollbackAI(ctx, tx)
 	q := s.store.WithTx(tx)
 	prompt, err := q.GetActiveAIPromptVersion(ctx, operation)
 	if err != nil {
@@ -199,19 +205,22 @@ func (s *server) beginAI(r *http.Request, operation, version, model string, meta
 	if err != nil {
 		return run, err
 	}
-	run.id, err = q.CreateAIRequest(ctx, store.CreateAIRequestParams{RequestedBy: int32(userFromContext(r).ID), OperationType: operation, ModelName: model, PromptVersionID: pgtype.Int8{Int64: prompt.ID, Valid: true}, InputMetadata: encoded})
+	run.id, err = q.CreateAIRequest(ctx, store.CreateAIRequestParams{RequestedBy: int32Value(userFromContext(r).ID), OperationType: operation, ModelName: model, PromptVersionID: pgtype.Int8{Int64: prompt.ID, Valid: true}, InputMetadata: encoded})
 	if err != nil {
 		return run, err
 	}
-	if err = s.aiAudit(ctx, q, r, run, "running"); err != nil {
-		return run, err
+	if auditErr := s.aiAudit(ctx, q, r, run, "running"); auditErr != nil {
+		return run, auditErr
 	}
 	err = tx.Commit(ctx)
 	return run, err
 }
 func (s *server) aiAudit(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, status string) error {
-	metadata, _ := json.Marshal(map[string]any{"status": status, "operation_type": run.operation, "pipeline_version": run.version, "model": run.model, "embedding_model": s.embeddingModelName(), "ner_model": s.nerModelName(), "dimensions": 384})
-	return q.CreateAIAudit(ctx, store.CreateAIAuditParams{ActorUserID: int32(userFromContext(r).ID), AiRequestID: run.id, RequestCorrelationID: correlationIDFromContext(r.Context()), Metadata: metadata})
+	metadata, err := json.Marshal(map[string]any{"status": status, "operation_type": run.operation, "pipeline_version": run.version, "model": run.model, "embedding_model": s.embeddingModelName(), "ner_model": s.nerModelName(), "dimensions": 384})
+	if err != nil {
+		return err
+	}
+	return q.CreateAIAudit(ctx, store.CreateAIAuditParams{ActorUserID: int32Value(userFromContext(r).ID), AiRequestID: run.id, RequestCorrelationID: correlationIDFromContext(ctx), Metadata: metadata})
 }
 func (s *server) finishAITx(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, result map[string]any, failureCode string) error {
 	status, _ := result["status"].(string)
@@ -240,7 +249,7 @@ func (s *server) finishAITx(ctx context.Context, q *store.Queries, r *http.Reque
 	if err != nil {
 		return err
 	}
-	if err = q.CreateAIResult(ctx, params); err != nil {
+	if err := q.CreateAIResult(ctx, params); err != nil {
 		return err
 	}
 	return s.aiAudit(ctx, q, r, run, status)
@@ -252,18 +261,24 @@ func (s *server) finishAI(r *http.Request, run aiRun, result map[string]any, mut
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer s.rollbackAI(ctx, tx)
 	q := s.store.WithTx(tx)
 	if mutate != nil {
-		if err = mutate(ctx, tx, q); err != nil {
+		if err := mutate(ctx, tx, q); err != nil {
 			return err
 		}
 	}
-	if err = s.finishAITx(ctx, q, r, run, result, ""); err != nil {
+	if err := s.finishAITx(ctx, q, r, run, result, ""); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
+func (s *server) rollbackAI(ctx context.Context, tx pgx.Tx) {
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		s.logger.Warn("rolling back AI transaction", "error", err)
+	}
+}
+
 func (s *server) failAI(w http.ResponseWriter, r *http.Request, run aiRun, cause error) {
 	status, code := aiFailureDetails(cause)
 	result := map[string]any{"request_id": run.id, "status": "failed", "pipeline_version": run.version, "model": run.model, "ner_model": s.nerModelName(), "embedding_model": s.embeddingModelName(), "dimensions": 384, "sources": []any{}, "code": code, "error": map[string]string{"code": code, "message": "AI-операция не выполнена"}}
@@ -271,7 +286,7 @@ func (s *server) failAI(w http.ResponseWriter, r *http.Request, run aiRun, cause
 	defer cancel()
 	tx, err := s.db.Begin(ctx)
 	if err == nil {
-		defer tx.Rollback(ctx)
+		defer s.rollbackAI(ctx, tx)
 		err = s.finishAITx(ctx, s.store.WithTx(tx), r, run, result, code)
 		if err == nil {
 			err = tx.Commit(ctx)

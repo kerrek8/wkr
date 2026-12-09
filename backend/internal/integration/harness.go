@@ -78,13 +78,13 @@ func newEmptyIntegrationHarness(t *testing.T) *integrationHarness {
 	if err != nil {
 		t.Skipf("PostgreSQL integration database unavailable: %v", err)
 	}
-	if err := adminPool.Ping(ctx); err != nil {
+	if err = adminPool.Ping(ctx); err != nil {
 		adminPool.Close()
 		t.Skipf("PostgreSQL integration database unavailable: %v", err)
 	}
 
 	schema := uniqueSchemaName()
-	if _, err := adminPool.Exec(ctx, `CREATE SCHEMA `+quoteIdentifier(schema)); err != nil {
+	if _, err = adminPool.Exec(ctx, `CREATE SCHEMA `+quoteIdentifier(schema)); err != nil {
 		adminPool.Close()
 		t.Fatalf("create isolated schema %q: %v", schema, err)
 	}
@@ -95,8 +95,8 @@ func newEmptyIntegrationHarness(t *testing.T) *integrationHarness {
 		t.Fatalf("parse target PostgreSQL URL: %v", err)
 	}
 	targetConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, `SET search_path TO `+quoteIdentifier(schema)+`, public`)
-		return err
+		_, connectErr := conn.Exec(ctx, `SET search_path TO `+quoteIdentifier(schema)+`, public`)
+		return connectErr
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, targetConfig)
 	if err != nil {
@@ -109,7 +109,9 @@ func newEmptyIntegrationHarness(t *testing.T) *integrationHarness {
 		if os.Getenv("VNIRO_ALLOW_DATABASE_RESET") == "1" {
 			resetCtx, resetCancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer resetCancel()
-			_, _ = adminPool.Exec(resetCtx, `DROP SCHEMA `+quoteIdentifier(schema)+` CASCADE`)
+			if _, resetErr := adminPool.Exec(resetCtx, `DROP SCHEMA `+quoteIdentifier(schema)+` CASCADE`); resetErr != nil {
+				t.Errorf("drop isolated schema %q: %v", schema, resetErr)
+			}
 		}
 		adminPool.Close()
 	})
@@ -131,6 +133,15 @@ func applyMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return fmt.Errorf("list PostgreSQL migrations: %w", err)
 	}
+	root, err := os.OpenRoot(migrationDir)
+	if err != nil {
+		return fmt.Errorf("open PostgreSQL migrations: %w", err)
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			slog.Warn("close migration directory", "error", closeErr)
+		}
+	}()
 	applied := 0
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".up.sql") {
@@ -138,7 +149,7 @@ func applyMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 		name := entry.Name()
 		path := filepath.Join(migrationDir, name)
-		contents, err := os.ReadFile(path)
+		contents, err := root.ReadFile(name)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
 		}
@@ -177,7 +188,7 @@ func newAPIClient(t *testing.T, base string) *apiClient {
 	return &apiClient{base: strings.TrimRight(base, "/"), client: &http.Client{Jar: jar}}
 }
 
-func (c *apiClient) request(t *testing.T, method, path string, payload any) (int, http.Header, []byte) {
+func (c *apiClient) request(t *testing.T, method, path string, payload any) (status int, headers http.Header, contents []byte) {
 	t.Helper()
 	var body io.Reader
 	if payload != nil {
@@ -187,7 +198,7 @@ func (c *apiClient) request(t *testing.T, method, path string, payload any) (int
 		}
 		body = strings.NewReader(string(encoded))
 	}
-	req, err := http.NewRequest(method, c.base+path, body)
+	req, err := http.NewRequestWithContext(context.Background(), method, c.base+path, body)
 	if err != nil {
 		t.Fatalf("build %s %s request: %v", method, path, err)
 	}
@@ -198,8 +209,12 @@ func (c *apiClient) request(t *testing.T, method, path string, payload any) (int
 	if err != nil {
 		t.Fatalf("send %s %s request: %v", method, path, err)
 	}
-	defer resp.Body.Close()
-	contents, err := io.ReadAll(resp.Body)
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("close response body: %v", closeErr)
+		}
+	}()
+	contents, err = io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read %s %s response: %v", method, path, err)
 	}
@@ -243,7 +258,10 @@ func firstDictionaryID(t *testing.T, dictionaries map[string]any, key string) in
 }
 
 func mustJSON(value any) []byte {
-	contents, _ := json.Marshal(value)
+	contents, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
 	return contents
 }
 

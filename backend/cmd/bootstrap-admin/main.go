@@ -1,12 +1,16 @@
+// Package main bootstraps the first administrator.
 package main
 
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/vniro/web-mvp/backend/internal/database"
@@ -14,34 +18,40 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	login := flag.String("login", "", "administrator login")
 	name := flag.String("name", "", "administrator full name")
-	department := flag.Int("department-id", 0, "administrator department ID")
+	department := flag.String("department-id", "0", "administrator department ID")
 	flag.Parse()
-	if *department < 1 || *department > 2147483647 {
+	departmentID, err := strconv.ParseInt(*department, 10, 32)
+	if err != nil || departmentID < 1 || departmentID > math.MaxInt32 {
 		fmt.Fprintln(os.Stderr, "a valid department ID is required")
-		os.Exit(1)
+		return 1
 	}
 	password, err := bufio.NewReader(io.LimitReader(os.Stdin, 74)).ReadString('\n')
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		fmt.Fprintln(os.Stderr, "cannot read password")
-		os.Exit(1)
+		return 1
 	}
 	password = strings.TrimSuffix(strings.TrimSuffix(password, "\n"), "\r")
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		fmt.Fprintln(os.Stderr, "DATABASE_URL is required")
-		os.Exit(1)
+		return 1
 	}
 	ctx := context.Background()
 	db, err := database.NewPool(ctx, databaseURL)
 	if err == nil {
 		defer db.Close()
-		err = service.BootstrapFirstAdmin(ctx, db, *login, *name, int32(*department), password)
+		err = service.BootstrapFirstAdmin(ctx, db, *login, *name, int32(departmentID), password)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "administrator not created:", err)
-		os.Exit(1)
+		return 1
 	}
 	fmt.Println("administrator created")
+	return 0
 }

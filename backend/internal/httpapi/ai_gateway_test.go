@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"mime"
@@ -32,13 +33,15 @@ func TestAIGatewayTransportBoundsAndSanitizes(t *testing.T) {
 		{"oversized response", 200, strings.Repeat("x", aiResponseLimit+1), 502, "provider_invalid_response"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
-				_, _ = io.WriteString(w, tc.body)
+				if _, err := io.WriteString(w, tc.body); err != nil {
+					t.Errorf("write upstream response: %v", err)
+				}
 			}))
 			defer upstream.Close()
 			s := &server{aiURL: upstream.URL}
-			_, err := s.aiJSON(httptest.NewRequest("POST", "/", nil), "/v1/embeddings", map[string]string{"text": "hello"})
+			_, err := s.aiJSON(httptest.NewRequestWithContext(t.Context(), "POST", "/", http.NoBody), "/v1/embeddings", map[string]string{"text": "hello"})
 			status, code := aiFailureDetails(err)
 			if err == nil || status != tc.wantStatus || code != tc.wantCode {
 				t.Fatalf("status=%d code=%s error=%v", status, code, err)
@@ -58,14 +61,14 @@ func TestAIGatewayCorrelationCancellationAndRedirect(t *testing.T) {
 			t.Error("missing correlation ID")
 		}
 		if r.URL.Path == "/redirect" {
-			http.Redirect(w, r, "/private", 307)
+			http.Redirect(w, r, "/private", http.StatusTemporaryRedirect)
 			return
 		}
 		writeJSON(w, 200, map[string]string{"status": "succeeded"})
 	}))
 	defer upstream.Close()
 	s := &server{aiURL: upstream.URL}
-	r := httptest.NewRequest("POST", "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/", http.NoBody)
 	r = r.WithContext(context.WithValue(r.Context(), correlationContextKey, "unit-ai"))
 	if _, err := s.aiJSON(r, "/ok", map[string]string{"text": "hello"}); err != nil {
 		t.Fatal(err)
@@ -87,7 +90,7 @@ func TestAIProtectedRoutesRequireAuthentication(t *testing.T) {
 	handler := NewHandler(nil, config.Config{}, nil)
 	for _, path := range []string{"/api/v1/research-cards/1/attachments", "/api/v1/research-cards/1/attachments/2/process", "/api/v1/ai/retrieval", "/api/v1/ai/rag-search", "/api/v1/ai/conclusion-draft", "/api/v1/ai/nl-search"} {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest("POST", path, nil))
+		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), "POST", path, http.NoBody))
 		if response.Code != 401 {
 			t.Fatalf("%s: status=%d", path, response.Code)
 		}
@@ -129,7 +132,10 @@ func TestAIRAGSourcesAreDatabaseOwned(t *testing.T) {
 	if err := constrainAISources(result, allowed); err != nil {
 		t.Fatal(err)
 	}
-	selected := result["sources"].([]aiSource)
+	selected, ok := result["sources"].([]aiSource)
+	if !ok || len(selected) == 0 {
+		t.Fatal("missing selected sources")
+	}
 	if selected[0].Text != "verified source" || string(selected[0].Provenance) != `{"attachment_id":3}` {
 		t.Fatal("provider source content escaped")
 	}
@@ -155,6 +161,8 @@ func testDocumentResult() map[string]any {
 	hash := hex.EncodeToString(sum[:])
 	return map[string]any{"status": "succeeded", "pipeline_version": "document-ner-v1", "model": defaultNERModel, "ner_model": defaultNERModel, "embedding_model": defaultEmbeddingModel, "dimensions": float64(384), "sha256": hash, "content_hash": hash, "provenance": map[string]any{"research_card_id": float64(2), "attachment_id": float64(3), "sha256": hash}, "chunks": []any{map[string]any{"id": "part:0", "chunk_number": float64(0), "text": "Alice", "content_hash": hash, "char_start": float64(0), "char_end": float64(5), "embedding": testVector(), "entities": []any{map[string]any{"type": "PER", "value": "Alice", "normalized_value": "Alice", "chunk_id": "part:0", "start": float64(0), "end": float64(5), "sql": "ignored"}}, "provenance": map[string]any{"research_card_id": float64(2), "attachment_id": float64(3), "sha256": hash, "chunk_id": "part:0", "chunk_number": float64(0), "char_start": float64(0), "char_end": float64(5)}}}}
 }
+
+//nolint:forcetypeassert // These mutations operate on the fixed testDocumentResult fixture.
 func TestAIDocumentRejectsForeignProvenanceAndMalformedChunks(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -188,7 +196,11 @@ func TestAIDocumentRejectsForeignProvenanceAndMalformedChunks(t *testing.T) {
 			if err != nil || len(chunks) != 1 || chunks[0].text != "Alice" {
 				t.Fatalf("chunks=%v err=%v", chunks, err)
 			}
-			entity := result["entities"].([]map[string]any)[0]
+			entities, ok := result["entities"].([]map[string]any)
+			if !ok || len(entities) == 0 {
+				t.Fatal("missing entities")
+			}
+			entity := entities[0]
 			if _, ok := entity["sql"]; ok {
 				t.Fatal("unknown model entity field retained")
 			}
@@ -210,7 +222,7 @@ func TestAIDocumentMultipartPreservesBytesAndMetadata(t *testing.T) {
 	fields := map[string]string{}
 	for {
 		part, err := reader.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -228,7 +240,8 @@ func TestAIDocumentMultipartPreservesBytesAndMetadata(t *testing.T) {
 }
 
 func TestAINLResultRedactsQueryWithoutChangingResponse(t *testing.T) {
-	result := map[string]any{"status": "succeeded", "filters": map[string]string{"q": "private fallback query", "status": "approved"}}
+	filters := map[string]string{"q": "private fallback query", "status": "approved"}
+	result := map[string]any{"status": "succeeded", "filters": filters}
 	persisted := persistedAIResult("natural_language_search", result)
 	encoded, err := json.Marshal(persisted)
 	if err != nil {
@@ -237,11 +250,16 @@ func TestAINLResultRedactsQueryWithoutChangingResponse(t *testing.T) {
 	if strings.Contains(string(encoded), "private fallback query") {
 		t.Fatal("query archived in AI result")
 	}
-	if persisted["filters"].(map[string]string)["status"] != "approved" || result["filters"].(map[string]string)["q"] != "private fallback query" {
+	persistedFilters, ok := persisted["filters"].(map[string]string)
+	if !ok || persistedFilters["status"] != "approved" || filters["q"] != "private fallback query" {
 		t.Fatal("redaction corrupted filters or interactive response")
 	}
-	metadata := persisted["filter_metadata"].(map[string]any)
-	if len(metadata["q_sha256"].(string)) != 64 {
+	metadata, ok := persisted["filter_metadata"].(map[string]any)
+	if !ok {
+		t.Fatal("missing filter metadata")
+	}
+	fingerprint, ok := metadata["q_sha256"].(string)
+	if !ok || len(fingerprint) != 64 {
 		t.Fatal("missing query fingerprint")
 	}
 }
@@ -249,13 +267,17 @@ func TestAINLResultRedactsQueryWithoutChangingResponse(t *testing.T) {
 func TestAIDocumentPartialDoesNotAuthorizeReplacement(t *testing.T) {
 	result := testDocumentResult()
 	result["status"] = "partial"
-	if _, err := (&server{}).validateDocumentResult(result, 2, 3, result["sha256"].(string)); err == nil {
+	hash, ok := result["sha256"].(string)
+	if !ok {
+		t.Fatal("missing document hash")
+	}
+	if _, err := (&server{}).validateDocumentResult(result, 2, 3, hash); err == nil {
 		t.Fatal("partial processing accepted for index replacement")
 	}
 }
 
 func TestAIAttachmentRejectsOverflowedCardIDBeforeDatabaseAccess(t *testing.T) {
-	request := httptest.NewRequest("POST", "/api/v1/research-cards/4294967297/attachments/3/process", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/research-cards/4294967297/attachments/3/process", http.NoBody)
 	route := chi.NewRouteContext()
 	route.URLParams.Add("cardID", "4294967297")
 	route.URLParams.Add("attachmentID", "3")

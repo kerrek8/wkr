@@ -165,7 +165,15 @@ func (s *server) requireUser(next http.Handler) http.Handler {
 }
 
 func userFromContext(r *http.Request) currentUser {
+	//nolint:forcetypeassert // Protected handlers require the user installed by requireUser.
 	return r.Context().Value(userContextKey).(currentUser)
+}
+
+func int32Value(value int) int32 {
+	if value < -1<<31 || value >= 1<<31 {
+		return 0
+	}
+	return int32(value)
 }
 
 func (s *server) hasRole(r *http.Request, roles ...string) bool {
@@ -181,7 +189,9 @@ func (s *server) hasRole(r *http.Request, roles ...string) bool {
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		slog.Error("failed to write JSON response", "error", err)
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
@@ -189,7 +199,11 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func decodeJSON(r *http.Request, target any) error {
-	defer r.Body.Close()
+	defer func() {
+		if err := r.Body.Close(); err != nil {
+			slog.Error("failed to close request body", "error", err)
+		}
+	}()
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 2<<20))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target)

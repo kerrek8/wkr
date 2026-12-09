@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -32,7 +33,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tokenBytes := make([]byte, 32)
-	if _, err := rand.Read(tokenBytes); err != nil {
+	if _, randomErr := rand.Read(tokenBytes); randomErr != nil {
 		writeError(w, http.StatusInternalServerError, "session_error", "Не удалось создать сессию")
 		return
 	}
@@ -47,15 +48,20 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "session_error", "Не удалось сохранить сессию")
 		return
 	}
+	//nolint:gosec // Secure is configurable to support local HTTP deployments.
 	http.SetCookie(w, &http.Cookie{Name: "vniro_session", Value: token, Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, Expires: expiresAt, MaxAge: int(s.sessionTTL.Seconds())})
 	writeJSON(w, http.StatusOK, dto.LoginResponse{User: user, ExpiresAt: expiresAt})
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie("vniro_session"); err == nil {
-		_ = s.sessions.Delete(r.Context(), hashToken(cookie.Value))
-	}
+	//nolint:gosec // Cookie deletion must use the same Secure setting as creation.
 	http.SetCookie(w, &http.Cookie{Name: "vniro_session", Value: "", Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	if cookie, err := r.Cookie("vniro_session"); err == nil {
+		if deleteErr := s.sessions.Delete(r.Context(), hashToken(cookie.Value)); deleteErr != nil {
+			writeError(w, http.StatusInternalServerError, "session_error", "Не удалось завершить сессию")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
 }
 
@@ -77,10 +83,14 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось начать операцию")
 		return
 	}
-	defer tx.Rollback(r.Context())
+	defer func(ctx context.Context) {
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			s.logger.Error("failed to roll back password change", "error", rollbackErr)
+		}
+	}(r.Context())
 	queries := s.store.WithTx(tx)
 	user := userFromContext(r)
-	currentHash, err := queries.GetPasswordForUpdate(r.Context(), int32(user.ID))
+	currentHash, err := queries.GetPasswordForUpdate(r.Context(), int32Value(user.ID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, 401, "invalid_credentials", "Неверный текущий пароль")
 		return
@@ -98,11 +108,11 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "hash_error", "Не удалось защитить пароль")
 		return
 	}
-	if err := queries.UpdateUserPassword(r.Context(), store.UpdateUserPasswordParams{ID: int32(user.ID), PasswordHash: string(hash)}); err != nil {
+	if err := queries.UpdateUserPassword(r.Context(), store.UpdateUserPasswordParams{ID: int32Value(user.ID), PasswordHash: string(hash)}); err != nil {
 		writeError(w, 500, "database_error", "Не удалось изменить пароль")
 		return
 	}
-	if err := queries.DeleteUserSessions(r.Context(), int32(user.ID)); err != nil {
+	if err := queries.DeleteUserSessions(r.Context(), int32Value(user.ID)); err != nil {
 		writeError(w, 500, "database_error", "Не удалось отозвать сессии")
 		return
 	}
@@ -110,7 +120,10 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось завершить операцию")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "change_password", "users", strconv.Itoa(user.ID), nil, nil)
+	if auditErr := s.audit(r.Context(), user.ID, "change_password", "users", strconv.Itoa(user.ID), nil); auditErr != nil {
+		s.logger.Error("failed to record password change audit", "error", auditErr)
+	}
+	//nolint:gosec // Cookie deletion must use the same Secure setting as creation.
 	http.SetCookie(w, &http.Cookie{Name: "vniro_session", Value: "", Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 	writeJSON(w, 200, map[string]string{"status": "password_changed"})
 }

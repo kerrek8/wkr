@@ -47,7 +47,7 @@ JOIN roles r ON r.code = seed.role`)
 	cardID := responseID(t, body)
 	transition := func(client *apiClient, id int, action string, want int) {
 		t.Helper()
-		status, _, body := client.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/%s", id, action), map[string]string{"comment": "correction"})
+		status, _, body = client.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/%s", id, action), map[string]string{"comment": "correction"})
 		if status != want {
 			t.Fatalf("%s: status=%d want=%d body=%s", action, status, want, body)
 		}

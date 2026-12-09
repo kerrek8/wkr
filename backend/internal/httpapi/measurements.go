@@ -8,7 +8,7 @@ import (
 )
 
 func (s *server) createMeasurement(w http.ResponseWriter, r *http.Request) {
-	sampleID, err := strconv.Atoi(chiParam(r, "sampleID"))
+	sampleID, err := strconv.ParseInt(chiParam(r, "sampleID"), 10, 32)
 	if err != nil || sampleID < 1 {
 		writeError(w, 400, "invalid_id", "Некорректный идентификатор пробы")
 		return
@@ -32,7 +32,7 @@ func (s *server) createMeasurement(w http.ResponseWriter, r *http.Request) {
 		UncertaintyValue *float64 `json:"uncertainty_value"`
 		RawDisplayValue  *string  `json:"raw_display_value"`
 	}
-	if err := decodeJSON(r, &input); err != nil || input.IndicatorID < 1 || (input.ValueQualifier != "" && input.ValueQualifier != "exact" && input.ValueQualifier != "less_than" && input.ValueQualifier != "greater_than" && input.ValueQualifier != "not_detected") || (input.UncertaintyValue != nil && *input.UncertaintyValue < 0) || (input.NumericValue == nil && input.TextValue == nil && input.BooleanValue == nil && input.RawDisplayValue == nil) {
+	if decodeJSON(r, &input) != nil || input.IndicatorID < 1 || input.IndicatorID >= 1<<31 || (input.ValueQualifier != "" && input.ValueQualifier != "exact" && input.ValueQualifier != "less_than" && input.ValueQualifier != "greater_than" && input.ValueQualifier != "not_detected") || (input.UncertaintyValue != nil && *input.UncertaintyValue < 0) || (input.NumericValue == nil && input.TextValue == nil && input.BooleanValue == nil && input.RawDisplayValue == nil) {
 		writeError(w, 400, "invalid_measurement", "Некорректные данные измерения")
 		return
 	}
@@ -50,6 +50,8 @@ func (s *server) createMeasurement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_measurement", "Измерение не прошло проверку")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "create", "indicator_measurements", strconv.Itoa(int(id)), nil, input)
+	if auditErr := s.audit(r.Context(), user.ID, "create", "indicator_measurements", strconv.Itoa(int(id)), input); auditErr != nil {
+		s.logger.Error("failed to record measurement audit", "error", auditErr)
+	}
 	writeJSON(w, 201, map[string]any{"id": id})
 }

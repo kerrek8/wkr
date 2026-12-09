@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -38,7 +39,7 @@ func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxFileSize+64*1024)
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
+	if err := r.ParseMultipartForm(8 << 20); err != nil { //nolint:gosec // MaxBytesReader bounds the entire request body above.
 		var limitErr *http.MaxBytesError
 		if errors.As(err, &limitErr) {
 			writeError(w, 413, "request_too_large", "Размер запроса превышает допустимый")
@@ -47,13 +48,21 @@ func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	defer r.MultipartForm.RemoveAll()
+	defer func() {
+		if err := r.MultipartForm.RemoveAll(); err != nil {
+			slog.Error("failed to remove multipart files", "error", err)
+		}
+	}()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, 400, "file_required", "Передайте поле file")
 		return
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			slog.Error("failed to close template file", "error", closeErr)
+		}
+	}()
 	content, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
 	if err != nil || len(content) < 1 || int64(len(content)) > maxFileSize {
 		writeError(w, 400, "invalid_file", "Размер файла должен быть от 1 байта до 20 МБ")
@@ -75,17 +84,20 @@ func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось начать операцию")
 		return
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackOperation(r.Context(), tx)
 	txStore := s.store.WithTx(tx)
 	version, err := txStore.NextTemplateVersion(r.Context(), templateType)
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось определить версию шаблона")
 		return
 	}
-	_ = txStore.DeactivateTemplates(r.Context(), templateType)
+	if err = txStore.DeactivateTemplates(r.Context(), templateType); err != nil {
+		writeError(w, 500, "database_error", "Не удалось деактивировать шаблоны")
+		return
+	}
 	id, err := txStore.CreateTemplate(r.Context(), store.CreateTemplateParams{
 		TemplateType: templateType, VersionNumber: version, FileName: header.Filename,
-		ContentType: docxContentType, Content: content, Sha256Hash: hash, CreatedBy: int32(user.ID),
+		ContentType: docxContentType, Content: content, Sha256Hash: hash, CreatedBy: int32(user.ID), //nolint:gosec // User IDs originate from int32 database columns.
 	})
 	if err != nil {
 		writeError(w, 400, "template_error", "Не удалось сохранить шаблон")
@@ -95,7 +107,9 @@ func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "database_error", "Не удалось завершить загрузку")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "create", "document_templates", strconv.FormatInt(id, 10), nil, map[string]any{"template_type": templateType, "version": version})
+	if err := s.audit(r.Context(), user.ID, "create", "document_templates", strconv.FormatInt(id, 10), map[string]any{"template_type": templateType, "version": version}); err != nil {
+		slog.Error("failed to audit template creation", "error", err)
+	}
 	writeJSON(w, 201, map[string]any{"id": id, "template_type": templateType, "version_number": version})
 }
 
@@ -149,16 +163,22 @@ func (s *server) generateDocument(w http.ResponseWriter, r *http.Request) {
 	number := fmt.Sprintf("DOC-%s-%d", time.Now().UTC().Format("20060102"), time.Now().UnixNano()%1000000)
 	sum := sha256.Sum256(content)
 	hash := hex.EncodeToString(sum[:])
-	metadata, _ := json.Marshal(map[string]any{"template_type": templateType, "card_id": cardID, "generated_at": time.Now().UTC()})
+	metadata, err := json.Marshal(map[string]any{"template_type": templateType, "card_id": cardID, "generated_at": time.Now().UTC()})
+	if err != nil {
+		writeError(w, 500, "document_error", "Не удалось сформировать метаданные документа")
+		return
+	}
 	id, err := s.store.CreateGeneratedDocument(r.Context(), store.CreateGeneratedDocumentParams{
-		ResearchCardID: pgtype.Int4{Int32: int32(cardID), Valid: true}, TemplateID: template.ID, DocumentNumber: number,
-		ContentType: template.ContentType, Content: content, Sha256Hash: hash, GeneratedBy: int32(user.ID), GenerationMetadata: metadata,
+		ResearchCardID: pgtype.Int4{Int32: int32(cardID), Valid: true}, TemplateID: template.ID, DocumentNumber: number, //nolint:gosec // pathID validates the database ID range.
+		ContentType: template.ContentType, Content: content, Sha256Hash: hash, GeneratedBy: int32(user.ID), GenerationMetadata: metadata, //nolint:gosec // User IDs originate from int32 database columns.
 	})
 	if err != nil {
 		writeError(w, 500, "document_error", "Не удалось сохранить документ")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "generate", "generated_documents", strconv.FormatInt(id, 10), nil, map[string]any{"research_card_id": cardID, "template_id": template.ID})
+	if err := s.audit(r.Context(), user.ID, "generate", "generated_documents", strconv.FormatInt(id, 10), map[string]any{"research_card_id": cardID, "template_id": template.ID}); err != nil {
+		slog.Error("failed to audit document generation", "error", err)
+	}
 	writeJSON(w, 201, map[string]any{"id": id, "document_number": number, "download_url": "/api/v1/documents/" + strconv.FormatInt(id, 10)})
 }
 
@@ -169,7 +189,7 @@ func (s *server) downloadGeneratedDocument(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	user := userFromContext(r)
-	doc, err := s.store.GetGeneratedDocument(r.Context(), store.GetGeneratedDocumentParams{ID: id, Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)})
+	doc, err := s.store.GetGeneratedDocument(r.Context(), store.GetGeneratedDocumentParams{ID: id, Role: user.Role, UserID: int32(user.ID), DepartmentID: int32(user.DepartmentID)}) //nolint:gosec // User and department IDs originate from int32 database columns.
 	if err != nil {
 		writeError(w, 404, "not_found", "Документ не найден")
 		return
@@ -177,7 +197,9 @@ func (s *server) downloadGeneratedDocument(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Content-Type", doc.ContentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.docx", doc.DocumentNumber))
 	w.WriteHeader(200)
-	_, _ = w.Write(doc.Content)
+	if _, err := w.Write(doc.Content); err != nil {
+		slog.Error("failed to write document", "error", err)
+	}
 }
 
 type documentSample struct {
@@ -201,7 +223,7 @@ func setDocumentValue(values map[string]string, prefix, key, value string) {
 
 func (s *server) documentValues(ctx context.Context, cardID int) (map[string]string, error) {
 	values := make(map[string]string)
-	card, err := s.store.GetDocumentCard(ctx, int32(cardID))
+	card, err := s.store.GetDocumentCard(ctx, int32(cardID)) //nolint:gosec // cardID is validated by pathID.
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +236,7 @@ func (s *server) documentValues(ctx context.Context, cardID int) (map[string]str
 	for key, value := range cardValues {
 		setDocumentValue(values, "card", key, value)
 	}
-	samples, err := s.store.ListDocumentSamples(ctx, int32(cardID))
+	samples, err := s.store.ListDocumentSamples(ctx, int32(cardID)) //nolint:gosec // cardID is validated by pathID.
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +252,7 @@ func (s *server) documentValues(ctx context.Context, cardID int) (map[string]str
 				setDocumentValue(values, "sample", key, value)
 			}
 		}
-		measurements, err := s.store.ListDocumentMeasurements(ctx, int32(sample.id))
+		measurements, err := s.store.ListDocumentMeasurements(ctx, row.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -274,31 +296,28 @@ func renderDocx(content []byte, values map[string]string) ([]byte, error) {
 	for _, file := range reader.File {
 		header := file.FileHeader
 		header.CRC32 = 0
-		header.CompressedSize = 0
 		header.CompressedSize64 = 0
-		header.UncompressedSize = 0
 		header.UncompressedSize64 = 0
 		part, err := writer.CreateHeader(&header)
 		if err != nil {
-			_ = writer.Close()
 			return nil, err
 		}
 		stream, err := file.Open()
 		if err != nil {
-			_ = writer.Close()
 			return nil, err
 		}
 		data, readErr := io.ReadAll(stream)
-		_ = stream.Close()
+		closeErr := stream.Close()
 		if readErr != nil {
-			_ = writer.Close()
 			return nil, readErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
 		}
 		if strings.HasPrefix(file.Name, "word/") && strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
 			data = replaceDocxPlaceholders(data, values)
 		}
 		if _, err := part.Write(data); err != nil {
-			_ = writer.Close()
 			return nil, err
 		}
 	}
@@ -347,7 +366,9 @@ func replaceDocxPlaceholders(data []byte, values map[string]string) []byte {
 
 func xmlEscape(value string) string {
 	var escaped bytes.Buffer
-	_ = xml.EscapeText(&escaped, []byte(value))
+	if err := xml.EscapeText(&escaped, []byte(value)); err != nil {
+		slog.Error("failed to escape XML", "error", err)
+	}
 	return escaped.String()
 }
 
@@ -501,7 +522,7 @@ func importDocumentData(content []byte, profile importProfile) (map[string]strin
 
 func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBodySize)
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
+	if err := r.ParseMultipartForm(8 << 20); err != nil { //nolint:gosec // MaxBytesReader bounds the entire request body above.
 		var limitErr *http.MaxBytesError
 		if errors.As(err, &limitErr) {
 			writeError(w, 413, "request_too_large", "Размер пакета превышает 64 МиБ")
@@ -510,7 +531,11 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	defer r.MultipartForm.RemoveAll()
+	defer func() {
+		if err := r.MultipartForm.RemoveAll(); err != nil {
+			slog.Error("failed to remove multipart files", "error", err)
+		}
+	}()
 	fileCount := 0
 	for _, group := range r.MultipartForm.File {
 		fileCount += len(group)
@@ -542,7 +567,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "files_required", "Передайте files")
 		return
 	}
-	batchID, err := s.store.CreateImportBatch(r.Context(), store.CreateImportBatchParams{StartedBy: int32(user.ID), Mode: mode})
+	batchID, err := s.store.CreateImportBatch(r.Context(), store.CreateImportBatchParams{StartedBy: int32(user.ID), Mode: mode}) //nolint:gosec // User IDs originate from int32 database columns.
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось создать пакет")
 		return
@@ -557,7 +582,9 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		} else {
 			var readErr error
 			content, readErr = io.ReadAll(io.LimitReader(file, maxFileSize+1))
-			_ = file.Close()
+			if closeErr := file.Close(); closeErr != nil {
+				slog.Error("failed to close import file", "error", closeErr)
+			}
 			switch {
 			case readErr != nil:
 				failureCode, failureMessage = "read_error", "Не удалось прочитать файл"
@@ -568,7 +595,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if failureCode != "" {
-			if err := s.recordRejectedImportFile(r.Context(), batchID, header.Filename, header.Size, failureCode, failureMessage); err != nil {
+			if err = s.recordRejectedImportFile(r.Context(), batchID, header.Filename, header.Size, failureCode, failureMessage); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить отчёт об ошибке файла")
 				return
 			}
@@ -577,35 +604,47 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		}
 		sum := sha256.Sum256(content)
 		hash := hex.EncodeToString(sum[:])
-		duplicate, err := s.store.ImportFileExists(r.Context(), store.ImportFileExistsParams{ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true}})
+		var duplicate bool
+		duplicate, err = s.store.ImportFileExists(r.Context(), store.ImportFileExistsParams{ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true}})
 		if err != nil {
 			writeError(w, 500, "database_error", "Не удалось проверить файл")
 			return
 		}
 		if duplicate {
-			result, _ := json.Marshal(map[string]any{"code": "duplicate", "message": "Файл с таким SHA-256 уже есть в пакете", "sha256_hash": hash})
-			if err := s.store.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content, Result: result}); err != nil {
+			result, marshalErr := json.Marshal(map[string]any{"code": "duplicate", "message": "Файл с таким SHA-256 уже есть в пакете", "sha256_hash": hash})
+			if marshalErr != nil {
+				writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
+				return
+			}
+			if err = s.store.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content, Result: result}); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить отчёт о дубликате")
 				return
 			}
 			skipped++
 			continue
 		}
-		tx, err := s.db.Begin(r.Context())
+		var tx pgx.Tx
+		tx, err = s.db.Begin(r.Context())
 		if err != nil {
 			writeError(w, 500, "database_error", "Не удалось начать импорт файла")
 			return
 		}
 		txStore := s.store.WithTx(tx)
-		fileID, err := txStore.CreateProcessingImportFile(r.Context(), store.CreateProcessingImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content})
+		var fileID int64
+		fileID, err = txStore.CreateProcessingImportFile(r.Context(), store.CreateProcessingImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content})
 		if err != nil {
-			_ = tx.Rollback(r.Context())
+			rollbackOperation(r.Context(), tx)
 			writeError(w, 500, "database_error", "Не удалось сохранить файл импорта")
 			return
 		}
 		data, parseErr := importDocumentData(content, profile)
 		if parseErr != nil {
-			result, _ := json.Marshal(map[string]string{"code": "parse_error", "message": parseErr.Error()})
+			result, marshalErr := json.Marshal(map[string]string{"code": "parse_error", "message": parseErr.Error()})
+			if marshalErr != nil {
+				rollbackOperation(r.Context(), tx)
+				writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
+				return
+			}
 			err = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result})
 			if err == nil {
 				err = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "parse_error", Message: parseErr.Error(), Details: result})
@@ -613,7 +652,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			if err == nil {
 				err = tx.Commit(r.Context())
 			} else {
-				_ = tx.Rollback(r.Context())
+				rollbackOperation(r.Context(), tx)
 			}
 			if err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить ошибку разбора")
@@ -626,8 +665,11 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		resultData["card"] = map[string]string{"card_number": data["card_number"], "catch_period_text": data["catch_period_text"], "conclusion": data["conclusion"]}
 		resultData["sample"] = map[string]string{"fish_species": data["sample.fish_species"], "fish_age": data["sample.fish_age"], "examined_count": data["sample.examined_count"], "sample_weight_or_size": data["sample.sample_weight_or_size"], "note": data["sample.note"]}
 		if mode == "validate_only" {
-			result, _ := json.Marshal(resultData)
-			err = txStore.MarkValidatedImportFile(r.Context(), store.MarkValidatedImportFileParams{ID: fileID, Result: result})
+			var result []byte
+			result, err = json.Marshal(resultData)
+			if err == nil {
+				err = txStore.MarkValidatedImportFile(r.Context(), store.MarkValidatedImportFileParams{ID: fileID, Result: result})
+			}
 		} else {
 			hasSample := data["sample.fish_species"] != "" || data["sample.fish_age"] != "" || data["sample.examined_count"] != "" || data["sample.sample_weight_or_size"] != "" || data["sample.note"] != ""
 			var speciesID int32
@@ -638,7 +680,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				if errors.Is(err, pgx.ErrNoRows) {
 					validationErr = fmt.Errorf("неизвестный вид рыбы: %s", data["sample.fish_species"])
 				} else if err != nil {
-					_ = tx.Rollback(r.Context())
+					rollbackOperation(r.Context(), tx)
 					writeError(w, 500, "database_error", "Не удалось проверить вид рыбы")
 					return
 				}
@@ -650,14 +692,19 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if validationErr != nil {
-				result, _ := json.Marshal(map[string]string{"code": "validation_error", "message": validationErr.Error()})
+				result, marshalErr := json.Marshal(map[string]string{"code": "validation_error", "message": validationErr.Error()})
+				if marshalErr != nil {
+					rollbackOperation(r.Context(), tx)
+					writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
+					return
+				}
 				if err = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result}); err == nil {
 					err = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "validation_error", Message: validationErr.Error(), Details: result})
 				}
 				if err == nil {
 					err = tx.Commit(r.Context())
 				} else {
-					_ = tx.Rollback(r.Context())
+					rollbackOperation(r.Context(), tx)
 				}
 				if err != nil {
 					writeError(w, 500, "database_error", "Не удалось сохранить ошибку проверки")
@@ -675,7 +722,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				cardNumber = fmt.Sprintf("IMP-%d-%d", batchID, time.Now().UnixNano()%1000000)
 			}
 			cardID, cardErr := txStore.CreateImportedCard(r.Context(), store.CreateImportedCardParams{
-				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardTitle,
+				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardTitle, //nolint:gosec // User IDs originate from int32 database columns.
 				Column4: data["catch_period_text"], Column5: data["catch_date_start"], Column6: data["catch_date_end"],
 				Column7: data["analysis_date_start"], Column8: data["analysis_date_end"], Column9: data["conclusion"],
 			})
@@ -687,13 +734,16 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil {
 				resultData["card_id"] = cardID
-				result, _ := json.Marshal(resultData)
-				err = txStore.MarkCreatedImportFile(r.Context(), store.MarkCreatedImportFileParams{ID: fileID, ResearchCardID: pgtype.Int4{Int32: cardID, Valid: true}, Result: result})
+				var result []byte
+				result, err = json.Marshal(resultData)
+				if err == nil {
+					err = txStore.MarkCreatedImportFile(r.Context(), store.MarkCreatedImportFileParams{ID: fileID, ResearchCardID: pgtype.Int4{Int32: cardID, Valid: true}, Result: result})
+				}
 			}
 		}
 		if err != nil {
-			_ = tx.Rollback(r.Context())
-			if err := s.recordRejectedImportFile(r.Context(), batchID, header.Filename, header.Size, "import_error", "Не удалось записать данные файла"); err != nil {
+			rollbackOperation(r.Context(), tx)
+			if err = s.recordRejectedImportFile(r.Context(), batchID, header.Filename, header.Size, "import_error", "Не удалось записать данные файла"); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить ошибку импорта")
 				return
 			}
@@ -714,12 +764,18 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 	if failed > 0 {
 		status = "completed_with_errors"
 	}
-	summary, _ := json.Marshal(map[string]int{"created": created, "validated": validated, "skipped": skipped, "error": failed})
+	summary, err := json.Marshal(map[string]int{"created": created, "validated": validated, "skipped": skipped, "error": failed})
+	if err != nil {
+		writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
+		return
+	}
 	if err := s.store.FinishImportBatch(r.Context(), store.FinishImportBatchParams{ID: batchID, Status: status, Summary: summary}); err != nil {
 		writeError(w, 500, "database_error", "Не удалось завершить пакет импорта")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "import", "import_batches", strconv.FormatInt(batchID, 10), nil, map[string]any{"status": status, "mode": mode, "profile": profile.name})
+	if err := s.audit(r.Context(), user.ID, "import", "import_batches", strconv.FormatInt(batchID, 10), map[string]any{"status": status, "mode": mode, "profile": profile.name}); err != nil {
+		slog.Error("failed to audit import", "error", err)
+	}
 	writeJSON(w, 202, map[string]any{"id": batchID, "status": status, "created": created, "validated": validated, "skipped": skipped, "error": failed})
 }
 
@@ -728,9 +784,12 @@ func (s *server) recordRejectedImportFile(ctx context.Context, batchID int64, na
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackOperation(ctx, tx)
 	queries := s.store.WithTx(tx)
-	result, _ := json.Marshal(map[string]string{"code": code, "message": message})
+	result, err := json.Marshal(map[string]string{"code": code, "message": message})
+	if err != nil {
+		return err
+	}
 	id, err := queries.CreateRejectedImportFile(ctx, store.CreateRejectedImportFileParams{
 		ImportBatchID: batchID, FileName: name, FileSizeBytes: size, Result: result,
 	})
@@ -763,11 +822,13 @@ func extractDocxText(content []byte) (string, error) {
 		inText := false
 		for {
 			token, tokenErr := decoder.Token()
-			if tokenErr == io.EOF {
+			if errors.Is(tokenErr, io.EOF) {
 				break
 			}
 			if tokenErr != nil {
-				_ = stream.Close()
+				if closeErr := stream.Close(); closeErr != nil {
+					slog.Error("failed to close document stream", "error", closeErr)
+				}
 				return "", fmt.Errorf("не удалось разобрать document.xml")
 			}
 			switch value := token.(type) {
@@ -784,26 +845,12 @@ func extractDocxText(content []byte) (string, error) {
 				inText = false
 			}
 		}
-		_ = stream.Close()
+		if err := stream.Close(); err != nil {
+			return "", fmt.Errorf("не удалось закрыть document.xml: %w", err)
+		}
 		return text.String(), nil
 	}
 	return "", fmt.Errorf("в DOCX отсутствует word/document.xml")
-}
-
-func extractDocxTitle(content []byte) (string, error) {
-	text, err := extractDocxText(content)
-	if err != nil {
-		return "", err
-	}
-	title := strings.Join(strings.Fields(text), " ")
-	if title == "" {
-		return "", fmt.Errorf("в DOCX не найден текст карточки")
-	}
-	runes := []rune(title)
-	if len(runes) > 300 {
-		title = string(runes[:300])
-	}
-	return title, nil
 }
 
 func (s *server) getImport(w http.ResponseWriter, r *http.Request) {
@@ -814,7 +861,7 @@ func (s *server) getImport(w http.ResponseWriter, r *http.Request) {
 	}
 	user := userFromContext(r)
 	batch, err := s.store.GetImportBatch(r.Context(), id)
-	if err != nil || batch.StartedBy != int32(user.ID) && !s.hasRole(r, "admin") {
+	if err != nil || batch.StartedBy != int32(user.ID) && !s.hasRole(r, "admin") { //nolint:gosec // User IDs originate from int32 database columns.
 		writeError(w, 404, "not_found", "Импорт не найден")
 		return
 	}
@@ -862,7 +909,7 @@ func (s *server) runBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	bin := envOr("PG_DUMP_BIN", "pg_dump")
 	dir := envOr("BACKUP_DIR", "/backups")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		writeError(w, 500, "backup_error", "Не удалось подготовить каталог backup")
 		return
 	}
@@ -873,20 +920,32 @@ func (s *server) runBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	target := file.Name()
 	if err := file.Close(); err != nil {
-		_ = os.Remove(target)
+		if removeErr := os.Remove(target); removeErr != nil {
+			slog.Error("failed to remove backup file", "error", removeErr)
+		}
 		writeError(w, 500, "backup_error", "Не удалось подготовить файл backup")
 		return
 	}
 	name := filepath.Base(target)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, envOr("DATABASE_URL", ""), "--format=custom", "--file", target)
+	cmd := exec.CommandContext(ctx, bin, envOr("DATABASE_URL", ""), "--format=custom", "--file", target) //nolint:gosec // The executable is administrator-configured and arguments are not interpreted by a shell.
 	if err := cmd.Run(); err != nil {
-		_ = os.Remove(target)
+		if removeErr := os.Remove(target); removeErr != nil {
+			slog.Error("failed to remove backup file", "error", removeErr)
+		}
 		writeError(w, 503, "backup_unavailable", "pg_dump недоступен в API-контейнере; подключите backup job")
 		return
 	}
 	user := userFromContext(r)
-	_ = s.audit(r.Context(), user.ID, "backup", "database", name, nil, map[string]any{"path": target})
+	if err := s.audit(r.Context(), user.ID, "backup", "database", name, map[string]any{"path": target}); err != nil {
+		slog.Error("failed to audit backup", "error", err)
+	}
 	writeJSON(w, 202, map[string]string{"status": "completed", "file": name})
+}
+
+func rollbackOperation(ctx context.Context, tx pgx.Tx) {
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		slog.Error("failed to roll back transaction", "error", err)
+	}
 }

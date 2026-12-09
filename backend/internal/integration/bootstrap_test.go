@@ -37,12 +37,13 @@ func TestFirstAdministratorBootstrap(t *testing.T) {
 	winner, successes, rejected := "", 0, 0
 	for range 2 {
 		result := <-results
-		if result.err == nil {
+		switch {
+		case result.err == nil:
 			successes++
 			winner = result.login
-		} else if errors.Is(result.err, service.ErrBootstrapNotEmpty) {
+		case errors.Is(result.err, service.ErrBootstrapNotEmpty):
 			rejected++
-		} else {
+		default:
 			t.Fatalf("bootstrap: %v", result.err)
 		}
 	}
@@ -53,7 +54,8 @@ func TestFirstAdministratorBootstrap(t *testing.T) {
 	defer server.Close()
 	client := newAPIClient(t, server.URL)
 	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": winner, "password": "temporary-password-123"})
-	if status != http.StatusOK || decodeObject(t, body)["user"].(map[string]any)["role"] != "admin" {
+	user, ok := decodeObject(t, body)["user"].(map[string]any)
+	if status != http.StatusOK || !ok || user["role"] != "admin" {
 		t.Fatalf("bootstrap login: %d %s", status, body)
 	}
 	status, _, body = client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})

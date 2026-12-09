@@ -44,7 +44,7 @@ func TestLocalAIMigrationRejectsIncompatibleStoredVectors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert legacy vector: %v", err)
 	}
-	if _, err := tx.Exec(ctx, `SAVEPOINT before_forward_migration`); err != nil {
+	if _, err = tx.Exec(ctx, `SAVEPOINT before_forward_migration`); err != nil {
 		t.Fatalf("protect legacy fixture: %v", err)
 	}
 	_, sourceFile, _, ok := runtime.Caller(0)
@@ -60,7 +60,7 @@ func TestLocalAIMigrationRejectsIncompatibleStoredVectors(t *testing.T) {
 	if !errors.As(migrationErr, &postgresErr) || postgresErr.Code != "22023" || !strings.Contains(postgresErr.Message, "embedding_dimension_mismatch") {
 		t.Fatalf("incompatible legacy vector was not explicitly rejected: %v", migrationErr)
 	}
-	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT before_forward_migration`); err != nil {
+	if _, err = tx.Exec(ctx, `ROLLBACK TO SAVEPOINT before_forward_migration`); err != nil {
 		t.Fatalf("recover rejected migration: %v", err)
 	}
 	var count, dimensions int

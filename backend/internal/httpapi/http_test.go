@@ -33,7 +33,7 @@ func (rejectingQueries) TouchSession(context.Context, string) error { return nil
 
 func TestHealthAndCorrelationResponse(t *testing.T) {
 	handler := NewHandler(nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", http.NoBody)
 	req.Header.Set("X-Correlation-ID", "scenario-42")
 	res := httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
@@ -47,7 +47,7 @@ func TestHealthAndCorrelationResponse(t *testing.T) {
 
 func TestLoginRejectsMalformedRequestWithoutDatabaseAccess(t *testing.T) {
 	s := &server{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"login":" ","password":""}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"login":" ","password":""}`))
 	res := httptest.NewRecorder()
 	s.login(res, req)
 	if res.Code != http.StatusBadRequest {
@@ -64,7 +64,7 @@ func TestSessionMiddlewareReturnsUnauthorizedWithoutToken(t *testing.T) {
 		t.Fatal("protected handler should not run")
 	}))
 	res := httptest.NewRecorder()
-	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	handler.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/me", http.NoBody))
 	if res.Code != http.StatusUnauthorized {
 		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
 	}
@@ -86,7 +86,7 @@ func (authenticatedQueries) TouchSession(context.Context, string) error { return
 
 func TestBearerSessionAuthenticationAndContextRole(t *testing.T) {
 	s := &server{sessions: service.NewSessionService(authenticatedQueries{})}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/me", http.NoBody)
 	request.Header.Set("Authorization", "Bearer raw-token")
 	user, err := s.userFromRequest(request)
 	if err != nil {
@@ -104,7 +104,7 @@ func TestBearerSessionAuthenticationAndContextRole(t *testing.T) {
 
 func TestLogoutClearsSessionCookie(t *testing.T) {
 	s := &server{sessions: service.NewSessionService(rejectingQueries{}), secureCookie: true}
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/auth/logout", http.NoBody)
 	request.AddCookie(&http.Cookie{Name: "vniro_session", Value: "token"})
 	res := httptest.NewRecorder()
 	s.logout(res, request)
@@ -121,7 +121,7 @@ func TestDecodeJSONRejectsMalformedAndUnknownFields(t *testing.T) {
 		Name string `json:"name"`
 	}
 	for _, body := range []string{`{"name":`, `{"name":"ok","extra":true}`} {
-		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body))
 		if err := decodeJSON(request, &payload{}); err == nil {
 			t.Fatalf("decodeJSON accepted %q", body)
 		}

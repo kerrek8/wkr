@@ -24,12 +24,12 @@ func (s *server) createMethod(w http.ResponseWriter, r *http.Request) {
 		MethodID int    `json:"method_id"`
 		Note     string `json:"note"`
 	}
-	if decodeJSON(r, &input) != nil || input.MethodID < 1 {
+	if decodeJSON(r, &input) != nil || input.MethodID < 1 || input.MethodID >= 1<<31 {
 		writeError(w, 400, "invalid_method", "Некорректные данные метода")
 		return
 	}
 	id, err := s.store.CreateCardMethod(r.Context(), store.CreateCardMethodParams{
-		ResearchCardID: int32(cardID),
+		ResearchCardID: int32Value(cardID),
 		MethodID:       int32(input.MethodID),
 		Note:           strings.TrimSpace(input.Note),
 	})
@@ -37,14 +37,16 @@ func (s *server) createMethod(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_method", "Метод не прошел проверку")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "create", "research_card_methods", strconv.Itoa(int(id)), nil, input)
+	if auditErr := s.audit(r.Context(), user.ID, "create", "research_card_methods", strconv.Itoa(int(id)), input); auditErr != nil {
+		s.logger.Error("failed to record method audit", "error", auditErr)
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
-func (s *server) sampleContext(r *http.Request) (int, string, bool) {
+func (s *server) sampleContext(r *http.Request) (cardID int, status string, ok bool) {
 	cardID, validCard := pathID(r)
-	sampleID, err := strconv.Atoi(chiParam(r, "sampleID"))
-	if !validCard || err != nil || sampleID < 1 || sampleID > 1<<31-1 {
+	sampleID, err := strconv.ParseInt(chiParam(r, "sampleID"), 10, 32)
+	if !validCard || err != nil || sampleID < 1 {
 		return 0, "", false
 	}
 	row, err := s.store.GetSampleContext(r.Context(), int32(sampleID))
@@ -52,7 +54,7 @@ func (s *server) sampleContext(r *http.Request) (int, string, bool) {
 }
 
 func (s *server) createParasitologyFinding(w http.ResponseWriter, r *http.Request) {
-	sampleID, err := strconv.Atoi(chiParam(r, "sampleID"))
+	sampleID, err := strconv.ParseInt(chiParam(r, "sampleID"), 10, 32)
 	if err != nil || sampleID < 1 {
 		writeError(w, 400, "invalid_id", "Некорректный идентификатор пробы")
 		return
@@ -77,7 +79,7 @@ func (s *server) createParasitologyFinding(w http.ResponseWriter, r *http.Reques
 		AbundanceIndex   *float64 `json:"abundance_index"`
 		AverageNumber    *float64 `json:"average_number"`
 	}
-	if decodeJSON(r, &input) != nil || input.ParasiteID < 1 || (input.InfectedCount != nil && *input.InfectedCount < 0) || (input.ExtensityPercent != nil && (*input.ExtensityPercent < 0 || *input.ExtensityPercent > 100)) || (input.IntensityMean != nil && *input.IntensityMean < 0) || (input.AmplitudeMin != nil && *input.AmplitudeMin < 0) || (input.AmplitudeMax != nil && *input.AmplitudeMax < 0) || (input.AmplitudeMin != nil && input.AmplitudeMax != nil && *input.AmplitudeMin > *input.AmplitudeMax) || (input.AbundanceIndex != nil && *input.AbundanceIndex < 0) || (input.AverageNumber != nil && *input.AverageNumber < 0) {
+	if decodeJSON(r, &input) != nil || input.ParasiteID < 1 || input.ParasiteID >= 1<<31 || !validInt4(input.LocalizationID) || !validInt4(input.InfectedCount) || !validInt4(input.AmplitudeMin) || !validInt4(input.AmplitudeMax) || (input.InfectedCount != nil && *input.InfectedCount < 0) || (input.ExtensityPercent != nil && (*input.ExtensityPercent < 0 || *input.ExtensityPercent > 100)) || (input.IntensityMean != nil && *input.IntensityMean < 0) || (input.AmplitudeMin != nil && *input.AmplitudeMin < 0) || (input.AmplitudeMax != nil && *input.AmplitudeMax < 0) || (input.AmplitudeMin != nil && input.AmplitudeMax != nil && *input.AmplitudeMin > *input.AmplitudeMax) || (input.AbundanceIndex != nil && *input.AbundanceIndex < 0) || (input.AverageNumber != nil && *input.AverageNumber < 0) {
 		writeError(w, 400, "invalid_finding", "Некорректные данные паразитологической находки")
 		return
 	}
@@ -98,12 +100,14 @@ func (s *server) createParasitologyFinding(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	user := userFromContext(r)
-	_ = s.audit(r.Context(), user.ID, "create", "parasitology_findings", strconv.Itoa(int(id)), nil, input)
+	if auditErr := s.audit(r.Context(), user.ID, "create", "parasitology_findings", strconv.Itoa(int(id)), input); auditErr != nil {
+		s.logger.Error("failed to record finding audit", "error", auditErr)
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
 func (s *server) updateSample(w http.ResponseWriter, r *http.Request) {
-	sampleID, err := strconv.Atoi(chiParam(r, "sampleID"))
+	sampleID, err := strconv.ParseInt(chiParam(r, "sampleID"), 10, 32)
 	if err != nil || sampleID < 1 {
 		writeError(w, 400, "invalid_id", "Некорректный идентификатор пробы")
 		return
@@ -126,7 +130,7 @@ func (s *server) updateSample(w http.ResponseWriter, r *http.Request) {
 		ParasitesInMusclesAbsent *bool   `json:"parasites_in_muscles_absent"`
 		Note                     *string `json:"note"`
 	}
-	if decodeJSON(r, &input) != nil || (input.ExaminedCount != nil && *input.ExaminedCount < 0) || (input.SanitaryStatusID != nil && *input.SanitaryStatusID < 1) || (input.FishAge != nil && len(strings.TrimSpace(*input.FishAge)) > 50) {
+	if decodeJSON(r, &input) != nil || !validInt4(input.ExaminedCount) || !validInt4(input.SanitaryStatusID) || (input.ExaminedCount != nil && *input.ExaminedCount < 0) || (input.SanitaryStatusID != nil && *input.SanitaryStatusID < 1) || (input.FishAge != nil && len(strings.TrimSpace(*input.FishAge)) > 50) {
 		writeError(w, 400, "invalid_sample", "Некорректные данные пробы")
 		return
 	}
@@ -147,15 +151,21 @@ func (s *server) updateSample(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_sample", "Проба не прошла проверку")
 		return
 	}
-	_ = s.audit(r.Context(), user.ID, "update", "fish_samples", strconv.Itoa(sampleID), nil, input)
+	if auditErr := s.audit(r.Context(), user.ID, "update", "fish_samples", strconv.FormatInt(sampleID, 10), input); auditErr != nil {
+		s.logger.Error("failed to record sample audit", "error", auditErr)
+	}
 	s.getCardByID(w, r, cardID)
+}
+
+func validInt4(value *int) bool {
+	return value == nil || (*value >= -1<<31 && *value < 1<<31)
 }
 
 func nullableInt4(value *int) pgtype.Int4 {
 	if value == nil {
 		return pgtype.Int4{}
 	}
-	return pgtype.Int4{Int32: int32(*value), Valid: true}
+	return pgtype.Int4{Int32: int32Value(*value), Valid: true}
 }
 
 func nullableNumeric(value *float64) pgtype.Numeric {
@@ -163,7 +173,9 @@ func nullableNumeric(value *float64) pgtype.Numeric {
 		return pgtype.Numeric{}
 	}
 	var result pgtype.Numeric
-	_ = result.Scan(strconv.FormatFloat(*value, 'f', -1, 64))
+	if err := result.Scan(strconv.FormatFloat(*value, 'f', -1, 64)); err != nil {
+		return pgtype.Numeric{}
+	}
 	return result
 }
 
