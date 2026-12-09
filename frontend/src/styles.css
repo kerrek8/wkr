@@ -57,6 +57,10 @@ tbody tr:hover { background: #f7fbff; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .inline-form { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
 .inline-form > * { flex: 1 1 150px; }
+.ai-attachments { display: grid; gap: 10px; padding-left: 20px; margin: 0; }
+.ai-attachments li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.ai-question { display: grid; gap: 12px; }
+.ai-question p { margin: 0; }
 .subpanel { border: 1px solid #e6edf3; border-radius: 10px; padding: 14px; display: grid; gap: 12px; margin: 10px 0; }
 .result { background: #f7fbff; border: 1px solid #d6e8f7; border-radius: 10px; padding: 14px; }
 .file-button { display: inline-flex; align-items: center; justify-content: center; }
