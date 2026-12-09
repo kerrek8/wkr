@@ -76,6 +76,17 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 			t.Fatalf("create card status=%d body=%s", status, body)
 		}
 		cardID = responseID(t, body)
+		for _, suffix := range []string{"/", "/submit", "/methods", "/samples", "/attachments"} {
+			path := fmt.Sprintf("/api/v1/research-cards/%d%s", int64(cardID)+(1<<32), suffix)
+			method := http.MethodPost
+			if suffix == "/" {
+				method = http.MethodGet
+			}
+			status, _, body = researcher.request(t, method, path, nil)
+			if status != http.StatusBadRequest {
+				t.Fatalf("overflow card id %s: status=%d body=%s", path, status, body)
+			}
+		}
 
 		status, _, body = researcher.request(t, http.MethodGet, "/api/v1/research-cards/?q="+url.QueryEscape(title), nil)
 		if status != http.StatusOK || !strings.Contains(string(body), title) {

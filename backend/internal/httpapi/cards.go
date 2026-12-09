@@ -385,7 +385,7 @@ func (s *server) cardEditable(ctx context.Context, id int, user currentUser) boo
 }
 func pathID(r *http.Request) (int, bool) {
 	id, err := strconv.Atoi(chi.URLParam(r, "cardID"))
-	return id, err == nil && id > 0
+	return id, err == nil && id > 0 && id <= 1<<31-1
 }
 func positiveInt(value string, fallback int) int {
 	n, err := strconv.Atoi(value)
