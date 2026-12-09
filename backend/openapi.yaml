@@ -123,7 +123,46 @@ paths:
         - { $ref: '#/components/parameters/RegistryDepartment' }
         - { $ref: '#/components/parameters/RegistryExecutor' }
       responses: { '200': { description: Страница реестра }, '400': { description: Некорректный фильтр или страница }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения реестра } }
-    post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '200': { description: Карточка создана }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка сохранения или аудита } } }
+    post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '200': { description: Карточка создана }, '400': { description: Некорректные данные или даты }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка сохранения или аудита } } }
+  /research-cards/duplicate-check:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Найти возможные дубликаты перед созданием карточки
+      description: Точное совпадение нормализованного названия, водоёма и обеих дат отбора; результаты ограничены областью видимости пользователя.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, water_body_id]
+              properties:
+                title: { type: string, minLength: 1 }
+                water_body_id: { type: integer, minimum: 1 }
+                catch_date_start: { type: string, format: date }
+                catch_date_end: { type: string, format: date }
+      responses:
+        '200':
+          description: Совпадения по названию, датам отбора и бассейну
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [matches]
+                properties:
+                  matches:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, card_number, title]
+                      properties:
+                        id: { type: integer }
+                        card_number: { type: string }
+                        title: { type: string }
+        '400': { description: Некорректные данные }
+        '401': { description: Требуется авторизация }
+        '500': { description: Ошибка поиска }
   /research-cards/{cardID}/:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer } }]
     get: { security: [{ sessionCookie: [] }], summary: Карточка и пробы, responses: { '200': { description: Карточка }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна } } }
@@ -147,7 +186,7 @@ paths:
                 conclusion: { type: string }
       responses:
         '200': { description: Карточка изменена }
-        '400': { description: Некорректные данные }
+        '400': { description: Некорректные данные или обратный/некорректный диапазон дат }
         '401': { description: Требуется авторизация }
         '403': { description: Недостаточно прав }
         '409': { description: Карточка недоступна для изменения }
@@ -275,27 +314,6 @@ paths:
         '401': { description: Требуется авторизация }
         '404': { description: Проба не найдена }
         '409': { description: Проба недоступна для изменения }
-  /research-cards/{cardID}/attachments:
-    parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Загрузить вложение, responses: { '201': { description: Вложение сохранено }, '400': { description: Некорректный файл или идентификатор }, '401': { description: Требуется авторизация }, '409': { description: Карточка недоступна для изменения } } }
-  /research-cards/{cardID}/attachments/{attachmentID}/process:
-    parameters:
-      - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
-      - { name: attachmentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
-    post:
-      security: [{ sessionCookie: [] }]
-      summary: Синхронно извлечь текст, NER и embeddings вложения и заменить индекс
-      description: DOCX/PDF/XLSX/CSV; ошибка не удаляет предыдущие чанки. Загрузка сама по себе AI не вызывает.
-      responses:
-        '200': { description: Вложение обработано, content: { application/json: { schema: { $ref: '#/components/schemas/AIResult' } } } }
-        '400': { description: Некорректный идентификатор }
-        '401': { description: Требуется авторизация }
-        '404': { description: Вложение или карточка недоступны }
-        '409': { description: Вложение изменилось при обработке }
-        '415': { description: unsupported_text_source — изображение или PDF без текстового слоя }
-        '500': { description: Ошибка сохранения результата }
-        '502': { description: Некорректный ответ AI }
-        '503': { description: AI недоступен; предыдущий индекс сохранён }
   /research-cards/{cardID}/documents:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна }, '409': { description: Нет активного шаблона }, '500': { description: Ошибка формирования или сохранения документа } } }
@@ -323,9 +341,6 @@ paths:
         - { $ref: '#/components/parameters/RegistryDepartment' }
         - { $ref: '#/components/parameters/RegistryExecutor' }
       responses: { '200': { description: XLSX }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } }
-  /attachments/{attachmentID}:
-    parameters: [{ name: attachmentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    get: { security: [{ sessionCookie: [] }], summary: Скачать вложение, responses: { '200': { description: Файл }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Вложение недоступно } } }
   /documents/{documentID}:
     parameters: [{ name: documentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Документ недоступен } } }
@@ -435,36 +450,3 @@ paths:
         '500': { description: Ошибка сохранения результата }
         '502': { description: Некорректный ответ AI }
         '503': { description: AI недоступен }
-  /ai/retrieval:
-    post:
-      security: [{ sessionCookie: [] }]
-      summary: Авторизованный cosine retrieval по локальному embedding запроса
-      requestBody:
-        required: true
-        content:
-          application/json: { schema: { $ref: '#/components/schemas/AISearchRequest' } }
-      responses:
-        '200': { description: Ranked sources с distance, идентификаторами и provenance }
-        '400': { description: Некорректный запрос }
-        '401': { description: Требуется авторизация }
-        '404': { description: Карточка недоступна }
-        '500': { description: Ошибка сохранения результата }
-        '502': { description: Некорректный ответ AI }
-        '503': { description: Локальная embedding-модель недоступна }
-  /ai/rag-search:
-    post:
-      security: [{ sessionCookie: [] }]
-      summary: LLM-ответ только по разрешённым найденным источникам
-      description: Пустая выдача возвращает no_verified_sources без вызова LLM; идентификаторы источников проверяются Go gateway.
-      requestBody:
-        required: true
-        content:
-          application/json: { schema: { $ref: '#/components/schemas/AISearchRequest' } }
-      responses:
-        '200': { description: answer/sources/pipeline_version/model/request_id }
-        '400': { description: Некорректный запрос }
-        '401': { description: Требуется авторизация }
-        '404': { description: Карточка недоступна }
-        '500': { description: Ошибка сохранения результата }
-        '502': { description: Некорректный ответ или подмена источников }
-        '503': { description: AI/provider недоступен }

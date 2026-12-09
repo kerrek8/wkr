@@ -48,6 +48,13 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "session_error", "Не удалось сохранить сессию")
 		return
 	}
+	if auditErr := s.audit(r.Context(), user.ID, "login", "sessions", strconv.Itoa(user.ID), map[string]any{"expires_at": expiresAt}); auditErr != nil {
+		if deleteErr := s.sessions.Delete(r.Context(), hashToken(token)); deleteErr != nil {
+			s.logger.Error("revoking session after login audit failure", "error", deleteErr)
+		}
+		writeError(w, http.StatusInternalServerError, "audit_error", "Не удалось записать вход в журнал")
+		return
+	}
 	//nolint:gosec // Secure is configurable to support local HTTP deployments.
 	http.SetCookie(w, &http.Cookie{Name: "vniro_session", Value: token, Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, Expires: expiresAt, MaxAge: int(s.sessionTTL.Seconds())})
 	writeJSON(w, http.StatusOK, dto.LoginResponse{User: user, ExpiresAt: expiresAt})
@@ -57,9 +64,16 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	//nolint:gosec // Cookie deletion must use the same Secure setting as creation.
 	http.SetCookie(w, &http.Cookie{Name: "vniro_session", Value: "", Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 	if cookie, err := r.Cookie("vniro_session"); err == nil {
+		user, userErr := s.userFromRequest(r)
 		if deleteErr := s.sessions.Delete(r.Context(), hashToken(cookie.Value)); deleteErr != nil {
 			writeError(w, http.StatusInternalServerError, "session_error", "Не удалось завершить сессию")
 			return
+		}
+		if userErr == nil {
+			if auditErr := s.audit(r.Context(), user.ID, "logout", "sessions", strconv.Itoa(user.ID), nil); auditErr != nil {
+				writeError(w, http.StatusInternalServerError, "audit_error", "Не удалось записать выход в журнал")
+				return
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})

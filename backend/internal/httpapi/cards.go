@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vniro/web-mvp/backend/internal/dto"
@@ -71,6 +73,10 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request", "Не заполнены обязательные поля карточки")
 		return
 	}
+	if !validDateRange(input.CatchDateStart, input.CatchDateEnd) || !validDateRange(input.AnalysisDateStart, input.AnalysisDateEnd) {
+		writeError(w, http.StatusBadRequest, "invalid_dates", "Проверьте даты: формат ГГГГ-ММ-ДД, начало не позже окончания")
+		return
+	}
 	user := userFromContext(r)
 	if user.Role != "researcher" && user.Role != "admin" {
 		writeError(w, 403, "forbidden", "Недостаточно прав")
@@ -98,6 +104,71 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.getCardByID(w, r, int(id))
+}
+
+func (s *server) findPossibleCardDuplicates(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Title         string `json:"title"`
+		WaterBodyID   int    `json:"water_body_id"`
+		CatchDateFrom string `json:"catch_date_start"`
+		CatchDateTo   string `json:"catch_date_end"`
+	}
+	if decodeJSON(r, &input) != nil || strings.TrimSpace(input.Title) == "" || input.WaterBodyID < 1 || input.WaterBodyID >= 1<<31 ||
+		!validDuplicateDate(input.CatchDateFrom) || !validDuplicateDate(input.CatchDateTo) ||
+		(input.CatchDateFrom != "" && input.CatchDateTo != "" && input.CatchDateFrom > input.CatchDateTo) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Укажите название, водоём и корректный период отбора")
+		return
+	}
+	user := userFromContext(r)
+	rows, err := s.db.Query(r.Context(), `
+		SELECT c.id, c.card_number, c.title
+		FROM research_cards c
+		JOIN water_bodies candidate_body ON candidate_body.id = c.water_body_id
+		JOIN water_bodies requested_body ON requested_body.id = $2
+		JOIN users owner ON owner.id = c.created_by
+		WHERE lower(btrim(c.title)) = lower(btrim($1))
+		  AND candidate_body.basin_id = requested_body.basin_id
+		  AND c.catch_date_start IS NOT DISTINCT FROM NULLIF($3::text, '')::date
+		  AND c.catch_date_end IS NOT DISTINCT FROM NULLIF($4::text, '')::date
+		  AND ($5::text = 'admin'
+		    OR ($5::text = 'researcher' AND c.created_by = $6)
+		    OR ($5::text = 'lab_manager' AND owner.department_id = $7))
+		ORDER BY c.id DESC
+		LIMIT 10`,
+		input.Title, input.WaterBodyID, input.CatchDateFrom, input.CatchDateTo,
+		user.Role, user.ID, user.DepartmentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "database_error", "Не удалось проверить возможные дубликаты")
+		return
+	}
+	defer rows.Close()
+	matches := make([]map[string]any, 0)
+	for rows.Next() {
+		var id int32
+		var cardNumber, title string
+		if err := rows.Scan(&id, &cardNumber, &title); err != nil {
+			writeError(w, http.StatusInternalServerError, "database_error", "Не удалось проверить возможные дубликаты")
+			return
+		}
+		matches = append(matches, map[string]any{"id": id, "card_number": cardNumber, "title": title})
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "database_error", "Не удалось проверить возможные дубликаты")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"matches": matches})
+}
+
+func validDuplicateDate(value string) bool {
+	if value == "" {
+		return true
+	}
+	parsed, err := time.Parse("2006-01-02", value)
+	return err == nil && parsed.Format("2006-01-02") == value
+}
+
+func validDateRange(start, end string) bool {
+	return validDuplicateDate(start) && validDuplicateDate(end) && (start == "" || end == "" || start <= end)
 }
 func (s *server) getCard(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
@@ -149,6 +220,37 @@ func (s *server) updateCard(w http.ResponseWriter, r *http.Request) {
 	if input.Title == nil && input.CatchPeriodText == nil && input.CatchDateStart == nil && input.CatchDateEnd == nil && input.AnalysisDateStart == nil && input.AnalysisDateEnd == nil && input.Conclusion == nil {
 		writeError(w, 400, "empty_update", "Нет полей для изменения")
 		return
+	}
+	if input.CatchDateStart != nil || input.CatchDateEnd != nil || input.AnalysisDateStart != nil || input.AnalysisDateEnd != nil {
+		var catchStart, catchEnd, analysisStart, analysisEnd string
+		err := s.db.QueryRow(r.Context(), `
+			SELECT COALESCE(catch_date_start::text, ''), COALESCE(catch_date_end::text, ''),
+			       COALESCE(analysis_date_start::text, ''), COALESCE(analysis_date_end::text, '')
+			FROM research_cards WHERE id = $1`, int32Value(id)).Scan(&catchStart, &catchEnd, &analysisStart, &analysisEnd)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusConflict, "immutable_card", "Карточка недоступна для изменения")
+			} else {
+				writeError(w, http.StatusInternalServerError, "database_error", "Не удалось проверить даты карточки")
+			}
+			return
+		}
+		if input.CatchDateStart != nil {
+			catchStart = *input.CatchDateStart
+		}
+		if input.CatchDateEnd != nil {
+			catchEnd = *input.CatchDateEnd
+		}
+		if input.AnalysisDateStart != nil {
+			analysisStart = *input.AnalysisDateStart
+		}
+		if input.AnalysisDateEnd != nil {
+			analysisEnd = *input.AnalysisDateEnd
+		}
+		if !validDateRange(catchStart, catchEnd) || !validDateRange(analysisStart, analysisEnd) {
+			writeError(w, http.StatusBadRequest, "invalid_dates", "Проверьте даты: формат ГГГГ-ММ-ДД, начало не позже окончания")
+			return
+		}
 	}
 	result, err := s.store.UpdateCard(r.Context(), store.UpdateCardParams{ID: int32Value(id), Title: nullableText(input.Title), CatchPeriodText: nullableText(input.CatchPeriodText), CatchDateStart: nullableText(input.CatchDateStart), CatchDateEnd: nullableText(input.CatchDateEnd), AnalysisDateStart: nullableText(input.AnalysisDateStart), AnalysisDateEnd: nullableText(input.AnalysisDateEnd), Conclusion: nullableText(input.Conclusion)})
 	if err != nil || result.RowsAffected() != 1 {

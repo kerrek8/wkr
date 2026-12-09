@@ -88,7 +88,7 @@ func TestAIGatewayCorrelationCancellationAndRedirect(t *testing.T) {
 
 func TestAIProtectedRoutesRequireAuthentication(t *testing.T) {
 	handler := NewHandler(nil, config.Config{}, nil)
-	for _, path := range []string{"/api/v1/research-cards/1/attachments", "/api/v1/research-cards/1/attachments/2/process", "/api/v1/ai/retrieval", "/api/v1/ai/rag-search", "/api/v1/ai/conclusion-draft", "/api/v1/ai/nl-search"} {
+	for _, path := range []string{"/api/v1/research-cards/duplicate-check", "/api/v1/ai/conclusion-draft", "/api/v1/ai/nl-search"} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), "POST", path, http.NoBody))
 		if response.Code != 401 {

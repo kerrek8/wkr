@@ -195,6 +195,9 @@ func (s *server) downloadGeneratedDocument(w http.ResponseWriter, r *http.Reques
 		writeError(w, 404, "not_found", "Документ не найден")
 		return
 	}
+	if err := s.audit(r.Context(), user.ID, "download", "generated_documents", strconv.FormatInt(id, 10), nil); err != nil {
+		slog.Error("failed to audit document download", "error", err)
+	}
 	w.Header().Set("Content-Type", doc.ContentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.docx", doc.DocumentNumber))
 	w.WriteHeader(200)

@@ -40,9 +40,8 @@ type server struct {
 
 type currentUser = dto.UserResponse
 
-// NewHandler wires the HTTP routes to the database and generated SQLC store.
-// Existing route paths remain unchanged; the constructor is the composition
-// boundary used by cmd/api and by httptest scenarios.
+// NewHandler wires the active HTTP routes to the database and generated SQLC store.
+// The constructor is the composition boundary used by cmd/api and httptest scenarios.
 func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
@@ -82,6 +81,7 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 			r.Route("/research-cards", func(r chi.Router) {
 				r.Get("/", s.listCards)
 				r.Post("/", s.createCard)
+				r.Post("/duplicate-check", s.findPossibleCardDuplicates)
 				r.Route("/{cardID}", func(r chi.Router) {
 					r.Get("/", s.getCard)
 					r.Patch("/", s.updateCard)
@@ -95,11 +95,8 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 					r.Post("/samples/{sampleID}/parasitology", s.createParasitologyFinding)
 					r.Patch("/samples/{sampleID}", s.updateSample)
 					r.Post("/samples/{sampleID}/measurements", s.createMeasurement)
-					r.Post("/attachments", s.uploadAttachment)
-					r.Post("/attachments/{attachmentID}/process", s.aiProcessAttachment)
 				})
 			})
-			r.Get("/attachments/{attachmentID}", s.downloadAttachment)
 			r.Get("/documents/{documentID}", s.downloadGeneratedDocument)
 			r.Get("/templates", s.listTemplates)
 			r.Post("/templates", s.uploadTemplate)
@@ -122,8 +119,6 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 			r.Get("/research-cards/export.xlsx", s.exportCardsXLSX)
 			r.Post("/ai/conclusion-draft", s.aiConclusionDraft)
 			r.Post("/ai/nl-search", s.aiNLSearch)
-			r.Post("/ai/retrieval", s.aiRetrieval)
-			r.Post("/ai/rag-search", s.aiRAGSearch)
 		})
 	})
 	return r
