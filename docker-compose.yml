@@ -47,8 +47,18 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      backup-init:
+        condition: service_completed_successfully
     volumes:
       - backups:/backups
+  backup-init:
+    image: pgvector/pgvector:pg16
+    user: root
+    restart: "no"
+    command: ["sh", "-ec", "mkdir -p /backups && chown postgres:postgres /backups && chmod 700 /backups"]
+    volumes:
+      - backups:/backups
+
 
   backup:
     image: pgvector/pgvector:pg16
@@ -57,6 +67,8 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       BACKUP_DIR: /backups
     depends_on:
+      backup-init:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
       postgres:
