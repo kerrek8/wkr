@@ -459,17 +459,31 @@ func auditTx(ctx context.Context, q *store.Queries, actor int, action, entity, e
 
 const maxExportCards = 10000
 
-func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
-	user := userFromContext(r)
+func (s *server) exportRows(w http.ResponseWriter, r *http.Request, user currentUser) ([]store.ExportCardsRow, store.ExportCardsParams, bool) {
 	filters := r.URL.Query()
 	params := store.ExportCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to")), RowLimit: maxExportCards + 1}
 	rows, err := s.store.ExportCards(r.Context(), params)
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось экспортировать данные")
-		return
+		return nil, params, false
 	}
 	if len(rows) > maxExportCards {
 		writeError(w, http.StatusRequestEntityTooLarge, "export_too_large", "Слишком много записей для выгрузки; уточните фильтры")
+		return nil, params, false
+	}
+	return rows, params, true
+}
+
+func (s *server) auditExport(r *http.Request, user currentUser, params store.ExportCardsParams, format string) {
+	if err := s.audit(r.Context(), user.ID, "export", "research_cards", format, map[string]any{"format": format, "filters": map[string]string{"q": params.Search, "status": params.Status, "date_from": params.DateFrom, "date_to": params.DateTo}}); err != nil {
+		s.logger.Error("auditing card export", "error", err)
+	}
+}
+
+func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r)
+	rows, params, ok := s.exportRows(w, r, user)
+	if !ok {
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -490,7 +504,5 @@ func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
 	if err := writer.Error(); err != nil {
 		return
 	}
-	if err := s.audit(r.Context(), user.ID, "export", "research_cards", "csv", map[string]any{"format": "csv", "filters": map[string]string{"q": params.Search, "status": params.Status, "date_from": params.DateFrom, "date_to": params.DateTo}}); err != nil {
-		s.logger.Error("auditing card export", "error", err)
-	}
+	s.auditExport(r, user, params, "csv")
 }

@@ -213,6 +213,8 @@ paths:
     post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна }, '409': { description: Нет активного шаблона }, '500': { description: Ошибка формирования или сохранения документа } } }
   /research-cards/export.csv:
     get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в CSV, description: "Не более 10000 записей; при превышении уточните фильтры.", responses: { '200': { description: CSV }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } } }
+  /research-cards/export.xlsx:
+    get: { security: [{ sessionCookie: [] }], summary: Выгрузить доступные карточки в XLSX, description: "Поддерживает фильтры реестра, не более 10000 записей.", responses: { '200': { description: XLSX }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } } }
   /attachments/{attachmentID}:
     parameters: [{ name: attachmentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Скачать вложение, responses: { '200': { description: Файл }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Вложение недоступно } } }
