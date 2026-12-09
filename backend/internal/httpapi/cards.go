@@ -457,13 +457,19 @@ func auditTx(ctx context.Context, q *store.Queries, actor int, action, entity, e
 	return q.InsertAudit(ctx, store.InsertAuditParams{ActorUserID: pgtype.Int4{Int32: int32Value(actor), Valid: true}, Action: action, EntityName: entity, EntityID: entityID, BeforeJson: beforeJSON, AfterJson: afterJSON, RequestCorrelationID: pgtype.Text{String: correlation, Valid: correlation != ""}})
 }
 
+const maxExportCards = 10000
+
 func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
 	filters := r.URL.Query()
-	params := store.ExportCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to"))}
+	params := store.ExportCardsParams{Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")), DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to")), RowLimit: maxExportCards + 1}
 	rows, err := s.store.ExportCards(r.Context(), params)
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось экспортировать данные")
+		return
+	}
+	if len(rows) > maxExportCards {
+		writeError(w, http.StatusRequestEntityTooLarge, "export_too_large", "Слишком много записей для выгрузки; уточните фильтры")
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
