@@ -73,14 +73,12 @@ VNIRO_TEST_DATABASE_URL='<URL отдельной тестовой PostgreSQL с 
 
 Нужны Linux, Docker Compose, host Nginx, DNS и TLS-сертификат. Запускайте первичную настройку с закрытым внешним доступом. Создайте `.env` из `.env.example`, ограничьте права доступа (`chmod 600 .env`), задайте сильный пароль PostgreSQL и согласованный `DATABASE_URL`, выставьте `COOKIE_SECURE=true`. Не коммитьте `.env`, ключ LLM и сертификаты. Для чистой установки выполните `docker compose up --build -d`. Миграции не создают пользователей: первый администратор создаётся локальной командой ниже только при пустой таблице пользователей.
 
-Определите ID подразделения и создайте администратора; замените логин, имя и ID. Пароль длиной 12–72 байта вводится без отображения и не передаётся в аргументах:
+Определите ID подразделения и замените логин, имя и ID существующими значениями. Для создания первого администратора можно временно задать `BOOTSTRAP_ADMIN_PASSWORD` в `.env`; после успешного создания удалите эту строку из `.env`. Если переменная пустая, команда читает пароль из stdin. Пароль должен быть длиной 12–72 байта. Не коммитьте `.env`.
 
 ```bash
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, name FROM departments"'
-read -r -s -p 'Пароль администратора: ' admin_password; printf '\n'
-printf '%s\n' "$admin_password" | docker compose run --rm --no-deps -T --entrypoint /bootstrap-admin api \
+docker compose run --rm --no-deps -T --entrypoint /bootstrap-admin api \
   -login 'admin' -name 'Администратор' -department-id 1
-unset admin_password
 ```
 
 Для существующей БД сначала выполните процедуру обновления ниже.

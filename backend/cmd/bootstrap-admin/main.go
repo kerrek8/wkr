@@ -31,12 +31,15 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "a valid department ID is required")
 		return 1
 	}
-	password, err := bufio.NewReader(io.LimitReader(os.Stdin, 74)).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		fmt.Fprintln(os.Stderr, "cannot read password")
-		return 1
+	password := os.Getenv("BOOTSTRAP_ADMIN_PASSWORD")
+	if password == "" {
+		password, err = bufio.NewReader(io.LimitReader(os.Stdin, 74)).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			fmt.Fprintln(os.Stderr, "cannot read password")
+			return 1
+		}
+		password = strings.TrimSuffix(strings.TrimSuffix(password, "\n"), "\r")
 	}
-	password = strings.TrimSuffix(strings.TrimSuffix(password, "\n"), "\r")
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		fmt.Fprintln(os.Stderr, "DATABASE_URL is required")
