@@ -84,7 +84,7 @@ paths:
   /me:
     get: { security: [{ sessionCookie: [] }], summary: Текущий пользователь, responses: { '200': { description: Пользователь }, '401': { description: Требуется авторизация } } }
   /dictionaries:
-    get: { security: [{ sessionCookie: [] }], summary: Справочники формы карточки, responses: { '200': { description: Справочники }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения справочников } } }
+    get: { security: [{ sessionCookie: [] }], summary: Справочники формы карточки, description: "Включает активные записи fishing_gears для необязательного поля «Орудие лова».", responses: { '200': { description: Справочники }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения справочников } } }
   /research-cards/:
     get: { security: [{ sessionCookie: [] }], summary: Реестр карточек, responses: { '200': { description: Страница реестра }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения реестра } } }
     post: { security: [{ sessionCookie: [] }], summary: Создать черновик, responses: { '200': { description: Карточка создана }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка сохранения или аудита } } }

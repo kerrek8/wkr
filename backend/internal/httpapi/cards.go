@@ -316,6 +316,29 @@ func (s *server) dictionaries(w http.ResponseWriter, r *http.Request) {
 		result["research_types"] = v
 	}
 	{
+		rows, err := s.db.Query(r.Context(), `SELECT id, code, name FROM fishing_gears WHERE is_active = true ORDER BY name`)
+		if err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
+		defer rows.Close()
+		v := []map[string]any{}
+		for rows.Next() {
+			var id int32
+			var code, name string
+			if err := rows.Scan(&id, &code, &name); err != nil {
+				writeError(w, 500, "database_error", "Не удалось получить справочники")
+				return
+			}
+			v = append(v, map[string]any{"id": id, "code": code, "name": name})
+		}
+		if err := rows.Err(); err != nil {
+			writeError(w, 500, "database_error", "Не удалось получить справочники")
+			return
+		}
+		result["fishing_gears"] = v
+	}
+	{
 		rows, err := s.store.ListWaterBodies(r.Context())
 		if err != nil {
 			writeError(w, 500, "database_error", "Не удалось получить справочники")
