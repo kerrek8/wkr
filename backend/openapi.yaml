@@ -233,6 +233,30 @@ paths:
     get: { security: [{ sessionCookie: [] }], summary: Сводка по статусам, description: "Поддерживает фильтры q, status, date_from и date_to, как реестр.", responses: { '200': { description: Сводка }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } } }
   /audit:
     get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для руководителя и администратора, responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения аудита } } }
+  /admin/references:
+    get: { security: [{ sessionCookie: [] }], summary: Список доступных справочников и полей, responses: { '200': { description: Метаданные таблиц с labels и типами полей }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор } } }
+  /admin/references/{table}:
+    parameters: [{ name: table, in: path, required: true, schema: { type: string, enum: [organizations, departments, water_basins, zones, water_bodies, fish_species, fishing_gears, research_types, research_methods, units, indicators, parasites, organ_localizations, sanitary_statuses] } }]
+    get: { security: [{ sessionCookie: [] }], summary: Список записей справочника, включая отключённые, responses: { '200': { description: Записи справочника }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '404': { description: Справочник не найден } } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Создать запись справочника
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true, description: "Поля соответствуют метаданным GET /admin/references." } } } }
+      responses: { '201': { description: Запись создана }, '400': { description: Некорректные поля или ограничения справочника }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '404': { description: Справочник не найден } }
+  /admin/references/{table}/{id}:
+    parameters:
+      - { name: table, in: path, required: true, schema: { type: string, enum: [organizations, departments, water_basins, zones, water_bodies, fish_species, fishing_gears, research_types, research_methods, units, indicators, parasites, organ_localizations, sanitary_statuses] } }
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    patch:
+      security: [{ sessionCookie: [] }]
+      summary: Изменить переданные поля записи справочника
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+      responses: { '200': { description: Запись изменена }, '400': { description: Некорректные поля или ограничения справочника }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '404': { description: Запись не найдена } }
+  /admin/references/{table}/{id}/deactivate:
+    parameters:
+      - { name: table, in: path, required: true, schema: { type: string, enum: [organizations, departments, water_basins, zones, water_bodies, fish_species, fishing_gears, research_types, research_methods, units, indicators, parasites, organ_localizations, sanitary_statuses] } }
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post: { security: [{ sessionCookie: [] }], summary: Деактивировать запись справочника без удаления, responses: { '200': { description: Запись отключена }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '404': { description: Запись не найдена } } }
   /admin/users:
     get: { security: [{ sessionCookie: [] }], summary: Список пользователей, responses: { '200': { description: Пользователи }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка получения пользователей } } }
     post: { security: [{ sessionCookie: [] }], summary: Создать пользователя, description: "Пароль должен содержать от 12 до 72 байт в UTF-8.", responses: { '201': { description: Пользователь создан }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '500': { description: Ошибка защиты пароля } } }
