@@ -77,7 +77,28 @@ WHERE ($1::varchar = 'admin'
   OR ($1::varchar = 'researcher' AND c.created_by = $2::integer)
   OR ($1::varchar = 'lab_manager' AND owner.department_id = $3::integer))
   AND ($4::text = '' OR st.code = $4::text)
-  AND ($5::text = '' OR c.title ILIKE '%' || $5::text || '%' OR c.card_number ILIKE '%' || $5::text || '%')
+  AND (
+    $5::text = ''
+    OR c.title ILIKE '%' || $5::text || '%'
+    OR c.card_number ILIKE '%' || $5::text || '%'
+    OR EXISTS (
+      SELECT 1 FROM water_bodies search_body
+      JOIN water_basins search_basin ON search_basin.id = search_body.basin_id
+      LEFT JOIN zones search_zone ON search_zone.id = search_body.zone_id
+      WHERE search_body.id = c.water_body_id
+        AND (search_body.name ILIKE '%' || $5::text || '%'
+          OR search_basin.name ILIKE '%' || $5::text || '%'
+          OR search_zone.name ILIKE '%' || $5::text || '%')
+    )
+    OR EXISTS (
+      SELECT 1 FROM fish_samples search_sample
+      JOIN fish_species search_species ON search_species.id = search_sample.fish_species_id
+      WHERE search_sample.research_card_id = c.id
+        AND (search_species.common_name ILIKE '%' || $5::text || '%'
+          OR search_species.latin_name ILIKE '%' || $5::text || '%'
+          OR search_species.code ILIKE '%' || $5::text || '%')
+    )
+  )
   AND ($6::text = '' OR c.catch_date_start >= NULLIF($6::text, '')::date)
   AND ($7::text = '' OR c.catch_date_start <= NULLIF($7::text, '')::date)
 GROUP BY st.code, st.name, st.sort_order
