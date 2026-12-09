@@ -686,7 +686,7 @@ func (q *Queries) TransitionCardOld(ctx context.Context, arg TransitionCardOldPa
 }
 
 const updateCard = `-- name: UpdateCard :execresult
-UPDATE research_cards SET title=COALESCE($1::text,title), catch_period_text=COALESCE($2::text,catch_period_text), catch_date_start=COALESCE(NULLIF($3::text,'')::date,catch_date_start), catch_date_end=COALESCE(NULLIF($4::text,'')::date,catch_date_end), analysis_date_start=COALESCE(NULLIF($5::text,'')::date,analysis_date_start), analysis_date_end=COALESCE(NULLIF($6::text,'')::date,analysis_date_end), conclusion=COALESCE($7::text,conclusion), updated_at=CURRENT_TIMESTAMP WHERE research_cards.id=$8::int AND status_id=(SELECT id FROM card_statuses WHERE code='draft')
+UPDATE research_cards SET title=COALESCE($1::text,title), catch_period_text=COALESCE($2::text,catch_period_text), catch_date_start=CASE WHEN $3::text IS NULL THEN catch_date_start ELSE NULLIF($3::text,'')::date END, catch_date_end=CASE WHEN $4::text IS NULL THEN catch_date_end ELSE NULLIF($4::text,'')::date END, analysis_date_start=CASE WHEN $5::text IS NULL THEN analysis_date_start ELSE NULLIF($5::text,'')::date END, analysis_date_end=CASE WHEN $6::text IS NULL THEN analysis_date_end ELSE NULLIF($6::text,'')::date END, conclusion=COALESCE($7::text,conclusion), updated_at=CURRENT_TIMESTAMP WHERE research_cards.id=$8::int AND status_id=(SELECT id FROM card_statuses WHERE code='draft')
 `
 
 type UpdateCardParams struct {

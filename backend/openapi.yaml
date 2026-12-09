@@ -91,7 +91,30 @@ paths:
   /research-cards/{cardID}/:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer } }]
     get: { security: [{ sessionCookie: [] }], summary: Карточка и пробы, responses: { '200': { description: Карточка }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна } } }
-    patch: { security: [{ sessionCookie: [] }], summary: Изменить черновик, responses: { '200': { description: Карточка изменена }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Карточка недоступна для изменения } } }
+    patch:
+      security: [{ sessionCookie: [] }]
+      summary: Изменить поля черновика
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: { type: string }
+                catch_period_text: { type: string }
+                catch_date_start: { type: string, format: date, description: "Пустая строка очищает дату" }
+                catch_date_end: { type: string, format: date, description: "Пустая строка очищает дату" }
+                analysis_date_start: { type: string, format: date, description: "Пустая строка очищает дату" }
+                analysis_date_end: { type: string, format: date, description: "Пустая строка очищает дату" }
+                conclusion: { type: string }
+      responses:
+        '200': { description: Карточка изменена }
+        '400': { description: Некорректные данные }
+        '401': { description: Требуется авторизация }
+        '403': { description: Недостаточно прав }
+        '409': { description: Карточка недоступна для изменения }
   /research-cards/{cardID}/submit:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Отправить на проверку, responses: { '200': { description: Выполнено }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '409': { description: Карточка недоступна или переход недопустим }, '500': { description: Ошибка сохранения или аудита } } }
