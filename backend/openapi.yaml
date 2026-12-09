@@ -209,7 +209,36 @@ paths:
     parameters:
       - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
       - { name: sampleID, in: path, required: true, schema: { type: integer, minimum: 1 } }
-    post: { security: [{ sessionCookie: [] }], summary: Добавить измерение, responses: { '201': { description: Измерение создано }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '404': { description: Проба не найдена }, '409': { description: Проба недоступна для изменения } } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Добавить измерение к пробе
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [indicator_id]
+              anyOf:
+                - required: [numeric_value]
+                - required: [text_value]
+                - required: [boolean_value]
+                - required: [raw_display_value]
+              properties:
+                indicator_id: { type: integer, minimum: 1 }
+                value_qualifier: { type: string, enum: [exact, less_than, greater_than, not_detected] }
+                numeric_value: { type: number }
+                text_value: { type: string }
+                boolean_value: { type: boolean }
+                uncertainty_value: { type: number, minimum: 0, nullable: true }
+                raw_display_value: { type: string }
+      responses:
+        '201': { description: Измерение создано }
+        '400': { description: Некорректные данные }
+        '401': { description: Требуется авторизация }
+        '404': { description: Проба не найдена }
+        '409': { description: Проба недоступна для изменения }
   /research-cards/{cardID}/attachments:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Загрузить вложение, responses: { '201': { description: Вложение сохранено }, '400': { description: Некорректный файл или идентификатор }, '401': { description: Требуется авторизация }, '409': { description: Карточка недоступна для изменения } } }
