@@ -107,6 +107,7 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 			r.Post("/imports", s.createImport)
 			r.Get("/imports/{batchID}", s.getImport)
 			r.Get("/audit", s.auditList)
+			r.Get("/audit/{auditID}", s.auditDetail)
 			r.Get("/admin/references", s.adminReferences)
 			r.Get("/admin/references/{table}", s.listAdminReferences)
 			r.Post("/admin/references/{table}", s.createAdminReference)

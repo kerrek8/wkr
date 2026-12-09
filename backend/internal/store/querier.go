@@ -48,6 +48,7 @@ type Querier interface {
 	FinishImportBatch(ctx context.Context, arg FinishImportBatchParams) error
 	GetActiveAIPromptVersion(ctx context.Context, operationType string) (GetActiveAIPromptVersionRow, error)
 	GetActiveTemplate(ctx context.Context, templateType string) (GetActiveTemplateRow, error)
+	GetAuditLog(ctx context.Context, id int64) (GetAuditLogRow, error)
 	GetCardJSON(ctx context.Context, id int32) ([]byte, error)
 	GetDocumentCard(ctx context.Context, id int32) (GetDocumentCardRow, error)
 	GetGeneratedDocument(ctx context.Context, arg GetGeneratedDocumentParams) (GetGeneratedDocumentRow, error)

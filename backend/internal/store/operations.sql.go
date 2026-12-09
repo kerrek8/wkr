@@ -324,6 +324,23 @@ func (q *Queries) GetActiveTemplate(ctx context.Context, templateType string) (G
 	return i, err
 }
 
+const getAuditLog = `-- name: GetAuditLog :one
+SELECT before_json AS before_json,after_json AS after_json
+FROM audit_logs WHERE id=$1
+`
+
+type GetAuditLogRow struct {
+	BeforeJson []byte `json:"before_json"`
+	AfterJson  []byte `json:"after_json"`
+}
+
+func (q *Queries) GetAuditLog(ctx context.Context, id int64) (GetAuditLogRow, error) {
+	row := q.db.QueryRow(ctx, getAuditLog, id)
+	var i GetAuditLogRow
+	err := row.Scan(&i.BeforeJson, &i.AfterJson)
+	return i, err
+}
+
 const getDocumentCard = `-- name: GetDocumentCard :one
 SELECT c.card_number AS card_number,c.title AS title,COALESCE(c.catch_period_text,'') AS catch_period_text,COALESCE(c.catch_date_start::text,'')::varchar AS catch_date_start,COALESCE(c.catch_date_end::text,'')::varchar AS catch_date_end,COALESCE(c.analysis_date_start::text,'')::varchar AS analysis_date_start,COALESCE(c.analysis_date_end::text,'')::varchar AS analysis_date_end,COALESCE(c.conclusion,'') AS conclusion,rt.name AS research_type,wb.name AS water_body,st.code AS status
 FROM research_cards c

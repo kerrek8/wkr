@@ -902,6 +902,28 @@ func (s *server) auditList(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
 }
+func (s *server) auditDetail(w http.ResponseWriter, r *http.Request) {
+	if !s.hasRole(r, "admin") {
+		writeError(w, 403, "forbidden", "Недостаточно прав")
+		return
+	}
+	id, err := strconv.ParseInt(chiParam(r, "auditID"), 10, 64)
+	if err != nil || id < 1 {
+		writeError(w, 400, "invalid_id", "Некорректный идентификатор")
+		return
+	}
+	row, err := s.store.GetAuditLog(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 404, "not_found", "Запись аудита не найдена")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "database_error", "Не удалось получить запись аудита")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"before": json.RawMessage(row.BeforeJson), "after": json.RawMessage(row.AfterJson)})
+}
+
 
 func (s *server) listBackups(w http.ResponseWriter, r *http.Request) {
 	if !s.hasRole(r, "admin") {

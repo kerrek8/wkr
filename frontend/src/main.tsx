@@ -262,12 +262,27 @@ function AuditDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(true);
   async function load() {
     setBusy(true);
-    try { setItems((await api<{ items: AuditItem[] }>('/admin/audit')).items); setError(''); }
+    try { setItems((await api<{ items: AuditItem[] }>('/audit')).items); setError(''); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
   useEffect(() => { void load(); }, []);
-  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Журнал действий</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Последние 200 действий пользователей.</p><button className="secondary" disabled={busy} onClick={() => void load()}>{busy ? 'Обновляю…' : 'Обновить'}</button>{error && <p className="error" role="alert">{error}</p>}{busy ? <p className="muted">Загрузка журнала…</p> : items.length === 0 && !error ? <p className="muted">Записей пока нет.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Пользователь №</th><th>Действие</th><th>Сущность</th><th>ID</th><th>Корреляция</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{new Date(item.occurred_at).toLocaleString('ru-RU')}</td><td>{item.actor_user_id ?? '—'}</td><td>{item.action}</td><td>{item.entity_name}</td><td>{item.entity_id ?? '—'}</td><td>{item.correlation_id ?? '—'}</td></tr>)}</tbody></table></div>}</section></div>;
+  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Журнал действий</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Последние 200 действий пользователей.</p><button className="secondary" disabled={busy} onClick={() => void load()}>{busy ? 'Обновляю…' : 'Обновить'}</button>{error && <p className="error" role="alert">{error}</p>}{busy ? <p className="muted">Загрузка журнала…</p> : items.length === 0 && !error ? <p className="muted">Записей пока нет.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Пользователь №</th><th>Действие</th><th>Сущность</th><th>ID</th><th>Корреляция / изменения</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{new Date(item.occurred_at).toLocaleString('ru-RU')}</td><td>{item.actor_user_id ?? '—'}</td><td>{item.action}</td><td>{item.entity_name}</td><td>{item.entity_id ?? '—'}</td><td>{item.correlation_id ?? '—'}<AuditEntryDetails itemID={item.id} /></td></tr>)}</tbody></table></div>}</section></div>;
+}
+
+function AuditEntryDetails({ itemID }: { itemID: number }) {
+  const [details, setDetails] = useState<{ before: unknown; after: unknown } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  async function load() {
+    setBusy(true);
+    setError('');
+    try { setDetails(await api<{ before: unknown; after: unknown }>(`/audit/${itemID}`)); setLoaded(true); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <details onToggle={event => { if (event.currentTarget.open && !loaded && !busy) void load(); }}><summary>Изменения</summary>{busy ? <p className="muted">Загружаю…</p> : error ? <p className="error" role="alert">{error}</p> : details && <pre>{JSON.stringify({ до: details.before, после: details.after }, null, 2)}</pre>}</details>;
 }
 
 function TemplatesDialog({ user, onClose }: { user: User; onClose: () => void }) {

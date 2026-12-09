@@ -351,6 +351,9 @@ paths:
       responses: { '200': { description: Сводка }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '500': { description: Ошибка получения сводки } }
   /audit:
     get: { security: [{ sessionCookie: [] }], summary: Журнал аудита для администратора (последние 200 действий), responses: { '200': { description: Аудит }, '401': { description: Требуется авторизация }, '403': { description: Требуется роль администратора }, '500': { description: Ошибка получения аудита } } }
+  /audit/{auditID}:
+    parameters: [{ name: auditID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get: { security: [{ sessionCookie: [] }], summary: Детали записи аудита, description: Только администратор. Загружает сохранённые снимки до/после по запросу., responses: { '200': { description: Снимки данных }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '403': { description: Требуется роль администратора }, '404': { description: Запись не найдена }, '500': { description: Ошибка получения аудита } } }
   /admin/references:
     get: { security: [{ sessionCookie: [] }], summary: Список доступных справочников и полей, responses: { '200': { description: Метаданные таблиц с labels и типами полей }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор } } }
   /admin/references/{table}:
