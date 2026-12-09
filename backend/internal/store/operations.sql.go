@@ -473,8 +473,9 @@ func (q *Queries) ImportFileExists(ctx context.Context, arg ImportFileExistsPara
 }
 
 const listAuditLogs = `-- name: ListAuditLogs :many
-SELECT id AS id,actor_user_id AS actor_user_id,action AS action,entity_name AS entity_name,entity_id AS entity_id,occurred_at AS occurred_at,request_correlation_id AS request_correlation_id
-FROM audit_logs ORDER BY occurred_at DESC, id DESC
+SELECT a.id AS id,a.actor_user_id AS actor_user_id,a.action AS action,a.entity_name AS entity_name,a.entity_id AS entity_id,a.occurred_at AS occurred_at,COALESCE(actor.full_name,'') AS actor_name,a.request_correlation_id AS request_correlation_id
+FROM audit_logs a LEFT JOIN users actor ON actor.id=a.actor_user_id
+ORDER BY a.occurred_at DESC, a.id DESC
 LIMIT $2::int OFFSET $1::int
 `
 
@@ -490,6 +491,7 @@ type ListAuditLogsRow struct {
 	EntityName           string             `json:"entity_name"`
 	EntityID             string             `json:"entity_id"`
 	OccurredAt           pgtype.Timestamptz `json:"occurred_at"`
+	ActorName            string             `json:"actor_name"`
 	RequestCorrelationID pgtype.Text        `json:"request_correlation_id"`
 }
 
@@ -509,6 +511,7 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 			&i.EntityName,
 			&i.EntityID,
 			&i.OccurredAt,
+			&i.ActorName,
 			&i.RequestCorrelationID,
 		); err != nil {
 			return nil, err

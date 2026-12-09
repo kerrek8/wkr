@@ -918,7 +918,7 @@ func (s *server) auditList(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, map[string]any{"id": row.ID, "actor_user_id": row.ActorUserID, "action": row.Action, "entity_name": row.EntityName, "entity_id": row.EntityID, "occurred_at": row.OccurredAt, "correlation_id": row.RequestCorrelationID})
+		items = append(items, map[string]any{"id": row.ID, "actor_user_id": row.ActorUserID, "actor_name": row.ActorName, "action": row.Action, "entity_name": row.EntityName, "entity_id": row.EntityID, "occurred_at": row.OccurredAt, "correlation_id": row.RequestCorrelationID})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "page": page, "page_size": pageSize, "total": int(total)})
 }

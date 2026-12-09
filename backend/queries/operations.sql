@@ -108,8 +108,9 @@ SELECT id AS id,error_code AS error_code,message AS message,document_path AS doc
 FROM import_errors WHERE import_file_id=$1 ORDER BY id;
 
 -- name: ListAuditLogs :many
-SELECT id AS id,actor_user_id AS actor_user_id,action AS action,entity_name AS entity_name,entity_id AS entity_id,occurred_at AS occurred_at,request_correlation_id AS request_correlation_id
-FROM audit_logs ORDER BY occurred_at DESC, id DESC
+SELECT a.id AS id,a.actor_user_id AS actor_user_id,a.action AS action,a.entity_name AS entity_name,a.entity_id AS entity_id,a.occurred_at AS occurred_at,COALESCE(actor.full_name,'') AS actor_name,a.request_correlation_id AS request_correlation_id
+FROM audit_logs a LEFT JOIN users actor ON actor.id=a.actor_user_id
+ORDER BY a.occurred_at DESC, a.id DESC
 LIMIT sqlc.arg('limit')::int OFFSET sqlc.arg('offset')::int;
 
 -- name: CountAuditLogs :one
