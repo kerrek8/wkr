@@ -115,7 +115,7 @@ paths:
     get:
       security: [{ sessionCookie: [] }]
       summary: Реестр карточек
-      description: "q ищет по номеру, названию, водоёму, зоне, бассейну и видам рыб; структурированные фильтры применяются к реестру, сводке и выгрузке."
+      description: "q ищет по номеру, названию, заключению, примечаниям проб, водоёму, зоне, бассейну и видам рыб; структурированные фильтры применяются к реестру, сводке и выгрузке."
       parameters:
         - { $ref: '#/components/parameters/RegistryWaterBody' }
         - { $ref: '#/components/parameters/RegistryZone' }
@@ -341,7 +341,7 @@ paths:
     get:
       security: [{ sessionCookie: [] }]
       summary: Сводка по статусам
-      description: "Поддерживает фильтры q, status, date_from, date_to и структурированные фильтры реестра."
+      description: "Поддерживает q по номеру, названию, заключению, примечаниям проб, месту и виду рыбы, а также status, date_from, date_to и структурированные фильтры реестра."
       parameters:
         - { $ref: '#/components/parameters/RegistryWaterBody' }
         - { $ref: '#/components/parameters/RegistryZone' }
