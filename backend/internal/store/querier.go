@@ -14,6 +14,7 @@ type Querier interface {
 	CardEditable(ctx context.Context, arg CardEditableParams) (bool, error)
 	CardVisible(ctx context.Context, arg CardVisibleParams) (bool, error)
 	CountActiveAdministrators(ctx context.Context) (int64, error)
+	CountAuditLogs(ctx context.Context) (int32, error)
 	CountCards(ctx context.Context, arg CountCardsParams) (int32, error)
 	CreateAIAudit(ctx context.Context, arg CreateAIAuditParams) error
 	CreateAIRequest(ctx context.Context, arg CreateAIRequestParams) (int64, error)
@@ -63,7 +64,7 @@ type Querier interface {
 	ImportFileExists(ctx context.Context, arg ImportFileExistsParams) (bool, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) error
 	InsertRevision(ctx context.Context, arg InsertRevisionParams) error
-	ListAuditLogs(ctx context.Context) ([]ListAuditLogsRow, error)
+	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	ListCardSummaries(ctx context.Context, arg ListCardSummariesParams) ([]ListCardSummariesRow, error)
 	ListCards(ctx context.Context, arg ListCardsParams) ([]ListCardsRow, error)
 	ListDocumentMeasurements(ctx context.Context, fishSampleID int32) ([]ListDocumentMeasurementsRow, error)

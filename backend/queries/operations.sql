@@ -109,7 +109,11 @@ FROM import_errors WHERE import_file_id=$1 ORDER BY id;
 
 -- name: ListAuditLogs :many
 SELECT id AS id,actor_user_id AS actor_user_id,action AS action,entity_name AS entity_name,entity_id AS entity_id,occurred_at AS occurred_at,request_correlation_id AS request_correlation_id
-FROM audit_logs ORDER BY occurred_at DESC LIMIT 200;
+FROM audit_logs ORDER BY occurred_at DESC, id DESC
+LIMIT sqlc.arg('limit')::int OFFSET sqlc.arg('offset')::int;
+
+-- name: CountAuditLogs :one
+SELECT count(*)::int FROM audit_logs;
 -- name: GetAuditLog :one
 SELECT before_json AS before_json,after_json AS after_json
 FROM audit_logs WHERE id=$1;

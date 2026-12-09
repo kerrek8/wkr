@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countAuditLogs = `-- name: CountAuditLogs :one
+SELECT count(*)::int FROM audit_logs
+`
+
+func (q *Queries) CountAuditLogs(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countAuditLogs)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createFileImportError = `-- name: CreateFileImportError :exec
 INSERT INTO import_errors (import_file_id,error_code,message,details)
 VALUES ($1,$2,$3,$4)
@@ -463,8 +474,14 @@ func (q *Queries) ImportFileExists(ctx context.Context, arg ImportFileExistsPara
 
 const listAuditLogs = `-- name: ListAuditLogs :many
 SELECT id AS id,actor_user_id AS actor_user_id,action AS action,entity_name AS entity_name,entity_id AS entity_id,occurred_at AS occurred_at,request_correlation_id AS request_correlation_id
-FROM audit_logs ORDER BY occurred_at DESC LIMIT 200
+FROM audit_logs ORDER BY occurred_at DESC, id DESC
+LIMIT $2::int OFFSET $1::int
 `
+
+type ListAuditLogsParams struct {
+	Offset int32 `json:"offset"`
+	Limit  int32 `json:"limit"`
+}
 
 type ListAuditLogsRow struct {
 	ID                   int64              `json:"id"`
@@ -476,8 +493,8 @@ type ListAuditLogsRow struct {
 	RequestCorrelationID pgtype.Text        `json:"request_correlation_id"`
 }
 
-func (q *Queries) ListAuditLogs(ctx context.Context) ([]ListAuditLogsRow, error) {
-	rows, err := q.db.Query(ctx, listAuditLogs)
+func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error) {
+	rows, err := q.db.Query(ctx, listAuditLogs, arg.Offset, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

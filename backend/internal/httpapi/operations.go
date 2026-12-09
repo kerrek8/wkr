@@ -891,7 +891,27 @@ func (s *server) auditList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "forbidden", "Недостаточно прав")
 		return
 	}
-	rows, err := s.store.ListAuditLogs(r.Context())
+	page, pageSize := positiveInt(r.URL.Query().Get("page"), 1), positiveInt(r.URL.Query().Get("page_size"), 50)
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	if page-1 > (1<<31-1)/pageSize {
+		writeError(w, 400, "invalid_request", "Некорректная страница")
+		return
+	}
+	total, err := s.store.CountAuditLogs(r.Context())
+	if err != nil {
+		writeError(w, 500, "database_error", "Не удалось получить аудит")
+		return
+	}
+	lastPage := (int(total) + pageSize - 1) / pageSize
+	if lastPage < 1 {
+		lastPage = 1
+	}
+	if page > lastPage {
+		page = lastPage
+	}
+	rows, err := s.store.ListAuditLogs(r.Context(), store.ListAuditLogsParams{Limit: int32Value(pageSize), Offset: int32Value((page - 1) * pageSize)})
 	if err != nil {
 		writeError(w, 500, "database_error", "Не удалось получить аудит")
 		return
@@ -900,7 +920,7 @@ func (s *server) auditList(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		items = append(items, map[string]any{"id": row.ID, "actor_user_id": row.ActorUserID, "action": row.Action, "entity_name": row.EntityName, "entity_id": row.EntityID, "occurred_at": row.OccurredAt, "correlation_id": row.RequestCorrelationID})
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	writeJSON(w, 200, map[string]any{"items": items, "page": page, "page_size": pageSize, "total": int(total)})
 }
 func (s *server) auditDetail(w http.ResponseWriter, r *http.Request) {
 	if !s.hasRole(r, "admin") {

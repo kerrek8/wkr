@@ -258,16 +258,22 @@ function BackupsDialog({ onClose }: { onClose: () => void }) {
 function AuditDialog({ onClose }: { onClose: () => void }) {
   type AuditItem = { id: number; actor_user_id: number | null; action: string; entity_name: string; entity_id: string | null; occurred_at: string; correlation_id: string | null };
   const [items, setItems] = useState<AuditItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
-  async function load() {
+  const pageSize = 50;
+  const maxPage = Math.max(1, Math.ceil(total / pageSize));
+  async function load(requestedPage = page) {
     setBusy(true);
-    try { setItems((await api<{ items: AuditItem[] }>('/audit')).items); setError(''); }
-    catch (e) { setError((e as Error).message); }
+    try {
+      const result = await api<{ items: AuditItem[]; page: number; page_size: number; total: number }>(`/audit?page=${requestedPage}&page_size=${pageSize}`);
+      setItems(result.items); setPage(result.page); setTotal(result.total); setError('');
+    } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  useEffect(() => { void load(); }, []);
-  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Журнал действий</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Последние 200 действий пользователей.</p><button className="secondary" disabled={busy} onClick={() => void load()}>{busy ? 'Обновляю…' : 'Обновить'}</button>{error && <p className="error" role="alert">{error}</p>}{busy ? <p className="muted">Загрузка журнала…</p> : items.length === 0 && !error ? <p className="muted">Записей пока нет.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Пользователь №</th><th>Действие</th><th>Сущность</th><th>ID</th><th>Корреляция / изменения</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{new Date(item.occurred_at).toLocaleString('ru-RU')}</td><td>{item.actor_user_id ?? '—'}</td><td>{item.action}</td><td>{item.entity_name}</td><td>{item.entity_id ?? '—'}</td><td>{item.correlation_id ?? '—'}<AuditEntryDetails itemID={item.id} /></td></tr>)}</tbody></table></div>}</section></div>;
+  useEffect(() => { void load(1); }, []);
+  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Журнал действий</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Всего записей: {total}</p><button className="secondary" disabled={busy} onClick={() => void load()}>{busy ? 'Обновляю…' : 'Обновить'}</button>{error && <p className="error" role="alert">{error}</p>}{busy ? <p className="muted">Загрузка журнала…</p> : items.length === 0 && !error ? <p className="muted">Записей пока нет.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Пользователь №</th><th>Действие</th><th>Сущность</th><th>ID</th><th>Корреляция / изменения</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{new Date(item.occurred_at).toLocaleString('ru-RU')}</td><td>{item.actor_user_id ?? '—'}</td><td>{item.action}</td><td>{item.entity_name}</td><td>{item.entity_id ?? '—'}</td><td>{item.correlation_id ?? '—'}<AuditEntryDetails itemID={item.id} /></td></tr>)}</tbody></table></div>}{maxPage > 1 && <div className="actions"><button className="secondary" disabled={busy || page <= 1} onClick={() => void load(page - 1)}>Предыдущая</button><span className="muted">Страница {page} из {maxPage}</span><button className="secondary" disabled={busy || page >= maxPage} onClick={() => void load(page + 1)}>Следующая</button></div>}</section></div>;
 }
 
 function AuditEntryDetails({ itemID }: { itemID: number }) {
