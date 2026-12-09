@@ -42,12 +42,13 @@ func (s *server) createMethod(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) sampleContext(r *http.Request) (int, string, bool) {
+	cardID, validCard := pathID(r)
 	sampleID, err := strconv.Atoi(chiParam(r, "sampleID"))
-	if err != nil || sampleID < 1 {
+	if !validCard || err != nil || sampleID < 1 || sampleID > 1<<31-1 {
 		return 0, "", false
 	}
 	row, err := s.store.GetSampleContext(r.Context(), int32(sampleID))
-	return int(row.ResearchCardID), row.Status, err == nil
+	return cardID, row.Status, err == nil && int(row.ResearchCardID) == cardID
 }
 
 func (s *server) createParasitologyFinding(w http.ResponseWriter, r *http.Request) {

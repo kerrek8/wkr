@@ -96,6 +96,23 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 		}
 		sampleID = responseID(t, body)
 
+		for _, ids := range [][2]int64{{int64(cardID) + 1000000, int64(sampleID)}, {int64(cardID), int64(sampleID) + 1<<32}, {0, int64(sampleID)}} {
+			path := fmt.Sprintf("/api/v1/research-cards/%d/samples/%d", ids[0], ids[1])
+			for _, attempt := range []struct {
+				method, suffix string
+				payload        map[string]any
+			}{
+				{http.MethodPatch, "", map[string]any{"fish_age": "wrong parent"}},
+				{http.MethodPost, "/measurements", map[string]any{"indicator_id": indicatorID, "numeric_value": 1}},
+				{http.MethodPost, "/parasitology", map[string]any{"parasite_id": parasiteID}},
+			} {
+				status, _, body = researcher.request(t, attempt.method, path+attempt.suffix, attempt.payload)
+				if status != http.StatusNotFound {
+					t.Fatalf("mismatched parent or oversized sample %s: status=%d body=%s", path+attempt.suffix, status, body)
+				}
+			}
+		}
+
 		status, _, body = researcher.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/samples/%d/measurements", cardID, sampleID), map[string]any{"indicator_id": indicatorID, "value_qualifier": "exact", "numeric_value": 4.25, "raw_display_value": "4.25"})
 		if status != http.StatusCreated {
 			t.Fatalf("create measurement status=%d body=%s", status, body)
@@ -112,6 +129,10 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 		samples := aiObjects(t, decodeObject(t, body), "samples")
 		measurements := aiObjects(t, samples[0], "measurements")
 		indicators := aiObjects(t, dictionaries, "indicators")
+		findings := aiObjects(t, samples[0], "parasitology_findings")
+		if samples[0]["fish_age"] != "adult" || len(findings) != 1 {
+			t.Fatalf("rejected sample mutations changed data: %s", body)
+		}
 		if len(measurements) != 1 || measurements[0]["indicator"] != indicators[0]["name"] {
 			t.Fatalf("measurement indicator missing: %s", body)
 		}
