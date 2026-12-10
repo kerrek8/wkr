@@ -32,7 +32,6 @@
 | `frontend/src`, `frontend/package.json` | React, TypeScript, Vite и Bun; версии и команды берутся из манифеста. |
 | `ai/app/api`, `ai/app/domain`, `ai/app/pipelines`, `ai/app/providers` | Внутренний FastAPI, контракты, обработка документов и адаптеры локальных моделей и внешнего LLM. |
 | `Taskfile.yml`, `backend/internal/integration`, `ai/tests` | Локальные команды и проверки. |
-| `docs/FIELD_MAP.md` | Справочный черновик сопоставления предметных полей; не является активным планом реализации. |
 | `docs/ROADMAP_ACCEPTANCE.md` | Отмечаемый чек-лист стендовой приёмки вех 0 и 2 с полями для результатов и комментариев. |
 | `docs/user/` | Локальные исходные протоколы и формы Приложения А для сверки полей, профилей и шаблонов; каталог не поставляется с репозиторием. |
 
@@ -71,97 +70,3 @@ VNIRO_TEST_DATABASE_URL='<URL отдельной тестовой PostgreSQL с 
 
 Интеграционным тестам нужна БД с правом создавать тестовые схемы; они используют `DATABASE_URL` как запасной вариант, поэтому не запускайте их с рабочей БД. Самостоятельный `bun run dev` запускает Vite, но текущая конфигурация не проксирует `/api/`; для полного сценария используйте Compose.
 
-## Развёртывание на VPS
-
-Нужны Linux, Docker Compose, host Nginx, DNS и TLS-сертификат. Запускайте первичную настройку с закрытым внешним доступом. Создайте `.env` из `.env.example`, ограничьте права доступа (`chmod 600 .env`), задайте сильный пароль PostgreSQL и согласованный `DATABASE_URL`, выставьте `COOKIE_SECURE=true` и задайте `BOOTSTRAP_ADMIN_PASSWORD` длиной 12–72 байта. Не коммитьте `.env`, ключ LLM и сертификаты. Для чистой установки выполните `docker compose up --build -d`: Compose автоматически создаст `admin` после миграций, если таблица пользователей пуста. На существующей БД bootstrap ничего не меняет и завершается успешно.
-
-Оставьте `BOOTSTRAP_ADMIN_PASSWORD` в `.env` для повторных запусков; он используется только одноразовым bootstrap-контейнером, а не API. Для ручной проверки подразделений:
-
-```bash
-docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, name FROM departments"'
-```
-
-Для существующей БД сначала выполните процедуру обновления ниже.
-
-Пример HTTPS-сайта для стандартных портов Compose. Замените домен и пути сертификата; при другом `API_PORT` или `FRONTEND_PORT` измените адреса прокси. Направляйте `/api/` напрямую на API.
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name vniro.example.org;
-    ssl_certificate /etc/letsencrypt/live/vniro.example.org/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/vniro.example.org/privkey.pem;
-
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-
-    location /api/ {
-        client_max_body_size 64m;
-        proxy_read_timeout 130s;
-        proxy_pass http://127.0.0.1:8081;
-    }
-
-    location = /healthz { proxy_pass http://127.0.0.1:8081; }
-    location = /readyz { proxy_pass http://127.0.0.1:8081; }
-    location / { proxy_pass http://127.0.0.1:8082; }
-}
-```
-
-`64m` соответствует пределу тела пакетного запроса API и прокси SPA; multipart-обрамление входит в этот объём. `POST /api/v1/admin/backup` выполняется синхронно и может работать до 10 минут; при меньшем таймауте прокси используйте серверную процедуру ниже.
-
-```bash
-sudo nginx -t
-sudo systemctl reload nginx
-curl -fsS https://vniro.example.org/healthz
-curl -fsS https://vniro.example.org/readyz
-```
-
-## Резервное копирование, миграции и восстановление
-
-`POST /api/v1/admin/backup` вручную запускает `pg_dump` и записывает файл в volume `backups`. Compose также создаёт не более одной ежедневной копии в сутки и ротирует хранилище до семи последних файлов. Локальный volume не заменяет внешнее хранение: проверенные копии и конфигурацию окружения храните отдельно; восстановление и откат выполняются по процедуре ниже.
-
-До обновления остановите приложение и других писателей (`docker compose stop frontend api`), не останавливая PostgreSQL. Пример создания копии и проверки восстановлением в отдельном контейнере без сетевого доступа (имя контейнера должно быть свободно):
-
-```bash
-umask 077
-backup_dir=$(mktemp -d)
-docker compose run --rm --no-deps -T --entrypoint /bin/sh api \
-  -c 'exec pg_dump "$DATABASE_URL" --format=custom' > "$backup_dir/pre-upgrade.dump"
-docker run -d --name vniro-restore-check --network none \
-  -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:pg16
-docker exec vniro-restore-check pg_isready -h 127.0.0.1 -U postgres
-```
-
-Повторите `pg_isready` после старта контейнера, если сервер ещё не принимает подключения. Затем восстановите копию:
-
-```bash
-docker exec -i vniro-restore-check pg_restore --exit-on-error --single-transaction \
-  --no-owner --no-acl -U postgres -d postgres < "$backup_dir/pre-upgrade.dump"
-```
-
-Если дамп или восстановление завершились ошибкой, обновление не начинайте. Сверьте число записей, статусы, SHA-256 файлов, аудит и AI-метаданные с источником; `pg_restore --list` лишь читает оглавление. При аварийном откате восстановите рабочую копию в отдельный PostgreSQL вместе с нужными ролями и правами, проверьте её прежней версией приложения и только затем переключите окружение. Не удаляйте рабочий volume `postgres_data`.
-
-Compose запускает golang-migrate v4.18.2 с `backend/migrations/*.up.sql` по порядку. До первой рабочей установки исходные миграции могут изменяться; после выпуска их не меняют. У текущих версий нет `down`. Каждая миграция выполняется отдельной транзакцией. `public.schema_migrations` хранит текущую версию и флаг `dirty`, а не историю и контрольные суммы. Диагностика не печатает `DATABASE_URL`:
-
-```bash
-docker compose logs migrate
-docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\d public.schema_migrations"'
-docker compose run --rm --no-deps --entrypoint /bin/sh migrate \
-  -c 'exec migrate -path=/migrations -database="$DATABASE_URL" version'
-```
-
-**БД со старым initdb или старой таблицей истории.** Не запускайте обычный `up`, пока не доказали фактическую непрерывную версию `N`. Сверьте `pg_dump --schema-only` с отдельной БД, построенной из миграций соответствующего релиза до `N`; проверьте расширения, ограничения, индексы, функции и фактически применённый seed. Если прежняя история содержит `name`, `checksum`, `applied_at`, сохраните её и сверяйте SHA-256 с файлами именно того релиза. Наличие таблиц, демо-пользователя или `dirty`-версии не доказывает применение миграции. Неизвестную или частично инициализированную БД нужно восстановить из копии или согласовать вручную.
-
-Только после сверки, при остановленных записях, переименуйте прежнюю `public.schema_migrations`, если она есть, под свободным архивным именем. Укажите доказанный номер вместо `N`: `force` записывает номер, но не накатывает SQL и не проверяет данные.
-
-```bash
-docker compose exec postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER TABLE public.schema_migrations RENAME TO schema_migrations_legacy_archive"'
-docker compose run --rm --no-deps --entrypoint /bin/sh migrate \
-  -c 'exec migrate -path=/migrations -database="$DATABASE_URL" force N'
-docker compose run --rm --no-deps migrate
-```
-
-**Состояние `dirty` на golang-migrate.** Проверьте логи, SQL неудачной версии и фактическую схему. Текущий неудачный SQL-файл откатывается, предыдущие применённые файлы остаются. Только после устранения причины и проверки отсутствия частичных изменений используйте `force` на последнюю достоверную версию, не на ошибочную. Если она неизвестна, восстановите копию или согласуйте схему вручную. Миграция `0003` отказывается принимать векторы не размерности 384: такие данные переносятся отдельной переиндексацией, без обрезания или дополнения векторов.
-
-После успешной миграции проверьте версию и данные, выполните `docker compose up --build -d`, затем проверьте `/readyz`, вход, доступ к карточке и скачивание старого файла. При ошибках проверьте `docker compose logs api ai migrate`; во время работы отказ AI не должен мешать обычным операциям.
