@@ -3,6 +3,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, select, textarea { font: inherit; }
+:focus-visible { outline: 3px solid rgb(23 105 170 / 40%); outline-offset: 2px; }
 button, .button { border: 0; border-radius: var(--radius-control); background: var(--color-brand); color: white; cursor: pointer; padding: 10px 16px; text-decoration: none; }
 button:hover, .button:hover { background: var(--color-brand-hover); }
 button.secondary, .secondary { background: var(--color-brand-muted); color: var(--color-brand-text); }
