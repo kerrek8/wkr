@@ -23,7 +23,7 @@ $RECYCLE.BIN/
 *.user
 *.userosscache
 *.sln.docstates
-
+.env  
 # .NET / C# Build Artifacts
 bin/
 obj/
