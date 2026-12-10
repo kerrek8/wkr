@@ -22,11 +22,6 @@ import (
 	"github.com/vniro/web-mvp/backend/internal/store"
 )
 
-type aiSearchInput struct {
-	Query          string `json:"query"`
-	ResearchCardID int32  `json:"research_card_id"`
-	Limit          int32  `json:"limit"`
-}
 type aiSource struct {
 	ID                  string          `json:"id"`
 	Rank                int             `json:"rank"`
@@ -42,114 +37,6 @@ type aiSource struct {
 	Provenance          json.RawMessage `json:"provenance"`
 }
 
-func (s *server) parseAISearch(w http.ResponseWriter, r *http.Request) (aiSearchInput, bool) {
-	var input aiSearchInput
-	if decodeJSON(r, &input) != nil || len(input.Query) > 1000 || strings.TrimSpace(input.Query) == "" || input.ResearchCardID < 0 || input.Limit < 0 || input.Limit > 20 {
-		writeError(w, 400, "invalid_request", "Укажите query, research_card_id и limit от 1 до 20")
-		return input, false
-	}
-	input.Query = strings.TrimSpace(input.Query)
-	if input.Limit == 0 {
-		input.Limit = 5
-	}
-	if input.ResearchCardID > 0 && !s.cardVisible(r.Context(), int(input.ResearchCardID), userFromContext(r)) {
-		writeError(w, 404, "not_found", "Карточка не найдена")
-		return input, false
-	}
-	return input, true
-}
-func (s *server) retrieveAISources(r *http.Request, input aiSearchInput) ([]aiSource, error) {
-	embedding, err := s.aiJSON(r, "/v1/embeddings", map[string]any{"text": input.Query})
-	if err != nil {
-		return nil, err
-	}
-	if validationErr := validateAIResult(embedding, "embedding-v1"); validationErr != nil {
-		return nil, validationErr
-	}
-	if embedding["status"] != "succeeded" || embedding["model"] != s.embeddingModelName() {
-		return nil, invalidAI()
-	}
-	if embedding["dimensions"] != float64(384) {
-		return nil, &aiError{502, "embedding_dimension_mismatch"}
-	}
-	vector, err := vectorLiteral(embedding["embedding"])
-	if err != nil {
-		return nil, err
-	}
-	user := userFromContext(r)
-	rows, err := s.store.RetrieveVisibleEmbeddings(r.Context(), store.RetrieveVisibleEmbeddingsParams{QueryVector: vector, CardID: input.ResearchCardID, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1", ResultLimit: input.Limit})
-	if err != nil {
-		return nil, err
-	}
-	sources := make([]aiSource, 0, len(rows))
-	for i := range rows {
-		row := &rows[i]
-		if math.IsNaN(row.Distance) || math.IsInf(row.Distance, 0) || len(row.SourceText) > 16000 {
-			return nil, invalidAI()
-		}
-		sources = append(sources, aiSource{ID: row.SourceID, Rank: len(sources) + 1, Distance: row.Distance, ResearchCardID: row.ResearchCardID, AttachmentID: row.AttachmentID.Int64, GeneratedDocumentID: row.GeneratedDocumentID.Int64, ChunkNumber: row.ChunkNumber, Text: row.SourceText, ContentHash: row.ContentHash, Model: row.ModelName, PipelineVersion: row.PipelineVersion, Provenance: row.Provenance})
-	}
-	return sources, nil
-}
-func (s *server) aiRetrieval(w http.ResponseWriter, r *http.Request) {
-	input, ok := s.parseAISearch(w, r)
-	if !ok {
-		return
-	}
-	run, err := s.beginAI(r, "embedding", "retrieval-v1", s.embeddingModelName(), map[string]any{"query_length": len(input.Query), "research_card_id": input.ResearchCardID, "limit": input.Limit})
-	if err != nil {
-		writeError(w, 500, "ai_persistence_error", "Не удалось зарегистрировать AI-запрос")
-		return
-	}
-	sources, err := s.retrieveAISources(r, input)
-	if err != nil {
-		s.failAI(w, r, run, err)
-		return
-	}
-	warnings := []string{}
-	if len(sources) == 0 {
-		warnings = append(warnings, "no_verified_sources")
-	}
-	s.completeAI(w, r, run, map[string]any{"status": "succeeded", "pipeline_version": run.version, "model": run.model, "dimensions": 384, "sources": sources, "warnings": warnings})
-}
-func (s *server) aiRAGSearch(w http.ResponseWriter, r *http.Request) {
-	input, ok := s.parseAISearch(w, r)
-	if !ok {
-		return
-	}
-	run, err := s.beginAI(r, "rag", "rag-v2", s.llmModelName(), map[string]any{"query_length": len(input.Query), "research_card_id": input.ResearchCardID, "limit": input.Limit})
-	if err != nil {
-		writeError(w, 500, "ai_persistence_error", "Не удалось зарегистрировать AI-запрос")
-		return
-	}
-	sources, err := s.retrieveAISources(r, input)
-	if err != nil {
-		s.failAI(w, r, run, err)
-		return
-	}
-	if len(sources) == 0 {
-		s.completeAI(w, r, run, map[string]any{"status": "succeeded", "pipeline_version": run.version, "model": run.model, "answer": "", "sources": sources, "warnings": []string{"no_verified_sources"}})
-		return
-	}
-	result, err := s.aiJSON(r, "/v1/rag-search", map[string]any{"query": input.Query, "sources": ragInputSources(sources), "top_k": input.Limit})
-	if err == nil {
-		err = validateAIResult(result, run.version)
-	}
-	if err == nil {
-		err = constrainAISources(result, sources)
-	}
-	if err == nil {
-		answer, ok := result["answer"].(string)
-		if !ok || len(answer) > 100000 {
-			err = invalidAI()
-		}
-	}
-	if err != nil {
-		s.failAI(w, r, run, err)
-		return
-	}
-	s.completeAI(w, r, run, result)
-}
 func ragInputSources(sources []aiSource) []map[string]any {
 	result := make([]map[string]any, 0, len(sources))
 	for i := range sources {

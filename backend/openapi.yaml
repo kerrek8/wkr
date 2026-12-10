@@ -115,7 +115,7 @@ paths:
     get:
       security: [{ sessionCookie: [] }]
       summary: Реестр карточек
-      description: "q ищет по номеру, названию, заключению, примечаниям проб, водоёму, зоне, бассейну и видам рыб; структурированные фильтры применяются к реестру, сводке и выгрузке."
+      description: "q ищет по номеру, названию, заключению, примечаниям проб, водоёму, зоне, бассейну и видам рыб; структурированные фильтры применяются к реестру и сводке."
       parameters:
         - { $ref: '#/components/parameters/RegistryWaterBody' }
         - { $ref: '#/components/parameters/RegistryZone' }
@@ -317,30 +317,6 @@ paths:
   /research-cards/{cardID}/documents:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна }, '409': { description: Нет активного шаблона }, '500': { description: Ошибка формирования или сохранения документа } } }
-  /research-cards/export.csv:
-    get:
-      security: [{ sessionCookie: [] }]
-      summary: Выгрузить доступные карточки в CSV
-      description: "Поддерживает общие фильтры реестра; не более 10000 записей."
-      parameters:
-        - { $ref: '#/components/parameters/RegistryWaterBody' }
-        - { $ref: '#/components/parameters/RegistryZone' }
-        - { $ref: '#/components/parameters/RegistryFishSpecies' }
-        - { $ref: '#/components/parameters/RegistryDepartment' }
-        - { $ref: '#/components/parameters/RegistryExecutor' }
-      responses: { '200': { description: CSV }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } }
-  /research-cards/export.xlsx:
-    get:
-      security: [{ sessionCookie: [] }]
-      summary: Выгрузить доступные карточки в XLSX
-      description: "Поддерживает общие фильтры реестра; не более 10000 записей."
-      parameters:
-        - { $ref: '#/components/parameters/RegistryWaterBody' }
-        - { $ref: '#/components/parameters/RegistryZone' }
-        - { $ref: '#/components/parameters/RegistryFishSpecies' }
-        - { $ref: '#/components/parameters/RegistryDepartment' }
-        - { $ref: '#/components/parameters/RegistryExecutor' }
-      responses: { '200': { description: XLSX }, '400': { description: Некорректный фильтр }, '401': { description: Требуется авторизация }, '413': { description: Слишком много записей для выгрузки }, '500': { description: Ошибка экспорта } }
   /documents/{documentID}:
     parameters: [{ name: documentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Документ недоступен } } }

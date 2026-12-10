@@ -107,43 +107,6 @@ INSERT INTO fish_samples (research_card_id,fish_species_id,sanitary_status_id,fi
 -- name: InsertAudit :exec
 INSERT INTO audit_logs (actor_user_id,action,entity_name,entity_id,before_json,after_json,request_correlation_id) VALUES ($1,$2,$3,$4,$5,$6,$7);
 
--- name: ExportCards :many
-SELECT c.card_number,c.title,st.name AS status,rt.name AS research_type,wb.name AS water_body,c.updated_at
-FROM research_cards c JOIN card_statuses st ON st.id=c.status_id JOIN research_types rt ON rt.id=c.research_type_id JOIN water_bodies wb ON wb.id=c.water_body_id JOIN users owner ON owner.id=c.created_by
-WHERE (sqlc.arg('role')::text='admin' OR (sqlc.arg('role')::text='researcher' AND c.created_by=sqlc.arg('user_id')::int) OR (sqlc.arg('role')::text='lab_manager' AND owner.department_id=sqlc.arg('department_id')::int))
-  AND (sqlc.arg('status')::text='' OR st.code=sqlc.arg('status')::text)
-  AND (
-    sqlc.arg('search')::text=''
-    OR c.title ILIKE '%' || sqlc.arg('search')::text || '%'
-    OR c.conclusion ILIKE '%' || sqlc.arg('search')::text || '%'
-    OR c.card_number ILIKE '%' || sqlc.arg('search')::text || '%'
-    OR EXISTS (
-      SELECT 1 FROM water_bodies search_body
-      JOIN water_basins search_basin ON search_basin.id=search_body.basin_id
-      LEFT JOIN zones search_zone ON search_zone.id=search_body.zone_id
-      WHERE search_body.id=c.water_body_id
-        AND (search_body.name ILIKE '%' || sqlc.arg('search')::text || '%'
-          OR search_basin.name ILIKE '%' || sqlc.arg('search')::text || '%'
-          OR search_zone.name ILIKE '%' || sqlc.arg('search')::text || '%')
-    )
-    OR EXISTS (
-      SELECT 1 FROM fish_samples search_sample
-      JOIN fish_species search_species ON search_species.id=search_sample.fish_species_id
-      WHERE search_sample.research_card_id=c.id
-        AND (search_species.common_name ILIKE '%' || sqlc.arg('search')::text || '%'
-          OR search_species.latin_name ILIKE '%' || sqlc.arg('search')::text || '%'
-          OR search_species.code ILIKE '%' || sqlc.arg('search')::text || '%'
-          OR search_sample.note ILIKE '%' || sqlc.arg('search')::text || '%')
-    )
-  )
-  AND (sqlc.arg('water_body_id')::int = 0 OR c.water_body_id = sqlc.arg('water_body_id')::int)
-  AND (sqlc.arg('zone_id')::int = 0 OR EXISTS (SELECT 1 FROM water_bodies filter_body WHERE filter_body.id = c.water_body_id AND filter_body.zone_id = sqlc.arg('zone_id')::int))
-  AND (sqlc.arg('fish_species_id')::int = 0 OR EXISTS (SELECT 1 FROM fish_samples filter_sample WHERE filter_sample.research_card_id = c.id AND filter_sample.fish_species_id = sqlc.arg('fish_species_id')::int))
-  AND (sqlc.arg('filter_department_id')::int = 0 OR owner.department_id = sqlc.arg('filter_department_id')::int)
-  AND (sqlc.arg('executor_id')::int = 0 OR c.created_by = sqlc.arg('executor_id')::int)
-  AND (sqlc.arg('date_from')::text='' OR c.catch_date_start >= NULLIF(sqlc.arg('date_from')::text,'')::date)
-  AND (sqlc.arg('date_to')::text='' OR c.catch_date_start <= NULLIF(sqlc.arg('date_to')::text,'')::date)
-ORDER BY c.updated_at DESC LIMIT sqlc.arg('row_limit')::int;
 
 -- name: ListResearchTypes :many
 SELECT id, code, name FROM research_types WHERE is_active ORDER BY name;

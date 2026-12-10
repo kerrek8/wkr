@@ -175,7 +175,7 @@ func (s *server) adminReferenceTable(w http.ResponseWriter, r *http.Request) boo
 	}
 	return true
 }
-func referenceInput(r *http.Request, table referenceTable, creating bool) ([]string, []any, bool) {
+func referenceInput(r *http.Request, table referenceTable, creating bool) (fields []string, values []any, ok bool) {
 	var input map[string]json.RawMessage
 	if err := decodeJSON(r, &input); err != nil || input == nil {
 		return nil, nil, false
@@ -189,7 +189,7 @@ func referenceInput(r *http.Request, table referenceTable, creating bool) ([]str
 			return nil, nil, false
 		}
 	}
-	fields, values := make([]string, 0, len(input)), make([]any, 0, len(input))
+	fields, values = make([]string, 0, len(input)), make([]any, 0, len(input))
 	for _, field := range table.Fields {
 		raw, present := input[field.Name]
 		if !present {
@@ -206,7 +206,8 @@ func referenceInput(r *http.Request, table referenceTable, creating bool) ([]str
 			continue
 		}
 		var value any
-		if strings.HasPrefix(field.Type, "enum:") {
+		switch {
+		case strings.HasPrefix(field.Type, "enum:"):
 			var text string
 			if json.Unmarshal(raw, &text) != nil {
 				return nil, nil, false
@@ -221,13 +222,13 @@ func referenceInput(r *http.Request, table referenceTable, creating bool) ([]str
 				return nil, nil, false
 			}
 			value = text
-		} else if field.Type == "integer" {
+		case field.Type == "integer":
 			var n int32
 			if json.Unmarshal(raw, &n) != nil || n < 1 {
 				return nil, nil, false
 			}
 			value = n
-		} else {
+		default:
 			var text string
 			if json.Unmarshal(raw, &text) != nil || (field.Required && strings.TrimSpace(text) == "") {
 				return nil, nil, false

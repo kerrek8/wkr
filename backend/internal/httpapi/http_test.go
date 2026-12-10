@@ -70,6 +70,16 @@ func TestSessionMiddlewareReturnsUnauthorizedWithoutToken(t *testing.T) {
 	}
 }
 
+func TestSummaryRouteIsRegisteredAndProtected(t *testing.T) {
+	handler := NewHandler(nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/summaries", http.NoBody)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
 type authenticatedQueries struct{}
 
 func (authenticatedQueries) CreateSession(context.Context, store.CreateSessionParams) (int64, error) {

@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -684,61 +683,3 @@ func auditTx(ctx context.Context, q *store.Queries, actor int, action, entity, e
 	return q.InsertAudit(ctx, store.InsertAuditParams{ActorUserID: pgtype.Int4{Int32: int32Value(actor), Valid: true}, Action: action, EntityName: entity, EntityID: entityID, BeforeJson: beforeJSON, AfterJson: afterJSON, RequestCorrelationID: pgtype.Text{String: correlation, Valid: correlation != ""}})
 }
 
-const maxExportCards = 10000
-
-func (s *server) exportRows(w http.ResponseWriter, r *http.Request, user currentUser) ([]store.ExportCardsRow, store.ExportCardsParams, bool) {
-	filters := r.URL.Query()
-	ids, ok := parseRegistryFilters(w, r)
-	if !ok {
-		return nil, store.ExportCardsParams{}, false
-	}
-	params := store.ExportCardsParams{
-		Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID),
-		Status: strings.TrimSpace(filters.Get("status")), Search: strings.TrimSpace(filters.Get("q")),
-		DateFrom: strings.TrimSpace(filters.Get("date_from")), DateTo: strings.TrimSpace(filters.Get("date_to")),
-		WaterBodyID: ids.WaterBodyID, ZoneID: ids.ZoneID, FishSpeciesID: ids.FishSpeciesID,
-		FilterDepartmentID: ids.DepartmentID, ExecutorID: ids.ExecutorID, RowLimit: maxExportCards + 1,
-	}
-	rows, err := s.store.ExportCards(r.Context(), params)
-	if err != nil {
-		writeError(w, 500, "database_error", "Не удалось экспортировать данные")
-		return nil, params, false
-	}
-	if len(rows) > maxExportCards {
-		writeError(w, http.StatusRequestEntityTooLarge, "export_too_large", "Слишком много записей для выгрузки; уточните фильтры")
-		return nil, params, false
-	}
-	return rows, params, true
-}
-
-func (s *server) auditExport(r *http.Request, user currentUser, params store.ExportCardsParams, format string) {
-	if err := s.audit(r.Context(), user.ID, "export", "research_cards", format, map[string]any{"format": format, "filters": map[string]any{"q": params.Search, "status": params.Status, "date_from": params.DateFrom, "date_to": params.DateTo, "water_body_id": params.WaterBodyID, "zone_id": params.ZoneID, "fish_species_id": params.FishSpeciesID, "filter_department_id": params.FilterDepartmentID, "executor_id": params.ExecutorID}}); err != nil {
-		s.logger.Error("auditing card export", "error", err)
-	}
-}
-func (s *server) exportCardsCSV(w http.ResponseWriter, r *http.Request) {
-	user := userFromContext(r)
-	rows, params, ok := s.exportRows(w, r, user)
-	if !ok {
-		return
-	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", "attachment; filename=research-cards.csv")
-	if _, err := w.Write([]byte("\xEF\xBB\xBF")); err != nil {
-		return
-	}
-	writer := csv.NewWriter(w)
-	if err := writer.Write([]string{"Номер", "Название", "Статус", "Тип", "Водоём", "Изменено"}); err != nil {
-		return
-	}
-	for _, row := range rows {
-		if err := writer.Write([]string{row.CardNumber, row.Title, row.Status, row.ResearchType, row.WaterBody, row.UpdatedAt.Time.Format(time.RFC3339)}); err != nil {
-			return
-		}
-	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return
-	}
-	s.auditExport(r, user, params, "csv")
-}

@@ -153,30 +153,16 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 		}
 	})
 
-	t.Run("summaries export audit and AI unavailable", func(t *testing.T) {
+	t.Run("summaries, removed exports, and AI unavailable", func(t *testing.T) {
 		status, _, body = researcher.request(t, http.MethodGet, "/api/v1/summaries", nil)
 		if status != http.StatusOK || !strings.Contains(string(body), "cards_by_status") {
 			t.Fatalf("summaries status=%d body=%s", status, body)
 		}
-		var headers http.Header
-		status, headers, body = researcher.request(t, http.MethodGet, "/api/v1/research-cards/export.csv", nil)
-		if status != http.StatusOK || !strings.HasPrefix(headers.Get("Content-Type"), "text/csv") || !strings.Contains(string(body), title) {
-			t.Fatalf("CSV export status=%d content-type=%q body=%s", status, headers.Get("Content-Type"), body)
-		}
-		status, _, body = researcher.request(t, http.MethodGet, "/api/v1/research-cards/export.csv?q=absent-value", nil)
-		if status != http.StatusOK || strings.Contains(string(body), title) {
-			t.Fatalf("filtered CSV status=%d body=%s", status, body)
-		}
-		for _, filter := range []string{"status=approved", "date_from=2020-01-01", "date_to=2030-01-01"} {
-			status, _, body = researcher.request(t, http.MethodGet, "/api/v1/research-cards/export.csv?"+filter, nil)
-			if status != http.StatusOK || strings.Contains(string(body), title) {
-				t.Fatalf("CSV filter %s: status=%d body=%s", filter, status, body)
+		for _, path := range []string{"/api/v1/research-cards/export.csv", "/api/v1/research-cards/export.xlsx"} {
+			status, _, body = researcher.request(t, http.MethodGet, path, nil)
+			if status != http.StatusNotFound {
+				t.Fatalf("removed export route %s status=%d body=%s", path, status, body)
 			}
-		}
-		admin := loginAIClient(t, server.URL, "admin", "ChangeMe123!")
-		status, _, body = admin.request(t, http.MethodGet, "/api/v1/research-cards/export.csv?q="+url.QueryEscape(title)+"&status=draft", nil)
-		if status != http.StatusOK || !strings.Contains(string(body), title) {
-			t.Fatalf("admin CSV status=%d body=%s", status, body)
 		}
 		status, _, body = researcher.request(t, http.MethodPost, "/api/v1/ai/conclusion-draft", map[string]any{"research_card_id": cardID})
 		if status != http.StatusServiceUnavailable || !strings.Contains(string(body), "ai_unavailable") {
