@@ -13,4 +13,11 @@
   --radius-control: 8px;
   --radius-panel: 14px;
   --shadow-panel: 0 12px 40px rgb(26 52 77 / 8%);
+  --font-size-body: 1rem;
+  --line-height-body: 1.45;
+  --font-size-page-title: 1.75rem;
+  --line-height-page-title: 1.2;
+  --font-size-label: .9rem;
+  --font-size-meta: .8rem;
+  --font-weight-label: 600;
 }
