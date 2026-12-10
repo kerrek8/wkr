@@ -33,7 +33,12 @@ function readRegistrySavedFilters(userID: number): SavedRegistryFilter[] {
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = init?.body instanceof FormData ? { ...(init?.headers || {}) } : { 'Content-Type': 'application/json', ...(init?.headers || {}) };
-  const response = await fetch(`/api/v1${url}`, { credentials: 'include', ...init, headers });
+  let response: Response;
+  try { response = await fetch(`/api/v1${url}`, { credentials: 'include', ...init, headers }); }
+  catch (error) {
+    if (error instanceof TypeError) throw new Error('Не удалось связаться с сервером. Проверьте подключение и повторите попытку.');
+    throw error;
+  }
   if (!response.ok) { const error = await response.json().catch(() => ({ message: 'Ошибка сети' })); throw new Error(error.code === 'unsupported_text_source' ? 'Из файла не удалось извлечь текст для обработки' : error.message || error.error?.message || error.detail || 'Ошибка запроса'); }
   return response.status === 204 ? (undefined as T) : response.json();
 }
