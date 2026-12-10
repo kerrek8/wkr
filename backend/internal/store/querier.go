@@ -43,7 +43,6 @@ type Querier interface {
 	DeleteAttachmentEmbeddings(ctx context.Context, attachmentID int64) error
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteUserSessions(ctx context.Context, userID int32) error
-	ExportCards(ctx context.Context, arg ExportCardsParams) ([]ExportCardsRow, error)
 	FailAIRequest(ctx context.Context, arg FailAIRequestParams) error
 	FindFishSpecies(ctx context.Context, lower string) (int32, error)
 	FinishImportBatch(ctx context.Context, arg FinishImportBatchParams) error

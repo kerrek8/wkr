@@ -682,4 +682,3 @@ func auditTx(ctx context.Context, q *store.Queries, actor int, action, entity, e
 	}
 	return q.InsertAudit(ctx, store.InsertAuditParams{ActorUserID: pgtype.Int4{Int32: int32Value(actor), Valid: true}, Action: action, EntityName: entity, EntityID: entityID, BeforeJson: beforeJSON, AfterJson: afterJSON, RequestCorrelationID: pgtype.Text{String: correlation, Valid: correlation != ""}})
 }
-

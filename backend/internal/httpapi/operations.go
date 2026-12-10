@@ -1,25 +1,25 @@
 package httpapi
 
 import (
-"archive/zip"
-"bytes"
-"context"
-"crypto/sha256"
-"encoding/hex"
-"encoding/json"
-"encoding/xml"
-"errors"
-"fmt"
-"io"
-"log/slog"
-"net/http"
-"os"
-"os/exec"
-"path/filepath"
-"sort"
-"strconv"
-"strings"
-"time"
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -947,7 +947,6 @@ func (s *server) auditDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"before": json.RawMessage(row.BeforeJson), "after": json.RawMessage(row.AfterJson)})
 }
-
 
 func (s *server) listBackups(w http.ResponseWriter, r *http.Request) {
 	if !s.hasRole(r, "admin") {
