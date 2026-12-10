@@ -1,0 +1,16 @@
+:root {
+  --color-text: #17212b;
+  --color-surface: #fff;
+  --color-canvas: #f5f7fa;
+  --color-brand: #1769aa;
+  --color-brand-hover: #125487;
+  --color-brand-muted: #e7eef5;
+  --color-brand-text: #193449;
+  --color-text-secondary: #526579;
+  --color-text-muted: #63778a;
+  --color-border: #dfe7ef;
+  --color-border-subtle: #e6edf3;
+  --radius-control: 8px;
+  --radius-panel: 14px;
+  --shadow-panel: 0 12px 40px rgb(26 52 77 / 8%);
+}
