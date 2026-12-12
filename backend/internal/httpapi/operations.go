@@ -33,6 +33,7 @@ const docxContentType = "application/vnd.openxmlformats-officedocument.wordproce
 const (
 	maxImportFiles          = 10
 	maxImportBodySize int64 = 64 * 1024 * 1024
+	maxImportTitleRunes       = 300
 )
 
 func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {

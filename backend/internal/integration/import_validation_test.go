@@ -117,6 +117,16 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 	}
 }
 
+func TestDirectImportCreatesCardFromLongDOCX(t *testing.T) {
+	h := newIntegrationHarness(t)
+	server := httptest.NewServer(integrationHandler(h.pool))
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
+
 	var doc bytes.Buffer
 	docWriter := zip.NewWriter(&doc)
 	part, err := docWriter.Create("word/document.xml")
