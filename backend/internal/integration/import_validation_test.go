@@ -116,6 +116,136 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		t.Fatalf("partial writes: %d cards, %d samples", cards, samples)
 	}
 }
+func TestDirectImportCreatesUnknownReferences(t *testing.T) {
+	h := newIntegrationHarness(t)
+	server := httptest.NewServer(integrationHandler(h.pool))
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
+
+	var doc bytes.Buffer
+	docWriter := zip.NewWriter(&doc)
+	part, err := docWriter.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Card title</w:t></w:r></w:p><w:p><w:r><w:t>Research type: Imported research</w:t></w:r></w:p><w:p><w:r><w:t>Water body: Unlisted lake</w:t></w:r></w:p><w:p><w:r><w:t>Fish species: Unlisted fish</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: 2</w:t></w:r></w:p></w:body></w:document>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = docWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	importDocument := func(name, mode string) map[string]any {
+		t.Helper()
+		var batch bytes.Buffer
+		writer := multipart.NewWriter(&batch)
+		if err := writer.WriteField("mode", mode); err != nil {
+			t.Fatal(err)
+		}
+		file, err := writer.CreateFormFile("files", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write(doc.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		resp, err := client.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("close import response: %v", closeErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("import: %d %s", resp.StatusCode, body)
+		}
+		return decodeObject(t, body)
+	}
+
+	preview := importDocument("unknown-references-preview.docx", "validate_only")
+	if preview["validated"] != float64(1) || preview["created"] != float64(0) || preview["error"] != float64(0) {
+		t.Fatalf("validation-only summary: %s", mustJSON(preview))
+	}
+	var previewReferences int
+	if err := h.pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM fish_species WHERE common_name = 'Unlisted fish') + (SELECT count(*) FROM research_types WHERE name = 'Imported research') + (SELECT count(*) FROM water_bodies WHERE name = 'Unlisted lake')`).Scan(&previewReferences); err != nil {
+		t.Fatal(err)
+	}
+	if previewReferences != 0 {
+		t.Fatalf("validate-only created %d references", previewReferences)
+	}
+	for _, name := range []string{"unknown-references-1.docx", "unknown-references-2.docx"} {
+		result := importDocument(name, "direct_write")
+		if result["created"] != float64(1) || result["error"] != float64(0) {
+			t.Fatalf("import summary: %s", mustJSON(result))
+		}
+	}
+
+	var fishID, researchTypeID, waterBodyID int32
+	var fishActive, researchTypeActive, waterBodyActive bool
+	var fishGroup, basinCode, district string
+	if err := h.pool.QueryRow(context.Background(), `SELECT id, is_active, ecological_group FROM fish_species WHERE common_name = 'Unlisted fish'`).Scan(&fishID, &fishActive, &fishGroup); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(context.Background(), `SELECT id, is_active FROM research_types WHERE name = 'Imported research'`).Scan(&researchTypeID, &researchTypeActive); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(context.Background(), `SELECT wb.id, wb.is_active, wb.district, b.code FROM water_bodies wb JOIN water_basins b ON b.id = wb.basin_id WHERE wb.name = 'Unlisted lake'`).Scan(&waterBodyID, &waterBodyActive, &district, &basinCode); err != nil {
+		t.Fatal(err)
+	}
+	if fishActive || fishGroup != "Не определена" || researchTypeActive || waterBodyActive || district != "Не указан" || basinCode != "import-unassigned" {
+		t.Fatalf("unexpected imported references: fish active=%v group=%q; research type active=%v; water body active=%v district=%q basin=%q", fishActive, fishGroup, researchTypeActive, waterBodyActive, district, basinCode)
+	}
+
+	var cardCount, sampleCount int
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM research_cards WHERE research_type_id = $1 AND water_body_id = $2`, researchTypeID, waterBodyID).Scan(&cardCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM fish_samples WHERE fish_species_id = $1`, fishID).Scan(&sampleCount); err != nil {
+		t.Fatal(err)
+	}
+	if cardCount != 2 || sampleCount != 2 {
+		t.Fatalf("imported cards/samples do not reference the created entries: %d cards, %d samples", cardCount, sampleCount)
+	}
+	var fishReferences, typeReferences, bodyReferences int
+	for query, destination := range map[string]*int{
+		`SELECT count(*) FROM fish_species WHERE common_name = 'Unlisted fish'`:                                                                        &fishReferences,
+		`SELECT count(*) FROM research_types WHERE name = 'Imported research'`:                                                                         &typeReferences,
+		`SELECT count(*) FROM water_bodies WHERE basin_id = (SELECT id FROM water_basins WHERE code = 'import-unassigned') AND name = 'Unlisted lake'`: &bodyReferences,
+	} {
+		if err := h.pool.QueryRow(context.Background(), query).Scan(destination); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fishReferences != 1 || typeReferences != 1 || bodyReferences != 1 {
+		t.Fatalf("repeat import created duplicate references: fish=%d research types=%d water bodies=%d", fishReferences, typeReferences, bodyReferences)
+	}
+}
+func TestDirectImportCreatesCardFromLongDOCX(t *testing.T) {
+	h := newIntegrationHarness(t)
+	server := httptest.NewServer(integrationHandler(h.pool))
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
 
 func TestDirectImportCreatesCardFromLongDOCX(t *testing.T) {
 	h := newIntegrationHarness(t)
@@ -188,6 +318,7 @@ func TestDirectImportCreatesCardFromLongDOCX(t *testing.T) {
 		t.Fatalf("imported title has %d runes, want 300", len([]rune(title)))
 	}
 }
+
 
 func TestImportReportsRejectedFiles(t *testing.T) {
 	h := newIntegrationHarness(t)
