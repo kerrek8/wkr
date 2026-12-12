@@ -82,7 +82,7 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 				r.Get("/", s.listCards)
 				r.Post("/", s.createCard)
 				r.Post("/duplicate-check", s.findPossibleCardDuplicates)
-				r.Route("/{cardID}", func(r chi.Router) {
+				r.Route("/{cardID:[0-9]+}", func(r chi.Router) {
 					r.Get("/", s.getCard)
 					r.Patch("/", s.updateCard)
 					r.Post("/submit", s.submitCard)
