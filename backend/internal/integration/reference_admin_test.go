@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestAuthenticatedUsersCanEditReferencesButCannotManageActivation(t *testing.T) {
+func TestAuthenticatedUsersCanCreateAndEditReferencesButCannotManageActivation(t *testing.T) {
 	h := newIntegrationHarness(t)
 	server := httptest.NewServer(integrationHandler(h.pool))
 	defer server.Close()
@@ -16,6 +16,10 @@ func TestAuthenticatedUsersCanEditReferencesButCannotManageActivation(t *testing
 	status, _, body := unauthenticated.request(t, http.MethodGet, "/api/v1/admin/references", nil)
 	if status != http.StatusUnauthorized {
 		t.Fatalf("list references without authentication: %d %s", status, body)
+	}
+	status, _, body = unauthenticated.request(t, http.MethodPost, "/api/v1/admin/references/fish_species", map[string]string{"code": "anonymous-created", "common_name": "Anonymous fish", "ecological_group": "Не определена"})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("create reference without authentication: %d %s", status, body)
 	}
 	client := newAPIClient(t, server.URL)
 	status, _, body = client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "researcher", "password": "Researcher123!"})
@@ -50,8 +54,15 @@ func TestAuthenticatedUsersCanEditReferencesButCannotManageActivation(t *testing
 	}
 
 	status, _, body = client.request(t, http.MethodPost, "/api/v1/admin/references/fish_species", map[string]string{"code": "researcher-created", "common_name": "Researcher-created fish", "ecological_group": "Не определена"})
-	if status != http.StatusForbidden {
+	if status != http.StatusCreated {
 		t.Fatalf("create reference as researcher: %d %s", status, body)
+	}
+	var createdName string
+	if err := h.pool.QueryRow(context.Background(), `SELECT common_name FROM fish_species WHERE code = 'researcher-created'`).Scan(&createdName); err != nil {
+		t.Fatal(err)
+	}
+	if createdName != "Researcher-created fish" {
+		t.Fatalf("created reference name = %q", createdName)
 	}
 	status, _, body = client.request(t, http.MethodPost, path+"/deactivate", map[string]string{})
 	if status != http.StatusForbidden {

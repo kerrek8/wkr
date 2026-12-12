@@ -75,10 +75,6 @@ func (s *server) listAdminReferences(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 func (s *server) createAdminReference(w http.ResponseWriter, r *http.Request) {
-	if !s.hasRole(r, "admin") {
-		writeError(w, 403, "forbidden", "Требуется роль администратора")
-		return
-	}
 	if !s.adminReferenceTable(w, r) {
 		return
 	}
