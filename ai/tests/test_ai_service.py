@@ -1,5 +1,6 @@
 import json
 import urllib.error
+import uuid
 
 import pytest
 from fastapi import HTTPException
@@ -21,15 +22,65 @@ def test_health_and_readiness():
 
 
 def test_provider_not_configured(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("GIGACHAT_AUTH_KEY", raising=False)
     with pytest.raises(HTTPException) as raised:
         provider.provider_completion("hello")
     assert raised.value.status_code == 503
     assert raised.value.detail["code"] == "provider_not_configured"
 
+def test_gigachat_oauth_and_cached_token(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gigachat")
+    monkeypatch.setenv("LLM_BASE_URL", "")
+    monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.setenv("GIGACHAT_AUTH_KEY", "already-base64-authorization-key")
+    monkeypatch.setenv("GIGACHAT_OAUTH_URL", "https://oauth.example/token")
+    monkeypatch.setenv("GIGACHAT_API_URL", "https://api.example")
+    monkeypatch.setenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
+    monkeypatch.setenv("LLM_MODEL", "GigaChat-2-Lite")
+    responses = [
+        {"access_token": "short-lived-token", "expires_at": 4102444800000},
+        {"choices": [{"message": {"content": "first"}}]},
+        {"choices": [{"message": {"content": "second"}}]},
+    ]
+    requests = []
+
+    class Response:
+        def __init__(self, value):
+            self.value = value
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return json.dumps(self.value).encode()
+
+    def fake_urlopen(request, timeout):
+        requests.append(request)
+        return Response(responses.pop(0))
+
+    monkeypatch.setattr(provider.urllib.request, "urlopen", fake_urlopen)
+    assert provider.provider_completion("hello") == "first"
+    assert provider.provider_completion("again") == "second"
+    assert len(requests) == 3
+    oauth_request, first_chat, second_chat = requests
+    assert oauth_request.full_url == "https://oauth.example/token"
+    assert oauth_request.get_header("Authorization") == "Basic already-base64-authorization-key"
+    assert oauth_request.get_header("Content-type") == "application/x-www-form-urlencoded"
+    assert b"scope=GIGACHAT_API_PERS" in oauth_request.data
+    assert uuid.UUID(oauth_request.get_header("Rquid")).version == 4
+    assert first_chat.full_url == "https://api.example/api/v1/chat/completions"
+    assert first_chat.get_header("Authorization") == "Bearer short-lived-token"
+    assert json.loads(first_chat.data)["model"] == "GigaChat-2-Lite"
+    assert second_chat.get_header("Authorization") == "Bearer short-lived-token"
 
 def test_provider_unavailable_timeout_and_invalid_json(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("LLM_BASE_URL", "https://llm.example")
     monkeypatch.setenv("LLM_API_KEY", "secret")
 
@@ -64,6 +115,7 @@ def test_provider_unavailable_timeout_and_invalid_json(monkeypatch):
 
 
 def test_provider_rejects_oversized_response(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("LLM_BASE_URL", "https://llm.example")
     monkeypatch.setenv("LLM_API_KEY", "secret")
 
@@ -141,6 +193,7 @@ def test_embedding_endpoint_rejects_bad_local_model(monkeypatch):
 
 
 def test_provider_sanitizes_http_errors_and_non_object_json(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("LLM_BASE_URL", "https://llm.example")
     monkeypatch.setenv("LLM_API_KEY", "secret")
 
