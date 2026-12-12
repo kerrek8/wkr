@@ -51,12 +51,12 @@ func TestRenderDocxReplacesKnownAndPreservesUnknown(t *testing.T) {
 }
 
 func TestImportDocumentDataUsesLabelledFields(t *testing.T) {
-	input := testDocx(t, `<w:document><w:body><w:p><w:r><w:t>Card title</w:t></w:r></w:p><w:p><w:r><w:t>Card number: C-42</w:t></w:r></w:p><w:p><w:r><w:t>Fish age: 2</w:t></w:r></w:p></w:body></w:document>`)
+	input := testDocx(t, `<w:document><w:body><w:p><w:r><w:t>Card title</w:t></w:r></w:p><w:p><w:r><w:t>Card number: C-42</w:t></w:r></w:p><w:p><w:r><w:t>Research type: Field survey</w:t></w:r></w:p><w:p><w:r><w:t>Water body: Lake One</w:t></w:r></w:p><w:p><w:r><w:t>Fish age: 2</w:t></w:r></w:p></w:body></w:document>`)
 	data, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data["title"] != "Card title Card number: C-42 Fish age: 2" || data["card_number"] != "C-42" || data["sample.fish_age"] != "2" {
+	if data["title"] != "Card title Card number: C-42 Research type: Field survey Water body: Lake One Fish age: 2" || data["card_number"] != "C-42" || data["research_type"] != "Field survey" || data["water_body"] != "Lake One" || data["sample.fish_age"] != "2" {
 		t.Fatalf("imported data = %#v", data)
 	}
 }

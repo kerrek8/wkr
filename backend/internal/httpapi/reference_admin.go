@@ -46,10 +46,6 @@ var referenceSQLTables = map[string]string{
 }
 
 func (s *server) adminReferences(w http.ResponseWriter, r *http.Request) {
-	if !s.hasRole(r, "admin") {
-		writeError(w, 403, "forbidden", "Требуется роль администратора")
-		return
-	}
 	writeJSON(w, 200, map[string]any{"tables": referenceTables})
 }
 func (s *server) listAdminReferences(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +75,10 @@ func (s *server) listAdminReferences(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items})
 }
 func (s *server) createAdminReference(w http.ResponseWriter, r *http.Request) {
+	if !s.hasRole(r, "admin") {
+		writeError(w, 403, "forbidden", "Требуется роль администратора")
+		return
+	}
 	if !s.adminReferenceTable(w, r) {
 		return
 	}
@@ -119,6 +119,12 @@ func (s *server) updateAdminReference(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_reference", "Некорректные поля справочника")
 		return
 	}
+	for _, field := range fields {
+		if field == "is_active" && !s.hasRole(r, "admin") {
+			writeError(w, 403, "forbidden", "Требуется роль администратора")
+			return
+		}
+	}
 	sets := make([]string, len(fields))
 	for i, field := range fields {
 		sets[i] = field + " = $" + strconv.Itoa(i+1)
@@ -140,6 +146,10 @@ func (s *server) updateAdminReference(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"status": "updated"})
 }
 func (s *server) deactivateAdminReference(w http.ResponseWriter, r *http.Request) {
+	if !s.hasRole(r, "admin") {
+		writeError(w, 403, "forbidden", "Требуется роль администратора")
+		return
+	}
 	if !s.adminReferenceTable(w, r) {
 		return
 	}
@@ -165,10 +175,6 @@ func (s *server) deactivateAdminReference(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, map[string]string{"status": "deactivated"})
 }
 func (s *server) adminReferenceTable(w http.ResponseWriter, r *http.Request) bool {
-	if !s.hasRole(r, "admin") {
-		writeError(w, 403, "forbidden", "Требуется роль администратора")
-		return false
-	}
 	if _, ok := referenceSQLTables[chi.URLParam(r, "table")]; !ok {
 		writeError(w, 404, "not_found", "Справочник не найден")
 		return false
@@ -180,9 +186,12 @@ func referenceInput(r *http.Request, table referenceTable, creating bool) (field
 	if err := decodeJSON(r, &input); err != nil || input == nil {
 		return nil, nil, false
 	}
-	allowed := make(map[string]referenceField, len(table.Fields))
+	allowed := make(map[string]referenceField, len(table.Fields)+1)
 	for _, field := range table.Fields {
 		allowed[field.Name] = field
+	}
+	if !creating {
+		allowed["is_active"] = referenceField{Name: "is_active", Type: "boolean"}
 	}
 	for name := range input {
 		if _, ok := allowed[name]; !ok {
@@ -236,6 +245,13 @@ func referenceInput(r *http.Request, table referenceTable, creating bool) (field
 			value = text
 		}
 		fields, values = append(fields, field.Name), append(values, value)
+	}
+	if raw, present := input["is_active"]; present {
+		var active bool
+		if creating || string(raw) == "null" || json.Unmarshal(raw, &active) != nil {
+			return nil, nil, false
+		}
+		fields, values = append(fields, "is_active"), append(values, active)
 	}
 	return fields, values, true
 }

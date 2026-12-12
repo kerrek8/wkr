@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -79,7 +80,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		t.Fatalf("import: %d %s", resp.StatusCode, body)
 	}
 	result := decodeObject(t, body)
-	if result["created"] != float64(1) || result["error"] != float64(4) {
+	if result["created"] != float64(2) || result["error"] != float64(3) {
 		t.Fatalf("summary: %s", body)
 	}
 	status, _, body = client.request(t, http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", responseID(t, body)), nil)
@@ -92,9 +93,9 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 	}
 	for _, file := range files {
 		switch {
-		case file["file_name"] == "valid.docx":
+		case file["file_name"] == "unknown.docx" || file["file_name"] == "valid.docx":
 			if file["status"] != "created" {
-				t.Fatalf("valid file: %s", mustJSON(file))
+				t.Fatalf("created file: %s", mustJSON(file))
 			}
 		case file["status"] != "error" || len(aiObjects(t, file, "errors")) != 1:
 			t.Fatalf("invalid file: %s", mustJSON(file))
@@ -111,8 +112,70 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM fish_samples`).Scan(&samples); err != nil {
 		t.Fatal(err)
 	}
-	if cards != 1 || samples != 1 {
+	if cards != 2 || samples != 2 {
 		t.Fatalf("partial writes: %d cards, %d samples", cards, samples)
+	}
+}
+
+	var doc bytes.Buffer
+	docWriter := zip.NewWriter(&doc)
+	part, err := docWriter.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	longTitle := strings.Repeat("ё", 301)
+	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>`+longTitle+`</w:t></w:r></w:p></w:body></w:document>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = docWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var batch bytes.Buffer
+	writer := multipart.NewWriter(&batch)
+	if err = writer.WriteField("mode", "direct_write"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := writer.CreateFormFile("files", "long-title.docx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write(doc.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := client.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		t.Errorf("close import response: %v", closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("import: %d %s", resp.StatusCode, body)
+	}
+	result := decodeObject(t, body)
+	if result["created"] != float64(1) || result["error"] != float64(0) {
+		t.Fatalf("summary: %s", body)
+	}
+	var title string
+	if err := h.pool.QueryRow(context.Background(), `SELECT title FROM research_cards`).Scan(&title); err != nil {
+		t.Fatal(err)
+	}
+	if title != strings.Repeat("ё", 300) {
+		t.Fatalf("imported title has %d runes, want 300", len([]rune(title)))
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -506,10 +507,13 @@ func importDocumentData(content []byte, profile importProfile) (map[string]strin
 	if title == "" {
 		return nil, fmt.Errorf("в DOCX не найден текст карточки")
 	}
+	if utf8.RuneCountInString(title) > maxImportTitleRunes {
+		title = string([]rune(title)[:maxImportTitleRunes])
+	}
 	fields := extractImportFields(text)
 	data := map[string]string{"title": title, "card.title": title}
 	keys := []string{
-		"card_number", "catch_period_text", "catch_date_start", "catch_date_end",
+		"card_number", "research_type", "water_body", "catch_period_text", "catch_date_start", "catch_date_end",
 		"analysis_date_start", "analysis_date_end", "conclusion",
 		"sample.fish_species", "sample.fish_age", "sample.examined_count",
 		"sample.sample_weight_or_size", "sample.note", "measurement.indicator_code",
@@ -522,6 +526,108 @@ func importDocumentData(content []byte, profile importProfile) (map[string]strin
 		}
 	}
 	return data, nil
+}
+func normalizeImportedReferenceName(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+}
+
+func importedReferenceCode(kind, name string) string {
+	sum := sha256.Sum256([]byte(kind + "\x00" + normalizeImportedReferenceName(name)))
+	return "imp-" + hex.EncodeToString(sum[:20])
+}
+
+func lockImportedReference(ctx context.Context, tx pgx.Tx, kind, name string) error {
+	key := kind + ":" + normalizeImportedReferenceName(name)
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
+	return err
+}
+
+func findOrCreateImportedFish(ctx context.Context, tx pgx.Tx, name string) (int32, bool, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" || utf8.RuneCountInString(name) > 150 {
+		return 0, false, fmt.Errorf("некорректное название вида рыбы")
+	}
+	if err := lockImportedReference(ctx, tx, "fish_species", name); err != nil {
+		return 0, false, err
+	}
+	var id int32
+	err := tx.QueryRow(ctx, `SELECT id FROM fish_species WHERE regexp_replace(lower(btrim(common_name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 1`, normalizeImportedReferenceName(name)).Scan(&id)
+	if err == nil {
+		return id, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, err
+	}
+	code := importedReferenceCode("fish_species", name)
+	err = tx.QueryRow(ctx, `INSERT INTO fish_species (code, common_name, ecological_group, is_active) VALUES ($1, $2, 'Не определена', FALSE) ON CONFLICT DO NOTHING RETURNING id`, code, name).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id FROM fish_species WHERE code = $1`, code).Scan(&id)
+		return id, false, err
+	}
+	return id, err == nil, err
+}
+
+func findOrCreateImportedResearchType(ctx context.Context, tx pgx.Tx, name string) (int32, bool, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" || utf8.RuneCountInString(name) > 150 {
+		return 0, false, fmt.Errorf("некорректное название типа исследования")
+	}
+	if err := lockImportedReference(ctx, tx, "research_types", name); err != nil {
+		return 0, false, err
+	}
+	var id int32
+	err := tx.QueryRow(ctx, `SELECT id FROM research_types WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 1`, normalizeImportedReferenceName(name)).Scan(&id)
+	if err == nil {
+		return id, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, err
+	}
+	code := importedReferenceCode("research_types", name)
+	err = tx.QueryRow(ctx, `INSERT INTO research_types (code, name, is_active) VALUES ($1, $2, FALSE) ON CONFLICT DO NOTHING RETURNING id`, code, name).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id FROM research_types WHERE code = $1`, code).Scan(&id)
+		return id, false, err
+	}
+	return id, err == nil, err
+}
+
+func findOrCreateImportedWaterBody(ctx context.Context, tx pgx.Tx, name string) (int32, bool, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" || utf8.RuneCountInString(name) > 250 {
+		return 0, false, fmt.Errorf("некорректное название водоёма")
+	}
+	if err := lockImportedReference(ctx, tx, "water_bodies", name); err != nil {
+		return 0, false, err
+	}
+	var id int32
+	err := tx.QueryRow(ctx, `SELECT id FROM water_bodies WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 ORDER BY id LIMIT 1`, normalizeImportedReferenceName(name)).Scan(&id)
+	if err == nil {
+		return id, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, err
+	}
+	var basinID int32
+	_, err = tx.Exec(ctx, `INSERT INTO water_basins (code, name, is_active) VALUES ('import-unassigned', 'Не указан (автоимпорт)', FALSE) ON CONFLICT (code) DO NOTHING`)
+	if err != nil {
+		return 0, false, err
+	}
+	if err = tx.QueryRow(ctx, `SELECT id FROM water_basins WHERE code = 'import-unassigned'`).Scan(&basinID); err != nil {
+		return 0, false, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO water_bodies (basin_id, name, district, is_active) VALUES ($1, $2, 'Не указан', FALSE) ON CONFLICT (basin_id, name) DO NOTHING`, basinID, name)
+	if err != nil {
+		return 0, false, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM water_bodies WHERE basin_id = $1 AND name = $2`, basinID, name).Scan(&id)
+	return id, err == nil, err
+}
+
+func appendImportedReference(created *[]map[string]any, table, name string, id int32, isNew bool) {
+	if isNew {
+		*created = append(*created, map[string]any{"table": table, "name": name, "id": id, "is_active": false})
+	}
 }
 
 func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
@@ -665,8 +771,9 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			failed++
 			continue
 		}
+		referencesCreated := make([]map[string]any, 0, 3)
 		resultData := map[string]any{"title": data["title"], "validated": mode == "validate_only", "profile": profile.name}
-		resultData["card"] = map[string]string{"card_number": data["card_number"], "catch_period_text": data["catch_period_text"], "conclusion": data["conclusion"]}
+		resultData["card"] = map[string]string{"card_number": data["card_number"], "research_type": data["research_type"], "water_body": data["water_body"], "catch_period_text": data["catch_period_text"], "conclusion": data["conclusion"]}
 		resultData["sample"] = map[string]string{"fish_species": data["sample.fish_species"], "fish_age": data["sample.fish_age"], "examined_count": data["sample.examined_count"], "sample_weight_or_size": data["sample.sample_weight_or_size"], "note": data["sample.note"]}
 		if mode == "validate_only" {
 			var result []byte
@@ -676,17 +783,14 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			hasSample := data["sample.fish_species"] != "" || data["sample.fish_age"] != "" || data["sample.examined_count"] != "" || data["sample.sample_weight_or_size"] != "" || data["sample.note"] != ""
-			var speciesID int32
+			var speciesID, researchTypeID, waterBodyID int32
 			var examined int64
 			var validationErr error
 			if hasSample {
-				speciesID, err = txStore.FindFishSpecies(r.Context(), data["sample.fish_species"])
-				if errors.Is(err, pgx.ErrNoRows) {
-					validationErr = fmt.Errorf("неизвестный вид рыбы: %s", data["sample.fish_species"])
-				} else if err != nil {
-					rollbackOperation(r.Context(), tx)
-					writeError(w, 500, "database_error", "Не удалось проверить вид рыбы")
-					return
+				if strings.TrimSpace(data["sample.fish_species"]) == "" {
+					validationErr = fmt.Errorf("не указан вид рыбы")
+				} else if utf8.RuneCountInString(strings.TrimSpace(data["sample.fish_species"])) > 150 {
+					validationErr = fmt.Errorf("название вида рыбы слишком длинное")
 				}
 				if data["sample.examined_count"] != "" {
 					examined, err = strconv.ParseInt(data["sample.examined_count"], 10, 32)
@@ -694,6 +798,22 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 						validationErr = fmt.Errorf("некорректное количество исследованных рыб: %s", data["sample.examined_count"])
 					}
 				}
+			}
+			if data["research_type"] != "" && utf8.RuneCountInString(strings.TrimSpace(data["research_type"])) > 150 {
+				validationErr = fmt.Errorf("название типа исследования слишком длинное")
+			}
+			if data["water_body"] != "" && utf8.RuneCountInString(strings.TrimSpace(data["water_body"])) > 250 {
+				validationErr = fmt.Errorf("название водоёма слишком длинное")
+			}
+			if validationErr == nil && hasSample {
+				var created bool
+				speciesID, created, err = findOrCreateImportedFish(r.Context(), tx, data["sample.fish_species"])
+				if err != nil {
+					rollbackOperation(r.Context(), tx)
+					writeError(w, 500, "database_error", "Не удалось создать или найти вид рыбы")
+					return
+				}
+				appendImportedReference(&referencesCreated, "fish_species", data["sample.fish_species"], speciesID, created)
 			}
 			if validationErr != nil {
 				result, marshalErr := json.Marshal(map[string]string{"code": "validation_error", "message": validationErr.Error()})
@@ -717,6 +837,26 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				failed++
 				continue
 			}
+			var created bool
+			if data["research_type"] != "" {
+				researchTypeID, created, err = findOrCreateImportedResearchType(r.Context(), tx, data["research_type"])
+				if err != nil {
+					rollbackOperation(r.Context(), tx)
+					writeError(w, 500, "database_error", "Не удалось создать или найти тип исследования")
+					return
+				}
+				appendImportedReference(&referencesCreated, "research_types", data["research_type"], researchTypeID, created)
+			}
+			if data["water_body"] != "" {
+				waterBodyID, created, err = findOrCreateImportedWaterBody(r.Context(), tx, data["water_body"])
+				if err != nil {
+					rollbackOperation(r.Context(), tx)
+					writeError(w, 500, "database_error", "Не удалось создать или найти водоём")
+					return
+				}
+				appendImportedReference(&referencesCreated, "water_bodies", data["water_body"], waterBodyID, created)
+			}
+			resultData["references_created"] = referencesCreated
 			cardTitle := data["card.title"]
 			if cardTitle == "" {
 				cardTitle = data["title"]
@@ -731,6 +871,9 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				Column7: data["analysis_date_start"], Column8: data["analysis_date_end"], Column9: data["conclusion"],
 			})
 			err = cardErr
+			if err == nil && (researchTypeID != 0 || waterBodyID != 0) {
+				_, err = tx.Exec(r.Context(), `UPDATE research_cards SET research_type_id = COALESCE(NULLIF($1, 0), research_type_id), water_body_id = COALESCE(NULLIF($2, 0), water_body_id) WHERE id = $3`, researchTypeID, waterBodyID, cardID)
+			}
 			if err == nil && hasSample {
 				sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{ResearchCardID: cardID, FishSpeciesID: speciesID, Column3: data["sample.fish_age"], ExaminedCount: int32(examined), Column5: data["sample.sample_weight_or_size"], Column6: data["sample.note"]})
 				err = sampleErr
