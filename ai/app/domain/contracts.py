@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model
 CONCLUSION_PIPELINE_VERSION = "conclusion-draft-v2"
 NL_SEARCH_PIPELINE_VERSION = "nl-search-v2"
 DOCUMENT_PIPELINE_VERSION = "document-ner-v1"
+IMPORT_ENTITY_PIPELINE_VERSION = "import-entity-ner-v1"
 EMBEDDING_PIPELINE_VERSION = "embedding-v1"
 RETRIEVAL_PIPELINE_VERSION = "retrieval-v1"
 RAG_PIPELINE_VERSION = "rag-v2"
@@ -91,6 +92,43 @@ class DocumentProcessRequest(BaseModel):
     file_name: str = Field(min_length=1, max_length=255)
     mime_type: str = Field(min_length=1, max_length=200)
     sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+
+
+class ImportEntitySpan(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["PER", "ORG", "LOC", "MISC"]
+    value: str = Field(min_length=1, max_length=600)
+    normalized_value: str = Field(min_length=1, max_length=600)
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def ordered_offsets(self) -> "ImportEntitySpan":
+        if self.end <= self.start:
+            raise ValueError("Entity end must follow start")
+        return self
+
+
+class ImportEntityRequest(BaseModel):
+    import_file_id: int = Field(gt=0)
+    file_name: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=200)
+    sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
+
+
+class ImportEntityResponse(BaseModel):
+    status: Literal["succeeded", "partial"] = "succeeded"
+    pipeline_version: Literal["import-entity-ner-v1"] = IMPORT_ENTITY_PIPELINE_VERSION
+    model: str
+    ner_model: str
+    file_name: str
+    mime_type: str
+    sha256: str
+    import_file_id: int = Field(gt=0)
+    entities: list[ImportEntitySpan] = Field(default_factory=list, max_length=2048)
+    warnings: list[str] = Field(default_factory=list)
+    provenance: dict[str, Any]
 
 
 class DocumentChunk(BaseModel):

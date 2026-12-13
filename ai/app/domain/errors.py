@@ -9,6 +9,7 @@ from ..config import settings
 from .contracts import (
     CONCLUSION_PIPELINE_VERSION,
     DOCUMENT_PIPELINE_VERSION,
+    IMPORT_ENTITY_PIPELINE_VERSION,
     EMBEDDING_PIPELINE_VERSION,
     NL_SEARCH_PIPELINE_VERSION,
     RAG_PIPELINE_VERSION,
@@ -49,6 +50,7 @@ async def validation_error(request: Request, error: RequestValidationError) -> J
         "/v1/nl-search": NL_SEARCH_PIPELINE_VERSION,
         "/v1/embeddings": EMBEDDING_PIPELINE_VERSION,
         "/v1/document-process": DOCUMENT_PIPELINE_VERSION,
+        "/v1/import-entities": IMPORT_ENTITY_PIPELINE_VERSION,
         "/v1/rag-search": RAG_PIPELINE_VERSION,
     }
     version = versions.get(request.url.path)
@@ -65,6 +67,8 @@ async def validation_error(request: Request, error: RequestValidationError) -> J
         detail.update(model=config.embedding_model, embedding_model=config.embedding_model, dimensions=384)
     elif version == DOCUMENT_PIPELINE_VERSION:
         detail.update(model=config.ner_model, ner_model=config.ner_model, embedding_model=config.embedding_model, dimensions=384)
+    elif version == IMPORT_ENTITY_PIPELINE_VERSION:
+        detail.update(model=config.ner_model, ner_model=config.ner_model)
     if version == CONCLUSION_PIPELINE_VERSION:
         detail["prompt_version"] = version
     return JSONResponse(status_code=422, content={"detail": detail})
