@@ -37,7 +37,18 @@ INSERT INTO parasitology_findings (
     extensity_percent, intensity_mean, amplitude_min, amplitude_max,
     abundance_index, average_number
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+VALUES (
+    $1::int,
+    $2::int,
+    $3::int,
+    $4::int,
+    $5::numeric,
+    $6::numeric,
+    $7::int,
+    $8::int,
+    $9::numeric,
+    $10::numeric
+)
 RETURNING id
 `
 

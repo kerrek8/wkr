@@ -116,19 +116,19 @@ func (q *Queries) CreateImportError(ctx context.Context, arg CreateImportErrorPa
 
 const createImportedCard = `-- name: CreateImportedCard :one
 INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,conclusion)
-VALUES ($1,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM water_bodies ORDER BY id LIMIT 1),(SELECT id FROM card_statuses WHERE code='draft'),$2,$3,NULLIF($4,''),NULLIF($5,'')::date,NULLIF($6,'')::date,NULLIF($7,'')::date,NULLIF($8,'')::date,NULLIF($9,'')) RETURNING id
+VALUES ($1::varchar,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM water_bodies ORDER BY id LIMIT 1),(SELECT id FROM card_statuses WHERE code='draft'),$2::int,$3::varchar,NULLIF($4::text,''),NULLIF($5::text,'')::date,NULLIF($6::text,'')::date,NULLIF($7::text,'')::date,NULLIF($8::text,'')::date,NULLIF($9::text,'')) RETURNING id
 `
 
 type CreateImportedCardParams struct {
-	CardNumber string      `json:"card_number"`
-	CreatedBy  int32       `json:"created_by"`
-	Title      string      `json:"title"`
-	Column4    interface{} `json:"column_4"`
-	Column5    interface{} `json:"column_5"`
-	Column6    interface{} `json:"column_6"`
-	Column7    interface{} `json:"column_7"`
-	Column8    interface{} `json:"column_8"`
-	Column9    interface{} `json:"column_9"`
+	CardNumber        string `json:"card_number"`
+	CreatedBy         int32  `json:"created_by"`
+	Title             string `json:"title"`
+	CatchPeriodText   string `json:"catch_period_text"`
+	CatchDateStart    string `json:"catch_date_start"`
+	CatchDateEnd      string `json:"catch_date_end"`
+	AnalysisDateStart string `json:"analysis_date_start"`
+	AnalysisDateEnd   string `json:"analysis_date_end"`
+	Conclusion        string `json:"conclusion"`
 }
 
 func (q *Queries) CreateImportedCard(ctx context.Context, arg CreateImportedCardParams) (int32, error) {
@@ -136,12 +136,12 @@ func (q *Queries) CreateImportedCard(ctx context.Context, arg CreateImportedCard
 		arg.CardNumber,
 		arg.CreatedBy,
 		arg.Title,
-		arg.Column4,
-		arg.Column5,
-		arg.Column6,
-		arg.Column7,
-		arg.Column8,
-		arg.Column9,
+		arg.CatchPeriodText,
+		arg.CatchDateStart,
+		arg.CatchDateEnd,
+		arg.AnalysisDateStart,
+		arg.AnalysisDateEnd,
+		arg.Conclusion,
 	)
 	var id int32
 	err := row.Scan(&id)
@@ -149,27 +149,29 @@ func (q *Queries) CreateImportedCard(ctx context.Context, arg CreateImportedCard
 }
 
 const createImportedSample = `-- name: CreateImportedSample :one
-INSERT INTO fish_samples (research_card_id,fish_species_id,fish_age,examined_count,sample_weight_or_size,note)
-VALUES ($1,$2,NULLIF($3,''),$4,NULLIF($5,''),NULLIF($6,'')) RETURNING id
+INSERT INTO fish_samples (research_card_id,fish_species_id,fish_age,examined_count,sample_weight_or_size,parasites_in_muscles_absent,note)
+VALUES ($1::int,$2::int,NULLIF($3::text,''),$4::int,NULLIF($5::text,''),$6::bool,NULLIF($7::text,'')) RETURNING id
 `
 
 type CreateImportedSampleParams struct {
-	ResearchCardID int32       `json:"research_card_id"`
-	FishSpeciesID  int32       `json:"fish_species_id"`
-	Column3        interface{} `json:"column_3"`
-	ExaminedCount  int32       `json:"examined_count"`
-	Column5        interface{} `json:"column_5"`
-	Column6        interface{} `json:"column_6"`
+	ResearchCardID           int32  `json:"research_card_id"`
+	FishSpeciesID            int32  `json:"fish_species_id"`
+	FishAge                  string `json:"fish_age"`
+	ExaminedCount            int32  `json:"examined_count"`
+	SampleWeightOrSize       string `json:"sample_weight_or_size"`
+	ParasitesInMusclesAbsent bool   `json:"parasites_in_muscles_absent"`
+	Note                     string `json:"note"`
 }
 
 func (q *Queries) CreateImportedSample(ctx context.Context, arg CreateImportedSampleParams) (int32, error) {
 	row := q.db.QueryRow(ctx, createImportedSample,
 		arg.ResearchCardID,
 		arg.FishSpeciesID,
-		arg.Column3,
+		arg.FishAge,
 		arg.ExaminedCount,
-		arg.Column5,
-		arg.Column6,
+		arg.SampleWeightOrSize,
+		arg.ParasitesInMusclesAbsent,
+		arg.Note,
 	)
 	var id int32
 	err := row.Scan(&id)

@@ -16,14 +16,23 @@ INSERT INTO indicator_measurements (
     fish_sample_id, indicator_id, value_qualifier, numeric_value,
     text_value, boolean_value, uncertainty_value, raw_display_value
 )
-VALUES ($1, $2, COALESCE(NULLIF($3, ''), 'exact'), $4, $5, $6, $7, $8)
+VALUES (
+    $1::int,
+    $2::int,
+    COALESCE(NULLIF($3::text, ''), 'exact'),
+    $4::numeric,
+    $5::text,
+    $6::bool,
+    $7::numeric,
+    $8::text
+)
 RETURNING id
 `
 
 type CreateMeasurementParams struct {
 	FishSampleID     int32          `json:"fish_sample_id"`
 	IndicatorID      int32          `json:"indicator_id"`
-	Column3          interface{}    `json:"column_3"`
+	ValueQualifier   string         `json:"value_qualifier"`
 	NumericValue     pgtype.Numeric `json:"numeric_value"`
 	TextValue        pgtype.Text    `json:"text_value"`
 	BooleanValue     pgtype.Bool    `json:"boolean_value"`
@@ -35,7 +44,7 @@ func (q *Queries) CreateMeasurement(ctx context.Context, arg CreateMeasurementPa
 	row := q.db.QueryRow(ctx, createMeasurement,
 		arg.FishSampleID,
 		arg.IndicatorID,
-		arg.Column3,
+		arg.ValueQualifier,
 		arg.NumericValue,
 		arg.TextValue,
 		arg.BooleanValue,
