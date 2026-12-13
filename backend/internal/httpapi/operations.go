@@ -1225,6 +1225,12 @@ func (s *server) getImport(w http.ResponseWriter, r *http.Request) {
 			}
 			files = append(files, file)
 		}
+		errors := make([]map[string]any, 0, len(errorRows))
+		for _, errorRow := range errorRows {
+			errors = append(errors, map[string]any{"id": errorRow.ID, "code": errorRow.ErrorCode, "message": errorRow.Message, "document_path": errorRow.DocumentPath, "details": json.RawMessage(errorRow.Details)})
+		}
+		file["errors"] = errors
+		files = append(files, file)
 	}
 	writeJSON(w, 200, map[string]any{"id": id, "status": batch.Status, "mode": batch.Mode, "summary": json.RawMessage(batch.Summary), "files": files})
 }
