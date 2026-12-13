@@ -329,6 +329,45 @@ func parseImportMeasurement(raw, code, unit string, source importSource) importM
 	return measurement
 }
 
+func importAppendixField(header string) string {
+	normalized := strings.ToLower(strings.Join(strings.Fields(header), " "))
+	switch {
+	case strings.Contains(normalized, "паразит") && strings.Contains(normalized, "мышц"):
+		return "parasites_in_muscles_absent"
+	case strings.Contains(normalized, "локал") || strings.Contains(normalized, "место обнаруж") || strings.Contains(normalized, "орган обнаруж"):
+		return "localization"
+	case normalized == "вид" || (strings.Contains(normalized, "вид") && strings.Contains(normalized, "рыб")):
+		return "fish_species"
+	case strings.Contains(normalized, "возраст"):
+		return "fish_age"
+	case (strings.Contains(normalized, "колич") || strings.Contains(normalized, "число")) &&
+		(strings.Contains(normalized, "экземпля") || strings.Contains(normalized, "исслед") || strings.Contains(normalized, "рыб")):
+		return "examined_count"
+	case strings.Contains(normalized, "масса") || strings.Contains(normalized, "вес") || strings.Contains(normalized, "размер"):
+		return "sample_weight_or_size"
+	case strings.Contains(normalized, "примеч"):
+		return "note"
+	case strings.Contains(normalized, "паразит"):
+		return "parasite"
+	default:
+		return ""
+	}
+}
+
+func parseParasitesInMusclesAbsent(raw string) (*bool, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	switch normalized {
+	case "нет", "отсутствуют", "отсутствие", "не обнаружены", "не выявлены":
+		value := true
+		return &value, true
+	case "есть", "обнаружены", "выявлены":
+		value := false
+		return &value, true
+	default:
+		return nil, false
+	}
+}
+
 func parseAppendixPlan(tables [][][]string, title string) importPlan {
 	plan := importPlan{
 		Profile:    "appendix_a",
@@ -381,6 +420,15 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 				indicatorCandidates[code] = append(indicatorCandidates[code], column)
 			}
 		}
+		sampleColumns := make(map[string][]int)
+		for column, header := range headers {
+			if _, _, isMeasurement := importIndicator(header); isMeasurement {
+				continue
+			}
+			if field := importAppendixField(header); field != "" {
+				sampleColumns[field] = append(sampleColumns[field], column)
+			}
+		}
 		indicatorCodes := make([]string, 0, len(indicatorCandidates))
 		for code := range indicatorCandidates {
 			indicatorCodes = append(indicatorCodes, code)
@@ -400,6 +448,81 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 				OriginalRow:  number,
 				Measurements: make([]importMeasurement, 0, len(indicatorCodes)),
 				Findings:     make([]importFinding, 0),
+			}
+			fieldNames := make([]string, 0, len(sampleColumns))
+			for field := range sampleColumns {
+				fieldNames = append(fieldNames, field)
+			}
+			sort.Strings(fieldNames)
+			for _, field := range fieldNames {
+				selectedColumn, raw := -1, ""
+				ambiguous := false
+				for _, column := range sampleColumns[field] {
+					if column >= len(row) {
+						continue
+					}
+					candidate := strings.TrimSpace(row[column])
+					if candidate == "" {
+						continue
+					}
+					if selectedColumn < 0 {
+						selectedColumn, raw = column, candidate
+					} else if candidate != raw {
+						ambiguous = true
+					}
+				}
+				if ambiguous {
+					plan.Issues = append(plan.Issues, importIssue{
+						Code: "needs_review", Severity: "error", Message: "Неоднозначное значение поля пробы",
+						Source: importSource{Table: tableIndex + 1, Row: rowIndex + 1, Field: "sample." + field},
+					})
+					continue
+				}
+				if selectedColumn < 0 {
+					continue
+				}
+				source := importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: selectedColumn + 1, Field: "sample." + field, Raw: raw}
+				switch field {
+				case "fish_species":
+					sample.FishSpecies = raw
+				case "fish_age":
+					sample.FishAge = raw
+				case "sample_weight_or_size":
+					sample.SampleWeightOrSize = raw
+				case "note":
+					sample.Note = raw
+				case "examined_count":
+					count, err := strconv.ParseInt(raw, 10, 32)
+					if err != nil || count < 0 {
+						plan.Issues = append(plan.Issues, importIssue{
+							Code: "invalid_examined_count", Severity: "error", Message: "Некорректное количество исследованных экземпляров",
+							Source: source,
+						})
+					} else {
+						value := int32(count)
+						sample.ExaminedCount = &value
+					}
+				case "parasites_in_muscles_absent":
+					value, ok := parseParasitesInMusclesAbsent(raw)
+					if !ok {
+						plan.Issues = append(plan.Issues, importIssue{
+							Code: "needs_review", Severity: "warning", Message: "Не удалось интерпретировать сведения о паразитах в мышцах",
+							Source: source,
+						})
+					} else {
+						sample.ParasitesInMusclesAbsent = value
+					}
+				case "parasite":
+					if !strings.EqualFold(raw, "нет данных") && !strings.EqualFold(raw, "не обнаружено") && !strings.EqualFold(raw, "нет") {
+						localization := ""
+						if columns := sampleColumns["localization"]; len(columns) > 0 && columns[0] < len(row) {
+							localization = strings.TrimSpace(row[columns[0]])
+						}
+						sample.Findings = append(sample.Findings, importFinding{
+							Parasite: raw, Localization: localization, Source: source, Raw: raw,
+						})
+					}
+				}
 			}
 			for _, code := range indicatorCodes {
 				selectedColumn, raw := -1, ""
@@ -526,10 +649,18 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 	}
 	if len(card.Samples) > 0 {
 		sample := &card.Samples[0]
-		sample.FishSpecies = sampleFields["fish_species"]
-		sample.FishAge = sampleFields["fish_age"]
-		sample.SampleWeightOrSize = sampleFields["sample_weight_or_size"]
-		sample.Note = sampleFields["note"]
+		if sampleFields["fish_species"] != "" {
+			sample.FishSpecies = sampleFields["fish_species"]
+		}
+		if sampleFields["fish_age"] != "" {
+			sample.FishAge = sampleFields["fish_age"]
+		}
+		if sampleFields["sample_weight_or_size"] != "" {
+			sample.SampleWeightOrSize = sampleFields["sample_weight_or_size"]
+		}
+		if sampleFields["note"] != "" {
+			sample.Note = sampleFields["note"]
+		}
 		if raw := sampleFields["examined_count"]; raw != "" {
 			if count, parseErr := strconv.ParseInt(raw, 10, 32); parseErr == nil {
 				parsed := int32(count)

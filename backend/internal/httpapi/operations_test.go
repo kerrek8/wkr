@@ -128,6 +128,9 @@ func TestImportGoldenDOCX(t *testing.T) {
 						plannedMeasurements++
 						measurementColumns[measurement.Source.Column]++
 						indicatorCodes[measurement.Source.Column] = measurement.IndicatorCode
+						if measurement.Source.Table < 1 || measurement.Source.Row < 1 || measurement.Source.Column < 1 || measurement.RawDisplayValue == "" {
+							t.Errorf("measurement missing source/raw data: %#v", measurement.Source)
+						}
 						if measurement.RawDisplayValue == "Нет данных" {
 							plannedNoData++
 						}
@@ -211,5 +214,57 @@ func TestImportPlanFlagsUnparsedMeasurement(t *testing.T) {
 	}
 	if len(plan.Issues) != 1 || plan.Issues[0].Code != "unparsed_measurement" || plan.Issues[0].Severity != "warning" {
 		t.Fatalf("import issues = %#v", plan.Issues)
+	}
+}
+func TestImportDocumentDataParsesAppendixSampleFieldsAndFindings(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr>
+<w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Вид (форма) рыбы</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Возраст</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Количество исследованных экземпляров</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Масса</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Примечание</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Локализация</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Pb (мг/кг)</w:t></w:r></w:p></w:tc>
+</w:tr><w:tr>
+<w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Карась</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>2+</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>8</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>1,2 кг</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Примечание</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Паразит A</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Жабры</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>0,13</w:t></w:r></w:p></w:tc>
+</w:tr></w:tbl></w:body></w:document>`)
+	for header, want := range map[string]string{
+		"Вид (форма) рыбы": "fish_species", "Возраст": "fish_age",
+		"Количество исследованных экземпляров": "examined_count", "Масса": "sample_weight_or_size",
+		"Примечание": "note", "Паразиты": "parasite", "Локализация": "localization",
+	} {
+		if got := importAppendixField(header); got != want {
+			t.Errorf("importAppendixField(%q) = %q, want %q", header, got, want)
+		}
+	}
+	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Cards) != 1 || len(plan.Cards[0].Samples) != 1 {
+		t.Fatalf("import plan = %#v", plan)
+	}
+	sample := plan.Cards[0].Samples[0]
+	if sample.FishSpecies != "Карась" || sample.FishAge != "2+" || sample.ExaminedCount == nil || *sample.ExaminedCount != 8 {
+		t.Fatalf("sample identity/count = %#v", sample)
+	}
+	if sample.SampleWeightOrSize != "1,2 кг" || sample.Note != "Примечание" {
+		t.Fatalf("sample weight/note = %#v", sample)
+	}
+	if len(sample.Findings) != 1 || sample.Findings[0].Parasite != "Паразит A" || sample.Findings[0].Localization != "Жабры" {
+		t.Fatalf("sample findings = %#v", sample.Findings)
+	}
+	if sample.Findings[0].Source.Table != 1 || sample.Findings[0].Source.Row != 2 || sample.Findings[0].Source.Column != 7 {
+		t.Fatalf("finding source = %#v", sample.Findings[0].Source)
 	}
 }
