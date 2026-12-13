@@ -65,7 +65,6 @@ components:
         rank: { type: integer }
         distance: { type: number }
         research_card_id: { type: integer }
-        attachment_id: { type: integer, format: int64, nullable: true }
         generated_document_id: { type: integer, format: int64, nullable: true }
         chunk_number: { type: integer }
         text: { type: string }
