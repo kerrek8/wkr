@@ -609,6 +609,161 @@ func appendImportedReference(created *[]map[string]any, table, name string, id i
 	}
 }
 
+func findOrCreateImportedNamedReference(ctx context.Context, tx pgx.Tx, kind, name string) (id int32, created bool, err error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" || utf8.RuneCountInString(name) > 150 {
+		return 0, false, fmt.Errorf("некорректное название справочной записи")
+	}
+	table, codeColumn, nameColumn := "", "", ""
+	switch kind {
+	case "research_methods":
+		table, codeColumn, nameColumn = "research_methods", "code", "name"
+	case "parasites":
+		table, codeColumn, nameColumn = "parasites", "code", "name"
+	case "organ_localizations":
+		table, codeColumn, nameColumn = "organ_localizations", "code", "name"
+	default:
+		return 0, false, fmt.Errorf("неизвестный тип справочника")
+	}
+	if lockErr := lockImportedReference(ctx, tx, kind, name); lockErr != nil {
+		return 0, false, lockErr
+	}
+	query := fmt.Sprintf(
+		`SELECT id FROM %s WHERE regexp_replace(lower(btrim(%s)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(%s)) = $1 ORDER BY id LIMIT 1`,
+		table, nameColumn, codeColumn,
+	)
+	err = tx.QueryRow(ctx, query, normalizeImportedReferenceName(name)).Scan(&id)
+	if err == nil {
+		return id, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, err
+	}
+	code := importedReferenceCode(kind, name)
+	query = fmt.Sprintf(`INSERT INTO %s (%s, %s, is_active) VALUES ($1, $2, FALSE) ON CONFLICT DO NOTHING RETURNING id`, table, codeColumn, nameColumn)
+	err = tx.QueryRow(ctx, query, code, name).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		query = fmt.Sprintf(`SELECT id FROM %s WHERE %s = $1`, table, codeColumn)
+		err = tx.QueryRow(ctx, query, code).Scan(&id)
+		return id, false, err
+	}
+	return id, err == nil, err
+}
+
+func findOrCreateImportedIndicator(ctx context.Context, tx pgx.Tx, measurement importMeasurement) (indicatorID, unitID int32, unitCreated, definitionCreated bool, err error) {
+	var indicatorName string
+	switch measurement.IndicatorCode {
+	case "pb":
+		indicatorName = "Свинец"
+	case "cd":
+		indicatorName = "Кадмий"
+	case "hg":
+		indicatorName = "Ртуть"
+	case "as":
+		indicatorName = "Мышьяк"
+	case "nitrosamines":
+		indicatorName = "Нитрозамины"
+	case "hch":
+		indicatorName = "ГХЦГ"
+	case "ddt":
+		indicatorName = "ДДТ"
+	case "pcb":
+		indicatorName = "ПХБ"
+	case "cs137_134":
+		indicatorName = "Цезий-137/134"
+	case "sr90":
+		indicatorName = "Стронций-90"
+	default:
+		return 0, 0, false, false, fmt.Errorf("неизвестный показатель импорта")
+	}
+	unitName := strings.TrimSpace(measurement.Unit)
+	switch strings.ToLower(unitName) {
+	case "мг/кг":
+		unitName = "мг/кг"
+	case "бк/кг":
+		unitName = "Бк/кг"
+	default:
+		return 0, 0, false, false, fmt.Errorf("неизвестная единица измерения")
+	}
+	if lockErr := lockImportedReference(ctx, tx, "units", unitName); lockErr != nil {
+		return 0, 0, false, false, lockErr
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM units WHERE lower(btrim(name)) = lower($1) OR lower(btrim(COALESCE(symbol, ''))) = lower($1) ORDER BY is_active DESC, id LIMIT 1`, unitName).Scan(&unitID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		unitCode := importedReferenceCode("units", unitName)
+		err = tx.QueryRow(ctx, `INSERT INTO units (code, name, symbol, is_active) VALUES ($1, $2, $2, FALSE) ON CONFLICT DO NOTHING RETURNING id`, unitCode, unitName).Scan(&unitID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `SELECT id FROM units WHERE code = $1 OR symbol = $2 ORDER BY id LIMIT 1`, unitCode, unitName).Scan(&unitID)
+		} else if err == nil {
+			unitCreated = true
+		}
+	}
+	if err != nil {
+		return 0, 0, false, false, err
+	}
+	if lockErr := lockImportedReference(ctx, tx, "indicator_definitions", measurement.IndicatorCode); lockErr != nil {
+		return 0, 0, false, false, lockErr
+	}
+	var existingUnitID int32
+	err = tx.QueryRow(ctx, `SELECT id, unit_id FROM indicator_definitions WHERE category = 'Общее' AND code = $1`, measurement.IndicatorCode).Scan(&indicatorID, &existingUnitID)
+	if err == nil {
+		if existingUnitID != unitID {
+			return 0, 0, false, false, fmt.Errorf("показатель связан с несовместимой единицей")
+		}
+		return indicatorID, unitID, unitCreated, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, false, false, err
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO indicator_definitions (category, code, name, unit_id, value_kind, is_active) VALUES ('Общее', $1, $2, $3, 'numeric', FALSE) ON CONFLICT (category, code) DO NOTHING RETURNING id`, measurement.IndicatorCode, indicatorName, unitID).Scan(&indicatorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id, unit_id FROM indicator_definitions WHERE category = 'Общее' AND code = $1`, measurement.IndicatorCode).Scan(&indicatorID, &existingUnitID)
+		if err == nil && existingUnitID != unitID {
+			err = fmt.Errorf("показатель связан с несовместимой единицей")
+		}
+		return indicatorID, unitID, unitCreated, false, err
+	}
+	if err != nil {
+		return 0, 0, false, false, err
+	}
+	return indicatorID, unitID, unitCreated, true, nil
+}
+
+func numericImportValue(value *float64) (pgtype.Numeric, error) {
+	if value == nil {
+		return pgtype.Numeric{}, nil
+	}
+	var result pgtype.Numeric
+	err := result.Scan(strconv.FormatFloat(*value, 'g', -1, 64))
+	return result, err
+}
+func validateImportPlan(plan importPlan) error {
+	card := plan.Cards[0]
+	for _, sample := range card.Samples {
+		if strings.TrimSpace(sample.FishSpecies) == "" {
+			return fmt.Errorf("не указан вид рыбы")
+		}
+		if utf8.RuneCountInString(strings.TrimSpace(sample.FishSpecies)) > 150 {
+			return fmt.Errorf("название вида рыбы слишком длинное")
+		}
+		if sample.ExaminedCount != nil && *sample.ExaminedCount < 0 {
+			return fmt.Errorf("некорректное количество исследованных рыб: %d", *sample.ExaminedCount)
+		}
+	}
+	if card.ResearchType != "" && utf8.RuneCountInString(strings.TrimSpace(card.ResearchType)) > 150 {
+		return fmt.Errorf("название типа исследования слишком длинное")
+	}
+	if card.WaterBody != "" && utf8.RuneCountInString(strings.TrimSpace(card.WaterBody)) > 250 {
+		return fmt.Errorf("название водоёма слишком длинное")
+	}
+	for _, issue := range plan.Issues {
+		if issue.Severity == "error" {
+			return fmt.Errorf("%s", issue.Message)
+		}
+	}
+	return nil
+}
+
 func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBodySize)
 	if err := r.ParseMultipartForm(8 << 20); err != nil { //nolint:gosec // MaxBytesReader bounds the entire request body above.
@@ -750,7 +905,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		referencesCreated := make([]map[string]any, 0, 3)
 		resultData := map[string]any{
 			"title": cardData.Title, "validated": mode == "validate_only", "profile": plan.Profile,
-			"cards": plan.Cards, "issues": plan.Issues,
+			"cards": plan.Cards, "issues": plan.Issues, "candidates": plan.Candidates,
 		}
 		resultData["card"] = cardData
 		resultData["sample"] = sampleData
@@ -893,6 +1048,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil {
 				resultData["card_id"] = cardID
+				resultData["references_created"] = referencesCreated
 				var result []byte
 				result, err = json.Marshal(resultData)
 				if err == nil {
@@ -962,8 +1118,16 @@ func (s *server) recordRejectedImportFile(ctx context.Context, batchID int64, na
 	}
 	return tx.Commit(ctx)
 }
-func (s *server) recordImportFileError(ctx context.Context, fileID int64, code, message string) error {
-	result, err := json.Marshal(map[string]string{"code": code, "message": message})
+func (s *server) recordImportFileError(ctx context.Context, fileID int64, code, message string, resultExtras ...map[string]any) error {
+	resultData := make(map[string]any)
+	if len(resultExtras) > 0 {
+		for key, value := range resultExtras[0] {
+			resultData[key] = value
+		}
+	}
+	resultData["code"] = code
+	resultData["message"] = message
+	result, err := json.Marshal(resultData)
 	if err != nil {
 		return err
 	}

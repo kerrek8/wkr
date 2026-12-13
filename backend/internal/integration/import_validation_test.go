@@ -265,7 +265,7 @@ func TestDirectImportCreatesCardFromLongDOCX(t *testing.T) {
 		t.Fatal(err)
 	}
 	longTitle := strings.Repeat("ё", 301)
-	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>`+longTitle+`</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Вид (форма) рыбы</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Возраст</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Вид паразита</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>`+longTitle+`</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Вид (форма) рыбы</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Возраст</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Количество исследованных рыб</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты в мышцах</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Свинец мг/кг</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Imported test fish</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>2</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>4</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>нет</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>нет данных</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>&lt;0,1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
 	if err != nil {
 		t.Fatal(err)
 	}
