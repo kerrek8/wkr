@@ -11,15 +11,6 @@ $$;
 
 DROP INDEX ix_document_embeddings_vector;
 ALTER TABLE document_embeddings ALTER COLUMN embedding TYPE vector(384) USING embedding::vector(384);
-ALTER TABLE document_embeddings
-    ADD COLUMN attachment_id bigint,
-    ADD CONSTRAINT fk_document_embeddings_attachment
-        FOREIGN KEY (attachment_id) REFERENCES attachments (id) ON DELETE RESTRICT,
-    DROP CONSTRAINT ck_document_embeddings_single_source;
-ALTER TABLE document_embeddings
-    ADD CONSTRAINT ck_document_embeddings_single_source CHECK (
-        num_nonnulls(research_card_id, generated_document_id, attachment_id) = 1
-    );
 
 -- NULL sources must not collide with chunks belonging to other source kinds.
 DROP INDEX uq_document_embeddings_card_chunk;
@@ -28,8 +19,6 @@ CREATE UNIQUE INDEX uq_document_embeddings_card_chunk
     ON document_embeddings (research_card_id, chunk_number) WHERE research_card_id IS NOT NULL;
 CREATE UNIQUE INDEX uq_document_embeddings_document_chunk
     ON document_embeddings (generated_document_id, chunk_number) WHERE generated_document_id IS NOT NULL;
-CREATE UNIQUE INDEX uq_document_embeddings_attachment_chunk
-    ON document_embeddings (attachment_id, chunk_number) WHERE attachment_id IS NOT NULL;
 CREATE INDEX ix_document_embeddings_vector
     ON document_embeddings USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
 
@@ -65,5 +54,5 @@ ON CONFLICT (operation_type, version) DO UPDATE
 SET model_name = EXCLUDED.model_name, prompt_or_pipeline = EXCLUDED.prompt_or_pipeline,
     is_active = true, updated_at = CURRENT_TIMESTAMP;
 
-COMMENT ON TABLE document_embeddings IS 'Векторное представление карточки, документа или вложения';
+COMMENT ON TABLE document_embeddings IS 'Векторное представление карточки или документа';
 COMMENT ON COLUMN document_embeddings.embedding IS 'Локальный вектор pgvector размерности 384';
