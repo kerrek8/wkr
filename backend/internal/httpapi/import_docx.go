@@ -23,19 +23,22 @@ func importTableRows(content []byte) ([][][]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("файл не является корректным DOCX")
 	}
+	var stream io.ReadCloser
+	defer func() {
+		if stream != nil {
+			if closeErr := stream.Close(); closeErr != nil {
+				slog.Error("failed to close document.xml", "error", closeErr)
+			}
+		}
+	}()
 	for _, file := range archive.File {
 		if file.Name != "word/document.xml" {
 			continue
 		}
-		stream, err := file.Open()
+		stream, err = file.Open()
 		if err != nil {
 			return nil, fmt.Errorf("не удалось открыть document.xml")
 		}
-		defer func() {
-			if closeErr := stream.Close(); closeErr != nil {
-				slog.Error("failed to close document.xml", "error", closeErr)
-			}
-		}()
 		limited := &io.LimitedReader{R: stream, N: maxImportDocumentXMLBytes + 1}
 		decoder := xml.NewDecoder(limited)
 		var tables [][][]string
@@ -116,14 +119,15 @@ func importTableRows(content []byte) ([][][]string, error) {
 						text := strings.TrimSpace(cell.String())
 						for offset := range cellSpan {
 							gridColumn := column + offset
-							if cellMerge == "continue" {
+							switch cellMerge {
+							case "continue":
 								previous, ok := activeMerges[gridColumn]
 								if !ok {
 									return nil, fmt.Errorf("неполное объединение vMerge")
 								}
 								text = previous
 								nextMerges[gridColumn] = previous
-							} else if cellMerge == "restart" {
+							case "restart":
 								nextMerges[gridColumn] = text
 							}
 							row = append(row, text)
@@ -270,7 +274,7 @@ type importFinding struct {
 	Raw          string       `json:"raw"`
 }
 
-func importIndicator(header string) (string, string, bool) {
+func importIndicator(header string) (code, unit string, ok bool) {
 	normalized := strings.ToLower(strings.Join(strings.Fields(header), " "))
 	for _, indicator := range []struct {
 		code, name string
