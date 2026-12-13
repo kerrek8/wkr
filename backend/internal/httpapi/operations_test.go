@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -73,14 +74,18 @@ func TestImportGoldenDOCX(t *testing.T) {
 		t.Skip("VNIRO_GOLDEN_DIR is not set")
 	}
 	for _, fixture := range []struct {
-		name string
-		want bool
+		name             string
+		want             bool
+		tables           int
+		sampleRows       int
+		measurementCells int
+		noDataValues     int
 	}{
-		{"Протокол исследований.docx", true},
-		{"Приложение А  Форма 4  1 кв. 2022 г.docx", true},
-		{"Приложение А.docx", true},
-		{"Приложение 4 кв 2022.docx", true},
-		{"ПТП_ВНИРО.docx", false},
+		{"Протокол исследований.docx", true, 2, -1, -1, 0},
+		{"Приложение А  Форма 4  1 кв. 2022 г.docx", true, 4, 10, 100, 40},
+		{"Приложение А.docx", true, 13, 16, 160, 64},
+		{"Приложение 4 кв 2022.docx", true, 10, 16, 160, 64},
+		{"ПТП_ВНИРО.docx", false, -1, -1, -1, -1},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			content, err := os.ReadFile(filepath.Join(dir, fixture.name))
@@ -93,6 +98,45 @@ func TestImportGoldenDOCX(t *testing.T) {
 			}
 			if got != fixture.want {
 				t.Fatalf("recognizedImportForm() = %t, want %t", got, fixture.want)
+			}
+			if !fixture.want {
+				return
+			}
+			tables, err := importTableRows(content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(tables) != fixture.tables {
+				t.Errorf("table count = %d, want %d", len(tables), fixture.tables)
+			}
+			sampleRows, measurementCells, noDataValues := 0, 0, 0
+			for _, table := range tables {
+				for _, row := range table {
+					isSampleRow := false
+					if len(row) >= 18 {
+						if _, err := strconv.Atoi(strings.TrimSpace(row[0])); err == nil {
+							sampleRows++
+							measurementCells += 10
+							isSampleRow = true
+						}
+					}
+					if isSampleRow {
+						for column := 7; column < 17; column++ {
+							if strings.EqualFold(strings.TrimSpace(row[column]), "Нет данных") {
+								noDataValues++
+							}
+						}
+					}
+				}
+			}
+			if fixture.sampleRows >= 0 && sampleRows != fixture.sampleRows {
+				t.Errorf("numbered sample rows = %d, want %d", sampleRows, fixture.sampleRows)
+			}
+			if fixture.measurementCells >= 0 && measurementCells != fixture.measurementCells {
+				t.Errorf("measurement cells = %d, want %d", measurementCells, fixture.measurementCells)
+			}
+			if noDataValues != fixture.noDataValues {
+				t.Errorf("no-data measurement cells = %d, want %d", noDataValues, fixture.noDataValues)
 			}
 		})
 	}
