@@ -397,16 +397,21 @@ func (s *server) createSample(w http.ResponseWriter, r *http.Request) {
 		FishSpeciesID            int    `json:"fish_species_id"`
 		SanitaryStatusID         *int   `json:"sanitary_status_id"`
 		FishAge                  string `json:"fish_age"`
-		ExaminedCount            int    `json:"examined_count"`
+		ExaminedCount            *int   `json:"examined_count"`
 		SampleWeightOrSize       string `json:"sample_weight_or_size"`
 		ParasitesInMusclesAbsent bool   `json:"parasites_in_muscles_absent"`
 		Note                     string `json:"note"`
 	}
-	if err := decodeJSON(r, &input); err != nil || input.FishSpeciesID < 1 || input.FishSpeciesID >= 1<<31 || input.ExaminedCount < 0 || input.ExaminedCount >= 1<<31 || (input.SanitaryStatusID != nil && (*input.SanitaryStatusID < -1<<31 || *input.SanitaryStatusID >= 1<<31)) {
+	if err := decodeJSON(r, &input); err != nil || input.FishSpeciesID < 1 || input.FishSpeciesID >= 1<<31 || (input.ExaminedCount != nil && (*input.ExaminedCount < 0 || *input.ExaminedCount >= 1<<31)) || (input.SanitaryStatusID != nil && (*input.SanitaryStatusID < -1<<31 || *input.SanitaryStatusID >= 1<<31)) {
 		writeError(w, 400, "invalid_sample", "Некорректные данные пробы")
 		return
 	}
-	sampleID, err := s.store.CreateSample(r.Context(), store.CreateSampleParams{ResearchCardID: int32Value(id), FishSpeciesID: int32Value(input.FishSpeciesID), SanitaryStatusID: nullableInt4(input.SanitaryStatusID), FishAge: nullableText(&input.FishAge), ExaminedCount: int32Value(input.ExaminedCount), SampleWeightOrSize: nullableText(&input.SampleWeightOrSize), ParasitesInMusclesAbsent: input.ParasitesInMusclesAbsent, Note: nullableText(&input.Note)})
+	sampleID, err := s.store.CreateSample(r.Context(), store.CreateSampleParams{
+		ResearchCardID: int32Value(id), FishSpeciesID: int32Value(input.FishSpeciesID),
+		SanitaryStatusID: nullableInt4(input.SanitaryStatusID), FishAge: nullableText(&input.FishAge),
+		ExaminedCount: nullableInt4(input.ExaminedCount), SampleWeightOrSize: nullableText(&input.SampleWeightOrSize),
+		ParasitesInMusclesAbsent: input.ParasitesInMusclesAbsent, Note: nullableText(&input.Note),
+	})
 	if err != nil {
 		writeError(w, 400, "invalid_sample", "Проба не прошла проверку")
 		return

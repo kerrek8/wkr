@@ -187,7 +187,21 @@ func (q *Queries) CreateRevisionCard(ctx context.Context, arg CreateRevisionCard
 }
 
 const createSample = `-- name: CreateSample :one
-INSERT INTO fish_samples (research_card_id,fish_species_id,sanitary_status_id,fish_age,examined_count,sample_weight_or_size,parasites_in_muscles_absent,note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id
+INSERT INTO fish_samples (
+    research_card_id, fish_species_id, sanitary_status_id, fish_age,
+    examined_count, sample_weight_or_size, parasites_in_muscles_absent, note
+)
+VALUES (
+    $1::int,
+    $2::int,
+    $3::int,
+    $4::text,
+    $5::int,
+    $6::text,
+    $7::bool,
+    $8::text
+)
+RETURNING id
 `
 
 type CreateSampleParams struct {
@@ -195,7 +209,7 @@ type CreateSampleParams struct {
 	FishSpeciesID            int32       `json:"fish_species_id"`
 	SanitaryStatusID         pgtype.Int4 `json:"sanitary_status_id"`
 	FishAge                  pgtype.Text `json:"fish_age"`
-	ExaminedCount            int32       `json:"examined_count"`
+	ExaminedCount            pgtype.Int4 `json:"examined_count"`
 	SampleWeightOrSize       pgtype.Text `json:"sample_weight_or_size"`
 	ParasitesInMusclesAbsent bool        `json:"parasites_in_muscles_absent"`
 	Note                     pgtype.Text `json:"note"`

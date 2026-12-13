@@ -103,7 +103,21 @@ INSERT INTO research_cards (card_number,research_type_id,water_body_id,fishing_g
 -- name: InsertRevision :exec
 INSERT INTO research_card_revisions (research_card_id,revision_number,created_by,status_id,snapshot,change_comment) VALUES ($1,$2,$3,(SELECT id FROM card_statuses WHERE code='draft'),$4,'Создана новая ревизия');
 -- name: CreateSample :one
-INSERT INTO fish_samples (research_card_id,fish_species_id,sanitary_status_id,fish_age,examined_count,sample_weight_or_size,parasites_in_muscles_absent,note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id;
+INSERT INTO fish_samples (
+    research_card_id, fish_species_id, sanitary_status_id, fish_age,
+    examined_count, sample_weight_or_size, parasites_in_muscles_absent, note
+)
+VALUES (
+    sqlc.arg('research_card_id')::int,
+    sqlc.arg('fish_species_id')::int,
+    sqlc.narg('sanitary_status_id')::int,
+    sqlc.narg('fish_age')::text,
+    sqlc.narg('examined_count')::int,
+    sqlc.narg('sample_weight_or_size')::text,
+    sqlc.arg('parasites_in_muscles_absent')::bool,
+    sqlc.narg('note')::text
+)
+RETURNING id;
 -- name: InsertAudit :exec
 INSERT INTO audit_logs (actor_user_id,action,entity_name,entity_id,before_json,after_json,request_correlation_id) VALUES ($1,$2,$3,$4,$5,$6,$7);
 

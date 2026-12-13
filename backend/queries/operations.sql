@@ -89,7 +89,7 @@ SELECT id FROM fish_species WHERE lower(code)=lower($1) OR lower(common_name)=lo
 
 -- name: CreateImportedSample :one
 INSERT INTO fish_samples (research_card_id,fish_species_id,fish_age,examined_count,sample_weight_or_size,parasites_in_muscles_absent,note)
-VALUES (sqlc.arg('research_card_id')::int,sqlc.arg('fish_species_id')::int,NULLIF(sqlc.arg('fish_age')::text,''),sqlc.arg('examined_count')::int,NULLIF(sqlc.arg('sample_weight_or_size')::text,''),sqlc.arg('parasites_in_muscles_absent')::bool,NULLIF(sqlc.arg('note')::text,'')) RETURNING id;
+VALUES (sqlc.arg('research_card_id')::int,sqlc.arg('fish_species_id')::int,NULLIF(sqlc.arg('fish_age')::text,''),sqlc.narg('examined_count')::int,NULLIF(sqlc.arg('sample_weight_or_size')::text,''),sqlc.arg('parasites_in_muscles_absent')::bool,NULLIF(sqlc.arg('note')::text,'')) RETURNING id;
 
 -- name: MarkCreatedImportFile :exec
 UPDATE import_files SET status='created',research_card_id=$2,result=$3 WHERE id=$1;

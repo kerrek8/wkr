@@ -154,13 +154,13 @@ VALUES ($1::int,$2::int,NULLIF($3::text,''),$4::int,NULLIF($5::text,''),$6::bool
 `
 
 type CreateImportedSampleParams struct {
-	ResearchCardID           int32  `json:"research_card_id"`
-	FishSpeciesID            int32  `json:"fish_species_id"`
-	FishAge                  string `json:"fish_age"`
-	ExaminedCount            int32  `json:"examined_count"`
-	SampleWeightOrSize       string `json:"sample_weight_or_size"`
-	ParasitesInMusclesAbsent bool   `json:"parasites_in_muscles_absent"`
-	Note                     string `json:"note"`
+	ResearchCardID           int32       `json:"research_card_id"`
+	FishSpeciesID            int32       `json:"fish_species_id"`
+	FishAge                  string      `json:"fish_age"`
+	ExaminedCount            pgtype.Int4 `json:"examined_count"`
+	SampleWeightOrSize       string      `json:"sample_weight_or_size"`
+	ParasitesInMusclesAbsent bool        `json:"parasites_in_muscles_absent"`
+	Note                     string      `json:"note"`
 }
 
 func (q *Queries) CreateImportedSample(ctx context.Context, arg CreateImportedSampleParams) (int32, error) {
@@ -582,14 +582,14 @@ WHERE fs.research_card_id=$1 ORDER BY fs.id
 `
 
 type ListDocumentSamplesRow struct {
-	ID            int32  `json:"id"`
-	FishSpecies   string `json:"fish_species"`
-	FishCode      string `json:"fish_code"`
-	FishAge       string `json:"fish_age"`
-	ExaminedCount int32  `json:"examined_count"`
-	Weight        string `json:"weight"`
-	Note          string `json:"note"`
-	Sanitary      string `json:"sanitary"`
+	ID            int32       `json:"id"`
+	FishSpecies   string      `json:"fish_species"`
+	FishCode      string      `json:"fish_code"`
+	FishAge       string      `json:"fish_age"`
+	ExaminedCount pgtype.Int4 `json:"examined_count"`
+	Weight        string      `json:"weight"`
+	Note          string      `json:"note"`
+	Sanitary      string      `json:"sanitary"`
 }
 
 func (q *Queries) ListDocumentSamples(ctx context.Context, researchCardID int32) ([]ListDocumentSamplesRow, error) {

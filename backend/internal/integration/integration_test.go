@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -225,5 +226,67 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 	status, _, body = researcher.request(t, http.MethodGet, "/api/v1/me", nil)
 	if status != http.StatusUnauthorized {
 		t.Fatalf("post-logout /me status=%d body=%s", status, body)
+	}
+}
+
+func TestSampleWithoutExaminedCountRemainsUnknown(t *testing.T) {
+	harness := newIntegrationHarness(t)
+	server := httptest.NewServer(integrationHandler(harness.pool))
+	t.Cleanup(server.Close)
+
+	researcher := newAPIClient(t, server.URL)
+	status, _, body := researcher.request(t, http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"login": "researcher", "password": "Researcher123!",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("login status=%d body=%s", status, body)
+	}
+
+	status, _, body = researcher.request(t, http.MethodGet, "/api/v1/dictionaries", nil)
+	if status != http.StatusOK {
+		t.Fatalf("dictionaries status=%d body=%s", status, body)
+	}
+	dictionaries := decodeObject(t, body)
+	typeID := firstDictionaryID(t, dictionaries, "research_types")
+	waterBodyID := firstDictionaryID(t, dictionaries, "water_bodies")
+	fishSpeciesID := firstDictionaryID(t, dictionaries, "fish_species")
+
+	status, _, body = researcher.request(t, http.MethodPost, "/api/v1/research-cards/", map[string]any{
+		"research_type_id": typeID, "water_body_id": waterBodyID, "title": "Unknown sample count",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("create card status=%d body=%s", status, body)
+	}
+	cardID := responseID(t, body)
+
+	status, _, body = researcher.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/samples", cardID), map[string]any{
+		"fish_species_id": fishSpeciesID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create sample status=%d body=%s", status, body)
+	}
+
+	status, _, body = researcher.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/samples", cardID), map[string]any{
+		"fish_species_id": fishSpeciesID, "examined_count": 0,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create zero-count sample status=%d body=%s", status, body)
+	}
+
+	status, _, body = researcher.request(t, http.MethodGet, fmt.Sprintf("/api/v1/research-cards/%d/", cardID), nil)
+	if status != http.StatusOK {
+		t.Fatalf("get card status=%d body=%s", status, body)
+	}
+	var card struct {
+		Samples []struct {
+			ExaminedCount *int `json:"examined_count"`
+		} `json:"samples"`
+	}
+	if err := json.Unmarshal(body, &card); err != nil {
+		t.Fatal(err)
+	}
+	if len(card.Samples) != 2 || card.Samples[0].ExaminedCount != nil ||
+		card.Samples[1].ExaminedCount == nil || *card.Samples[1].ExaminedCount != 0 {
+		t.Fatalf("examined_count = %#v, want [null, 0]", card.Samples)
 	}
 }

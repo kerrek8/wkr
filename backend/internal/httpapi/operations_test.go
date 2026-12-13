@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func testDocx(t *testing.T, document string) []byte {
@@ -377,5 +379,13 @@ func TestImportDocumentDataParsesProtocolMethods(t *testing.T) {
 		if method.Source.Paragraph < 1 || method.Source.Field != "card.method" || method.Source.Raw == "" {
 			t.Errorf("method provenance = %#v", method.Source)
 		}
+	}
+}
+func TestDocumentExaminedCountKeepsUnknownDistinctFromZero(t *testing.T) {
+	if got := documentExaminedCount(pgtype.Int4{}); got != "" {
+		t.Fatalf("unknown examined count = %q, want empty", got)
+	}
+	if got := documentExaminedCount(pgtype.Int4{Int32: 0, Valid: true}); got != "0" {
+		t.Fatalf("zero examined count = %q, want 0", got)
 	}
 }

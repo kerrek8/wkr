@@ -247,9 +247,9 @@ func (s *server) documentValues(ctx context.Context, cardID int) (map[string]str
 		return nil, err
 	}
 	for sampleIndex, row := range samples {
-		sample := documentSample{id: int(row.ID), fishSpecies: row.FishSpecies, fishCode: row.FishCode, fishAge: row.FishAge, examined: int(row.ExaminedCount), weight: row.Weight, note: row.Note, sanitary: row.Sanitary}
+		sample := documentSample{id: int(row.ID), fishSpecies: row.FishSpecies, fishCode: row.FishCode, fishAge: row.FishAge, examined: documentExaminedCount(row.ExaminedCount), weight: row.Weight, note: row.Note, sanitary: row.Sanitary}
 		prefix := fmt.Sprintf("samples.%d", sampleIndex)
-		fields := map[string]string{"id": strconv.Itoa(sample.id), "fish_species": sample.fishSpecies, "fish_species_code": sample.fishCode, "fish_age": sample.fishAge, "examined_count": strconv.Itoa(sample.examined), "sample_weight_or_size": sample.weight, "note": sample.note, "sanitary_status": sample.sanitary}
+		fields := map[string]string{"id": strconv.Itoa(sample.id), "fish_species": sample.fishSpecies, "fish_species_code": sample.fishCode, "fish_age": sample.fishAge, "examined_count": sample.examined, "sample_weight_or_size": sample.weight, "note": sample.note, "sanitary_status": sample.sanitary}
 		for key, value := range fields {
 			setDocumentValue(values, prefix, key, value)
 		}

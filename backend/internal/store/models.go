@@ -144,7 +144,7 @@ type FishSample struct {
 	FishSpeciesID            int32              `json:"fish_species_id"`
 	SanitaryStatusID         pgtype.Int4        `json:"sanitary_status_id"`
 	FishAge                  pgtype.Text        `json:"fish_age"`
-	ExaminedCount            int32              `json:"examined_count"`
+	ExaminedCount            pgtype.Int4        `json:"examined_count"`
 	SampleWeightOrSize       pgtype.Text        `json:"sample_weight_or_size"`
 	ParasitesInMusclesAbsent bool               `json:"parasites_in_muscles_absent"`
 	Note                     pgtype.Text        `json:"note"`
