@@ -268,3 +268,44 @@ func TestImportDocumentDataParsesAppendixSampleFieldsAndFindings(t *testing.T) {
 		t.Fatalf("finding source = %#v", sample.Findings[0].Source)
 	}
 }
+func TestImportDocumentDataParsesProtocolMethods(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body>
+<w:p><w:r><w:t>Дата отбора: 01.02.2024</w:t></w:r></w:p>
+<w:p><w:r><w:t>Дата анализа: 03.02.2024 - 04.02.2024</w:t></w:r></w:p>
+<w:p><w:r><w:t>Методы: метод A, метод B, 12.02.2024</w:t></w:r></w:p>
+<w:tbl><w:tr>
+<w:tc><w:p><w:r><w:t>Вид (форма) рыбы</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Возраст</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Вид паразита</w:t></w:r></w:p></w:tc>
+</w:tr><w:tr>
+<w:tc><w:p><w:r><w:t>Карась</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>4</w:t></w:r></w:p></w:tc>
+<w:tc><w:p><w:r><w:t>Паразит A</w:t></w:r></w:p></w:tc>
+</w:tr></w:tbl></w:body></w:document>`)
+	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Profile != "protocol" || len(plan.Cards) != 1 || len(plan.Cards[0].Methods) != 2 {
+		t.Fatalf("protocol methods = %#v", plan)
+	}
+	if plan.Cards[0].Methods[0].Name != "метод A" || plan.Cards[0].Methods[1].Name != "метод B" {
+		t.Fatalf("protocol methods = %#v", plan.Cards[0].Methods)
+	}
+	card := plan.Cards[0]
+	if card.CatchDateStart != "2024-02-01" || card.CatchDateEnd != "2024-02-01" ||
+		card.AnalysisDateStart != "2024-02-03" || card.AnalysisDateEnd != "2024-02-04" {
+		t.Errorf("protocol dates = %q/%q and %q/%q", card.CatchDateStart, card.CatchDateEnd, card.AnalysisDateStart, card.AnalysisDateEnd)
+	}
+	for _, field := range []string{"catch_date_start", "catch_date_end", "analysis_date_start", "analysis_date_end"} {
+		source, ok := card.DateSources[field]
+		if !ok || source.Field != "card."+field || source.Paragraph < 1 || source.Raw == "" {
+			t.Errorf("date provenance for %q = %#v", field, source)
+		}
+	}
+	for _, method := range plan.Cards[0].Methods {
+		if method.Source.Paragraph < 1 || method.Source.Field != "card.method" || method.Source.Raw == "" {
+			t.Errorf("method provenance = %#v", method.Source)
+		}
+	}
+}

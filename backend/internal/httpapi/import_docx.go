@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -233,6 +235,10 @@ type importCard struct {
 	Conclusion        string         `json:"conclusion,omitempty"`
 	Samples           []importSample `json:"samples"`
 }
+type importMethod struct {
+	Name   string       `json:"name"`
+	Source importSource `json:"source"`
+}
 
 type importSample struct {
 	Source                   importSource        `json:"source"`
@@ -371,7 +377,7 @@ func parseParasitesInMusclesAbsent(raw string) (*bool, bool) {
 func parseAppendixPlan(tables [][][]string, title string) importPlan {
 	plan := importPlan{
 		Profile:    "appendix_a",
-		Cards:      []importCard{{Title: title, Samples: make([]importSample, 0)}},
+		Cards:      []importCard{{Title: title, Methods: make([]importMethod, 0), Samples: make([]importSample, 0)}},
 		Issues:     make([]importIssue, 0),
 		Candidates: make([]map[string]any, 0),
 	}
@@ -602,16 +608,16 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 	if isAppendix {
 		plan = parseAppendixPlan(tables, title)
 	} else {
-		plan = importPlan{
-			Profile:    "protocol",
-			Cards:      []importCard{{Title: title, Samples: make([]importSample, 0)}},
-			Issues:     make([]importIssue, 0),
-			Candidates: make([]map[string]any, 0),
-		}
+		plan = parseProtocolPlan(tables, title)
 	}
 	card := &plan.Cards[0]
 	if plan.Profile == "protocol" && utf8.RuneCountInString(card.Title) > maxImportTitleRunes {
 		card.Title = string([]rune(card.Title)[:maxImportTitleRunes])
+	}
+	if plan.Profile == "protocol" {
+		var methodIssues []importIssue
+		card.Methods, methodIssues = parseImportMethods(text)
+		plan.Issues = append(plan.Issues, methodIssues...)
 	}
 	fields := extractImportFields(text)
 	card.CardNumber = resolveImportValue("card_number", card.Title, fields, profile)
@@ -622,6 +628,35 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 	card.CatchDateEnd = resolveImportValue("catch_date_end", card.Title, fields, profile)
 	card.AnalysisDateStart = resolveImportValue("analysis_date_start", card.Title, fields, profile)
 	card.AnalysisDateEnd = resolveImportValue("analysis_date_end", card.Title, fields, profile)
+	if plan.Profile == "protocol" {
+		dateValues, dateSources, dateIssues := parseProtocolDates(text)
+		plan.Issues = append(plan.Issues, dateIssues...)
+		card.DateSources = make(map[string]importSource, len(dateSources))
+		if card.CatchDateStart == "" {
+			card.CatchDateStart = dateValues["catch_date_start"]
+			if source, ok := dateSources["catch_date_start"]; ok {
+				card.DateSources["catch_date_start"] = source
+			}
+		}
+		if card.CatchDateEnd == "" {
+			card.CatchDateEnd = dateValues["catch_date_end"]
+			if source, ok := dateSources["catch_date_end"]; ok {
+				card.DateSources["catch_date_end"] = source
+			}
+		}
+		if card.AnalysisDateStart == "" {
+			card.AnalysisDateStart = dateValues["analysis_date_start"]
+			if source, ok := dateSources["analysis_date_start"]; ok {
+				card.DateSources["analysis_date_start"] = source
+			}
+		}
+		if card.AnalysisDateEnd == "" {
+			card.AnalysisDateEnd = dateValues["analysis_date_end"]
+			if source, ok := dateSources["analysis_date_end"]; ok {
+				card.DateSources["analysis_date_end"] = source
+			}
+		}
+	}
 	card.Conclusion = resolveImportValue("conclusion", card.Title, fields, profile)
 	if mappedTitle := resolveImportValue("card.title", card.Title, fields, profile); mappedTitle != "" {
 		card.Title = mappedTitle
