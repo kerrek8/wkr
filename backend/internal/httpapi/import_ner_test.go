@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -62,8 +63,8 @@ func TestExtractImportEntitiesSendsBoundedMultipartRequest(t *testing.T) {
 			return
 		}
 		defer func() {
-			if err := file.Close(); err != nil {
-				t.Errorf("close file part: %v", err)
+			if closeErr := file.Close(); closeErr != nil {
+				t.Errorf("close file part: %v", closeErr)
 			}
 		}()
 		if header.Filename != fileName {
@@ -75,7 +76,7 @@ func TestExtractImportEntitiesSendsBoundedMultipartRequest(t *testing.T) {
 		got, err := io.ReadAll(file)
 		if err != nil {
 			t.Errorf("read uploaded file: %v", err)
-		} else if string(got) != string(content) {
+		} else if !bytes.Equal(got, content) {
 			t.Errorf("uploaded content=%q", got)
 		}
 		writeJSON(w, http.StatusOK, importNERPayload(fileName, testImportNERHash))

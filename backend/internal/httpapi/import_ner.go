@@ -81,10 +81,10 @@ func (s *server) extractImportEntities(r *http.Request, importFileID int64, file
 	if err != nil {
 		return result, fmt.Errorf("create import NER file part: %w", err)
 	}
-	if _, err := io.Copy(filePart, bytes.NewReader(content)); err != nil {
-		return result, fmt.Errorf("write import NER file part: %w", err)
+	if _, copyErr := io.Copy(filePart, bytes.NewReader(content)); copyErr != nil {
+		return result, fmt.Errorf("write import NER file part: %w", copyErr)
 	}
-	if err := writer.Close(); err != nil {
+	if err = writer.Close(); err != nil {
 		return result, fmt.Errorf("close import NER multipart body: %w", err)
 	}
 
@@ -92,8 +92,8 @@ func (s *server) extractImportEntities(r *http.Request, importFileID int64, file
 	if err != nil {
 		return result, err
 	}
-	if err := validateAIResult(response, importNERPipelineVersion); err != nil {
-		return result, err
+	if validationErr := validateAIResult(response, importNERPipelineVersion); validationErr != nil {
+		return result, validationErr
 	}
 	encoded, err := json.Marshal(response)
 	if err != nil {
