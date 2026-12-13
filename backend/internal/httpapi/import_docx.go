@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -193,4 +194,353 @@ func recognizedImportForm(content []byte) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+type importSource struct {
+	Table     int    `json:"table,omitempty"`
+	Row       int    `json:"row,omitempty"`
+	Column    int    `json:"column,omitempty"`
+	Paragraph int    `json:"paragraph,omitempty"`
+	Field     string `json:"field"`
+	Raw       string `json:"raw"`
+}
+
+type importIssue struct {
+	Code       string           `json:"code"`
+	Severity   string           `json:"severity"`
+	Message    string           `json:"message"`
+	Source     importSource     `json:"source"`
+	Candidates []map[string]any `json:"candidates,omitempty"`
+}
+
+type importPlan struct {
+	Profile    string           `json:"profile"`
+	Cards      []importCard     `json:"cards"`
+	Issues     []importIssue    `json:"issues"`
+	Candidates []map[string]any `json:"candidates"`
+}
+
+type importCard struct {
+	Title             string         `json:"title"`
+	CardNumber        string         `json:"card_number,omitempty"`
+	ResearchType      string         `json:"research_type,omitempty"`
+	WaterBody         string         `json:"water_body,omitempty"`
+	CatchPeriodText   string         `json:"catch_period_text,omitempty"`
+	CatchDateStart    string         `json:"catch_date_start,omitempty"`
+	CatchDateEnd      string         `json:"catch_date_end,omitempty"`
+	AnalysisDateStart string         `json:"analysis_date_start,omitempty"`
+	AnalysisDateEnd   string         `json:"analysis_date_end,omitempty"`
+	Conclusion        string         `json:"conclusion,omitempty"`
+	Samples           []importSample `json:"samples"`
+}
+
+type importSample struct {
+	Source                   importSource        `json:"source"`
+	OriginalRow              string              `json:"original_row"`
+	FishSpecies              string              `json:"fish_species,omitempty"`
+	FishAge                  string              `json:"fish_age,omitempty"`
+	ExaminedCount            *int32              `json:"examined_count,omitempty"`
+	SampleWeightOrSize       string              `json:"sample_weight_or_size,omitempty"`
+	Note                     string              `json:"note,omitempty"`
+	ParasitesInMusclesAbsent *bool               `json:"parasites_in_muscles_absent,omitempty"`
+	Measurements             []importMeasurement `json:"measurements"`
+	Findings                 []importFinding     `json:"findings"`
+}
+
+type importMeasurement struct {
+	IndicatorCode    string       `json:"indicator_code"`
+	Unit             string       `json:"unit"`
+	Qualifier        string       `json:"qualifier,omitempty"`
+	NumericValue     *float64     `json:"numeric_value,omitempty"`
+	UncertaintyValue *float64     `json:"uncertainty_value,omitempty"`
+	RawDisplayValue  string       `json:"raw_display_value"`
+	Source           importSource `json:"source"`
+}
+
+type importFinding struct {
+	Parasite     string       `json:"parasite"`
+	Localization string       `json:"localization,omitempty"`
+	Source       importSource `json:"source"`
+	Raw          string       `json:"raw"`
+}
+
+func importIndicator(header string) (string, string, bool) {
+	normalized := strings.ToLower(strings.Join(strings.Fields(header), " "))
+	for _, indicator := range []struct {
+		code, name string
+	}{
+		{"pb", "свинец"},
+		{"cd", "кадмий"},
+		{"hg", "ртуть"},
+		{"as", "мышьяк"},
+		{"nitrosamines", "нитрозамины"},
+		{"hch", "гхцг"},
+		{"ddt", "ддт"},
+		{"pcb", "пхб"},
+		{"cs137_134", "цезий"},
+		{"sr90", "стронций"},
+	} {
+		codeMatch := strings.Contains(" "+normalized+" ", " "+indicator.code+" ")
+		if codeMatch || strings.Contains(normalized, indicator.name) {
+			unit := ""
+			switch {
+			case strings.Contains(normalized, "мг/кг"):
+				unit = "мг/кг"
+			case strings.Contains(normalized, "бк/кг"):
+				unit = "Бк/кг"
+			}
+			return indicator.code, unit, true
+		}
+	}
+	return "", "", false
+}
+
+func parseImportMeasurement(raw, code, unit string, source importSource) importMeasurement {
+	measurement := importMeasurement{IndicatorCode: code, Unit: unit, RawDisplayValue: raw, Source: source}
+	value := strings.TrimSpace(strings.ToLower(raw))
+	switch {
+	case value == "", value == "нет данных":
+		return measurement
+	case strings.HasPrefix(value, "менее"):
+		measurement.Qualifier = "less_than"
+		value = strings.TrimSpace(strings.TrimPrefix(value, "менее"))
+	case strings.HasPrefix(value, "<"):
+		measurement.Qualifier = "less_than"
+		value = strings.TrimSpace(strings.TrimPrefix(value, "<"))
+	case strings.HasPrefix(value, ">"):
+		measurement.Qualifier = "greater_than"
+		value = strings.TrimSpace(strings.TrimPrefix(value, ">"))
+	case strings.Contains(value, "не обнаружено"):
+		measurement.Qualifier = "not_detected"
+		return measurement
+	}
+	parts := strings.SplitN(value, "+", 2)
+	parsed, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(parts[0]), ",", "."), 64)
+	if err != nil {
+		return measurement
+	}
+	measurement.NumericValue = &parsed
+	if len(parts) == 2 {
+		uncertainty, uncertaintyErr := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(parts[1]), ",", "."), 64)
+		if uncertaintyErr == nil {
+			measurement.UncertaintyValue = &uncertainty
+		}
+	}
+	return measurement
+}
+
+func parseAppendixPlan(tables [][][]string, title string) importPlan {
+	plan := importPlan{
+		Profile:    "appendix_a",
+		Cards:      []importCard{{Title: title, Samples: make([]importSample, 0)}},
+		Issues:     make([]importIssue, 0),
+		Candidates: make([]map[string]any, 0),
+	}
+	card := &plan.Cards[0]
+	for tableIndex, table := range tables {
+		headerRow := -1
+		numberColumn := -1
+		for rowIndex, row := range table {
+			for column, cell := range row {
+				if strings.Contains(strings.ToLower(cell), "№ п/п") {
+					headerRow, numberColumn = rowIndex, column
+					break
+				}
+			}
+			if headerRow >= 0 && rowIndex > headerRow {
+				break
+			}
+		}
+		if headerRow < 0 {
+			continue
+		}
+		headers := make([]string, 0)
+		headerStart := headerRow
+		if headerStart > 0 {
+			headerStart--
+		}
+		for rowIndex := headerStart; rowIndex <= headerRow; rowIndex++ {
+			if len(headers) < len(table[rowIndex]) {
+				headers = append(headers, make([]string, len(table[rowIndex])-len(headers))...)
+			}
+			for column, cell := range table[rowIndex] {
+				if strings.TrimSpace(cell) != "" && column < len(headers) {
+					headers[column] = strings.TrimSpace(headers[column] + " " + cell)
+				}
+			}
+		}
+		type indicatorColumn struct {
+			code string
+			unit string
+		}
+		indicatorColumns := make(map[int]indicatorColumn)
+		indicatorCandidates := make(map[string][]int)
+		for column, header := range headers {
+			if code, unit, ok := importIndicator(header); ok {
+				indicatorColumns[column] = indicatorColumn{code: code, unit: unit}
+				indicatorCandidates[code] = append(indicatorCandidates[code], column)
+			}
+		}
+		indicatorCodes := make([]string, 0, len(indicatorCandidates))
+		for code := range indicatorCandidates {
+			indicatorCodes = append(indicatorCodes, code)
+		}
+		sort.Strings(indicatorCodes)
+		for rowIndex := headerRow + 1; rowIndex < len(table); rowIndex++ {
+			row := table[rowIndex]
+			if numberColumn >= len(row) {
+				continue
+			}
+			number := strings.TrimSpace(row[numberColumn])
+			if _, err := strconv.Atoi(number); err != nil {
+				continue
+			}
+			sample := importSample{
+				Source:       importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: numberColumn + 1, Field: "sample.row", Raw: number},
+				OriginalRow:  number,
+				Measurements: make([]importMeasurement, 0, len(indicatorCodes)),
+				Findings:     make([]importFinding, 0),
+			}
+			for _, code := range indicatorCodes {
+				selectedColumn, raw := -1, ""
+				ambiguous := false
+				for _, column := range indicatorCandidates[code] {
+					if column >= len(row) {
+						continue
+					}
+					candidate := strings.TrimSpace(row[column])
+					if candidate == "" {
+						continue
+					}
+					if selectedColumn < 0 {
+						selectedColumn, raw = column, candidate
+					} else if candidate != raw {
+						ambiguous = true
+					}
+				}
+				if ambiguous {
+					plan.Issues = append(plan.Issues, importIssue{
+						Code: "needs_review", Severity: "error", Message: "Неоднозначные значения одного показателя",
+						Source: importSource{Table: tableIndex + 1, Row: rowIndex + 1, Field: "measurement." + code},
+					})
+					continue
+				}
+				if selectedColumn >= 0 {
+					indicator := indicatorColumns[selectedColumn]
+					source := importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: selectedColumn + 1, Field: "measurement." + code, Raw: raw}
+					measurement := parseImportMeasurement(raw, code, indicator.unit, source)
+					if measurement.NumericValue == nil && measurement.Qualifier != "not_detected" && !strings.EqualFold(raw, "нет данных") {
+						plan.Issues = append(plan.Issues, importIssue{
+							Code: "unparsed_measurement", Severity: "warning", Message: "Значение показателя сохранено без числовой интерпретации",
+							Source: source,
+						})
+					}
+					sample.Measurements = append(sample.Measurements, measurement)
+				}
+			}
+			card.Samples = append(card.Samples, sample)
+		}
+	}
+	return plan
+}
+func importDocumentData(content []byte, profile importProfile) (importPlan, error) {
+	recognized, err := recognizedImportForm(content)
+	if err != nil {
+		return importPlan{}, err
+	}
+	if !recognized {
+		return importPlan{}, fmt.Errorf("unsupported_form: неподдерживаемая форма DOCX")
+	}
+	tables, err := importTableRows(content)
+	if err != nil {
+		return importPlan{}, err
+	}
+	text, err := extractDocxText(content)
+	if err != nil {
+		return importPlan{}, err
+	}
+	title := ""
+	for _, line := range strings.Split(text, "\n") {
+		if title = strings.TrimSpace(line); title != "" {
+			break
+		}
+	}
+	if title == "" {
+		return importPlan{}, fmt.Errorf("unsupported_form: в DOCX не найден заголовок")
+	}
+	isAppendix := false
+	for _, table := range tables {
+		if hasImportHeaderSequence(table, "№ п/п", "паразиты") {
+			isAppendix = true
+			break
+		}
+	}
+	var plan importPlan
+	if isAppendix {
+		plan = parseAppendixPlan(tables, title)
+	} else {
+		plan = importPlan{
+			Profile:    "protocol",
+			Cards:      []importCard{{Title: title, Samples: make([]importSample, 0)}},
+			Issues:     make([]importIssue, 0),
+			Candidates: make([]map[string]any, 0),
+		}
+	}
+	card := &plan.Cards[0]
+	if plan.Profile == "protocol" && utf8.RuneCountInString(card.Title) > maxImportTitleRunes {
+		card.Title = string([]rune(card.Title)[:maxImportTitleRunes])
+	}
+	fields := extractImportFields(text)
+	card.CardNumber = resolveImportValue("card_number", card.Title, fields, profile)
+	card.ResearchType = resolveImportValue("research_type", card.Title, fields, profile)
+	card.WaterBody = resolveImportValue("water_body", card.Title, fields, profile)
+	card.CatchPeriodText = resolveImportValue("catch_period_text", card.Title, fields, profile)
+	card.CatchDateStart = resolveImportValue("catch_date_start", card.Title, fields, profile)
+	card.CatchDateEnd = resolveImportValue("catch_date_end", card.Title, fields, profile)
+	card.AnalysisDateStart = resolveImportValue("analysis_date_start", card.Title, fields, profile)
+	card.AnalysisDateEnd = resolveImportValue("analysis_date_end", card.Title, fields, profile)
+	card.Conclusion = resolveImportValue("conclusion", card.Title, fields, profile)
+	if mappedTitle := resolveImportValue("card.title", card.Title, fields, profile); mappedTitle != "" {
+		card.Title = mappedTitle
+	}
+	sampleFields := map[string]string{
+		"fish_species":          resolveImportValue("sample.fish_species", card.Title, fields, profile),
+		"fish_age":              resolveImportValue("sample.fish_age", card.Title, fields, profile),
+		"examined_count":        resolveImportValue("sample.examined_count", card.Title, fields, profile),
+		"sample_weight_or_size": resolveImportValue("sample.sample_weight_or_size", card.Title, fields, profile),
+		"note":                  resolveImportValue("sample.note", card.Title, fields, profile),
+	}
+	hasSampleFields := false
+	for _, value := range sampleFields {
+		if value != "" {
+			hasSampleFields = true
+			break
+		}
+	}
+	if len(card.Samples) == 0 && hasSampleFields {
+		card.Samples = append(card.Samples, importSample{
+			Source:       importSource{Paragraph: 1, Field: "sample", Raw: sampleFields["fish_species"]},
+			Measurements: make([]importMeasurement, 0),
+			Findings:     make([]importFinding, 0),
+		})
+	}
+	if len(card.Samples) > 0 {
+		sample := &card.Samples[0]
+		sample.FishSpecies = sampleFields["fish_species"]
+		sample.FishAge = sampleFields["fish_age"]
+		sample.SampleWeightOrSize = sampleFields["sample_weight_or_size"]
+		sample.Note = sampleFields["note"]
+		if raw := sampleFields["examined_count"]; raw != "" {
+			if count, parseErr := strconv.ParseInt(raw, 10, 32); parseErr == nil {
+				parsed := int32(count)
+				sample.ExaminedCount = &parsed
+			} else {
+				plan.Issues = append(plan.Issues, importIssue{
+					Code: "invalid_examined_count", Severity: "error", Message: "Некорректное количество исследованных экземпляров",
+					Source: importSource{Paragraph: 1, Field: "sample.examined_count", Raw: raw},
+				})
+			}
+		}
+	}
+	return plan, nil
 }
