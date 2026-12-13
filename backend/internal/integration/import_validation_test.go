@@ -44,7 +44,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = fmt.Fprintf(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Fish species: %s</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: %s</w:t></w:r></w:p><w:p><w:r><w:t>Catch date start: %s</w:t></w:r></w:p></w:body></w:document>`, item.species, item.count, item.date)
+		_, err = fmt.Fprintf(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Fish species: %s</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: %s</w:t></w:r></w:p><w:p><w:r><w:t>Catch date start: %s</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Вид (форма) рыбы</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Возраст</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Вид паразита</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`, item.species, item.count, item.date)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +132,7 @@ func TestDirectImportCreatesUnknownReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Card title</w:t></w:r></w:p><w:p><w:r><w:t>Research type: Imported research</w:t></w:r></w:p><w:p><w:r><w:t>Water body: Unlisted lake</w:t></w:r></w:p><w:p><w:r><w:t>Fish species: Unlisted fish</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: 2</w:t></w:r></w:p></w:body></w:document>`)
+	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Card title</w:t></w:r></w:p><w:p><w:r><w:t>Research type: Imported research</w:t></w:r></w:p><w:p><w:r><w:t>Water body: Unlisted lake</w:t></w:r></w:p><w:p><w:r><w:t>Fish species: Unlisted fish</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: 2</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Показатели</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestDirectImportCreatesCardFromLongDOCX(t *testing.T) {
 		t.Fatal(err)
 	}
 	longTitle := strings.Repeat("ё", 301)
-	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>`+longTitle+`</w:t></w:r></w:p></w:body></w:document>`)
+	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>`+longTitle+`</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Вид (форма) рыбы</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Возраст</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Вид паразита</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
 	if err != nil {
 		t.Fatal(err)
 	}
