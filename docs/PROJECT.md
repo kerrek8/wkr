@@ -53,6 +53,7 @@ LLM настраивается переменными `LLM_BASE_URL`, `LLM_API_K
 task test
 task generate
 cd frontend && bun run check && bun run build
+VNIRO_TEST_DATABASE_URL='<URL отдельной тестовой PostgreSQL с pgvector>' task test:backend:integration
 ```
 
 Интеграционным тестам нужна БД с правом создавать тестовые схемы; они используют `DATABASE_URL` как запасной вариант, поэтому не запускайте их с рабочей БД. Самостоятельный `bun run dev` запускает Vite, но текущая конфигурация не проксирует `/api/`; для полного сценария используйте Compose.
