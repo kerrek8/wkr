@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -11,6 +12,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
@@ -413,5 +416,66 @@ func TestImportReportsRejectedFiles(t *testing.T) {
 	files = aiObjects(t, decodeObject(t, body), "files")
 	if len(files) != 1 || files[0]["status"] != "error" || len(aiObjects(t, files[0], "errors")) != 1 || aiObjects(t, files[0], "errors")[0]["code"] != "read_error" {
 		t.Fatalf("unreadable file report: %s", body)
+	}
+}
+func TestValidatedImportFilesPreserveBatchHistory(t *testing.T) {
+	h := newIntegrationHarness(t)
+	ctx := context.Background()
+
+	var userID int32
+	if err := h.pool.QueryRow(ctx, `SELECT id FROM users WHERE login = 'admin'`).Scan(&userID); err != nil {
+		t.Fatalf("find integration user: %v", err)
+	}
+	var batchID int64
+	if err := h.pool.QueryRow(ctx, `
+INSERT INTO import_batches (started_by, mode, status)
+VALUES ($1, 'validate_only', 'completed')
+RETURNING id`, userID).Scan(&batchID); err != nil {
+		t.Fatalf("create import batch: %v", err)
+	}
+	var fileID int64
+	if err := h.pool.QueryRow(ctx, `
+INSERT INTO import_files (import_batch_id, file_name, file_size_bytes, sha256_hash, content, status)
+VALUES ($1, 'validated.docx', 1, repeat('a', 64), '\x01'::bytea, 'validated')
+RETURNING id`, batchID).Scan(&fileID); err != nil {
+		t.Fatalf("create validated import file: %v", err)
+	}
+
+	var linkedCount int
+	if err := h.pool.QueryRow(ctx, `
+SELECT count(*)
+FROM import_files f
+JOIN import_batches b ON b.id = f.import_batch_id
+WHERE f.id = $1 AND b.id = $2 AND f.status = 'validated'`, fileID, batchID).Scan(&linkedCount); err != nil {
+		t.Fatalf("read import history relation: %v", err)
+	}
+	if linkedCount != 1 {
+		t.Fatalf("expected validated file to retain its batch relation, got %d rows", linkedCount)
+	}
+
+	var preservedRelations int
+	if err := h.pool.QueryRow(ctx, `
+SELECT count(*)
+FROM pg_constraint c
+JOIN pg_class t ON t.oid = c.conrelid
+WHERE c.contype = 'f'
+  AND t.relnamespace = current_schema()::regnamespace
+  AND c.confdeltype = 'r'
+  AND (t.relname, c.conname) IN (
+      ('import_files', 'fk_import_files_card'),
+      ('generated_documents', 'fk_generated_documents_card')
+  )`).Scan(&preservedRelations); err != nil {
+		t.Fatalf("read document relation constraints: %v", err)
+	}
+	if preservedRelations != 2 {
+		t.Fatalf("expected import-file and generated-document card relations, got %d", preservedRelations)
+	}
+	if _, err := h.pool.Exec(ctx, `DELETE FROM import_batches WHERE id = $1`, batchID); err == nil {
+		t.Fatal("expected historical import batch deletion to be restricted")
+	} else {
+		var postgresError *pgconn.PgError
+		if !errors.As(err, &postgresError) || postgresError.Code != "23503" {
+			t.Fatalf("expected foreign-key restriction, got %v", err)
+		}
 	}
 }
