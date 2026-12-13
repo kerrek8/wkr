@@ -219,4 +219,3 @@ func (s *server) aiNLSearch(w http.ResponseWriter, r *http.Request) {
 	result["filters"], result["items"], result["page"], result["page_size"], result["total"] = filters, items, input.Page, input.PageSize, total
 	s.completeAI(w, r, run, result)
 }
-

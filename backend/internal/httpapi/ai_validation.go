@@ -41,4 +41,3 @@ func persistedAIResult(operation string, result map[string]any) map[string]any {
 	copyResult["filter_metadata"] = map[string]any{"q_length": len(filters["q"]), "q_sha256": hex.EncodeToString(sum[:])}
 	return copyResult
 }
-

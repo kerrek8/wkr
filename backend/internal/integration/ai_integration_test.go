@@ -351,7 +351,6 @@ func assertAITerminalResponse(t *testing.T, result map[string]any, version strin
 	}
 }
 
-
 func aiEmbeddingSnapshot(t *testing.T, h *integrationHarness, cardID int) []byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -438,4 +437,3 @@ func integrationVector(axis int) []float64 {
 	vector[axis] = 1
 	return vector
 }
-
