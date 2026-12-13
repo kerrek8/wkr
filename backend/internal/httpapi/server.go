@@ -31,8 +31,6 @@ type server struct {
 	llmModel       string
 	nerModel       string
 	embeddingModel string
-	aiMaxChunks    int
-	aiMaxTextBytes int
 	logger         *slog.Logger
 	sessionTTL     time.Duration
 	secureCookie   bool
@@ -55,8 +53,6 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 		llmModel:       cfg.LLMModel,
 		nerModel:       cfg.NERModel,
 		embeddingModel: cfg.EmbeddingModel,
-		aiMaxChunks:    cfg.AIMaxChunks,
-		aiMaxTextBytes: cfg.AIMaxTextBytes,
 		logger:         logger,
 		sessionTTL:     cfg.SessionTTL,
 		secureCookie:   cfg.SecureCookie,

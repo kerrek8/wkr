@@ -22,8 +22,6 @@ type Config struct {
 	EmbeddingDimensions int
 	AIDevice            string
 	HFHome              string
-	AIMaxChunks         int
-	AIMaxTextBytes      int
 }
 
 // Load returns the runtime configuration.
@@ -45,8 +43,6 @@ func Load() Config {
 		EmbeddingDimensions: boundedIntEnv("EMBEDDING_DIMENSIONS", 384, 384, 384),
 		AIDevice:            boundedStringEnv("AI_DEVICE", "cpu", 32),
 		HFHome:              boundedStringEnv("HF_HOME", "/models/huggingface", 4096),
-		AIMaxChunks:         boundedIntEnv("AI_MAX_CHUNKS", 64, 1, 256),
-		AIMaxTextBytes:      boundedIntEnv("AI_MAX_TEXT_BYTES", 1048576, 1024, 4194304),
 	}
 }
 

@@ -91,46 +91,6 @@ func (q *Queries) CreateAIResult(ctx context.Context, arg CreateAIResultParams) 
 	return err
 }
 
-const createAttachment = `-- name: CreateAttachment :one
-INSERT INTO attachments (research_card_id, file_name, content_type, file_size_bytes, sha256_hash, content, uploaded_by)
-VALUES ($1::integer, $2::varchar, $3::varchar, $4::bigint, $5::varchar, $6::bytea, $7::integer)
-RETURNING id
-`
-
-type CreateAttachmentParams struct {
-	ResearchCardID int32  `json:"research_card_id"`
-	FileName       string `json:"file_name"`
-	ContentType    string `json:"content_type"`
-	FileSizeBytes  int64  `json:"file_size_bytes"`
-	Sha256Hash     string `json:"sha256_hash"`
-	Content        []byte `json:"content"`
-	UploadedBy     int32  `json:"uploaded_by"`
-}
-
-func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (int64, error) {
-	row := q.db.QueryRow(ctx, createAttachment,
-		arg.ResearchCardID,
-		arg.FileName,
-		arg.ContentType,
-		arg.FileSizeBytes,
-		arg.Sha256Hash,
-		arg.Content,
-		arg.UploadedBy,
-	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
-}
-
-const deleteAttachmentEmbeddings = `-- name: DeleteAttachmentEmbeddings :exec
-DELETE FROM document_embeddings WHERE attachment_id = $1::bigint
-`
-
-func (q *Queries) DeleteAttachmentEmbeddings(ctx context.Context, attachmentID int64) error {
-	_, err := q.db.Exec(ctx, deleteAttachmentEmbeddings, attachmentID)
-	return err
-}
-
 const failAIRequest = `-- name: FailAIRequest :exec
 UPDATE ai_requests
 SET status = 'failed', finished_at = CURRENT_TIMESTAMP, failure_code = $1::varchar, failure_message = $2::text
@@ -173,120 +133,19 @@ func (q *Queries) GetActiveAIPromptVersion(ctx context.Context, operationType st
 	return i, err
 }
 
-const getVisibleAttachment = `-- name: GetVisibleAttachment :one
-SELECT a.id, a.research_card_id, a.file_name, a.content_type, a.content, a.sha256_hash, a.file_size_bytes
-FROM attachments a
-JOIN research_cards c ON c.id = a.research_card_id
-JOIN users owner ON owner.id = c.created_by
-WHERE a.id = $1::bigint
-  AND ($2::varchar = 'admin'
-    OR ($2::varchar = 'researcher' AND c.created_by = $3::integer)
-    OR ($2::varchar = 'lab_manager' AND owner.department_id = $4::integer))
-`
-
-type GetVisibleAttachmentParams struct {
-	ID           int64  `json:"id"`
-	Role         string `json:"role"`
-	UserID       int32  `json:"user_id"`
-	DepartmentID int32  `json:"department_id"`
-}
-
-type GetVisibleAttachmentRow struct {
-	ID             int64  `json:"id"`
-	ResearchCardID int32  `json:"research_card_id"`
-	FileName       string `json:"file_name"`
-	ContentType    string `json:"content_type"`
-	Content        []byte `json:"content"`
-	Sha256Hash     string `json:"sha256_hash"`
-	FileSizeBytes  int64  `json:"file_size_bytes"`
-}
-
-func (q *Queries) GetVisibleAttachment(ctx context.Context, arg GetVisibleAttachmentParams) (GetVisibleAttachmentRow, error) {
-	row := q.db.QueryRow(ctx, getVisibleAttachment,
-		arg.ID,
-		arg.Role,
-		arg.UserID,
-		arg.DepartmentID,
-	)
-	var i GetVisibleAttachmentRow
-	err := row.Scan(
-		&i.ID,
-		&i.ResearchCardID,
-		&i.FileName,
-		&i.ContentType,
-		&i.Content,
-		&i.Sha256Hash,
-		&i.FileSizeBytes,
-	)
-	return i, err
-}
-
-const getVisibleAttachmentForProcessing = `-- name: GetVisibleAttachmentForProcessing :one
-SELECT a.id, a.research_card_id, a.file_name, a.content_type, a.content, a.sha256_hash, a.file_size_bytes
-FROM attachments a
-JOIN research_cards c ON c.id = a.research_card_id
-JOIN users owner ON owner.id = c.created_by
-WHERE a.id = $1::bigint
-  AND a.research_card_id = $2::integer
-  AND ($3::varchar = 'admin'
-    OR ($3::varchar = 'researcher' AND c.created_by = $4::integer)
-    OR ($3::varchar = 'lab_manager' AND owner.department_id = $5::integer))
-FOR UPDATE OF a
-`
-
-type GetVisibleAttachmentForProcessingParams struct {
-	ID             int64  `json:"id"`
-	ResearchCardID int32  `json:"research_card_id"`
-	Role           string `json:"role"`
-	UserID         int32  `json:"user_id"`
-	DepartmentID   int32  `json:"department_id"`
-}
-
-type GetVisibleAttachmentForProcessingRow struct {
-	ID             int64  `json:"id"`
-	ResearchCardID int32  `json:"research_card_id"`
-	FileName       string `json:"file_name"`
-	ContentType    string `json:"content_type"`
-	Content        []byte `json:"content"`
-	Sha256Hash     string `json:"sha256_hash"`
-	FileSizeBytes  int64  `json:"file_size_bytes"`
-}
-
-func (q *Queries) GetVisibleAttachmentForProcessing(ctx context.Context, arg GetVisibleAttachmentForProcessingParams) (GetVisibleAttachmentForProcessingRow, error) {
-	row := q.db.QueryRow(ctx, getVisibleAttachmentForProcessing,
-		arg.ID,
-		arg.ResearchCardID,
-		arg.Role,
-		arg.UserID,
-		arg.DepartmentID,
-	)
-	var i GetVisibleAttachmentForProcessingRow
-	err := row.Scan(
-		&i.ID,
-		&i.ResearchCardID,
-		&i.FileName,
-		&i.ContentType,
-		&i.Content,
-		&i.Sha256Hash,
-		&i.FileSizeBytes,
-	)
-	return i, err
-}
-
 const listVisibleCardEmbeddingSources = `-- name: ListVisibleCardEmbeddingSources :many
 SELECT e.id, ('chunk:' || e.id::text)::text AS source_id, c.id AS research_card_id,
-    e.attachment_id, e.generated_document_id, e.chunk_number,
+    e.generated_document_id, e.chunk_number,
     COALESCE(e.source_text, '')::text AS source_text, COALESCE(e.content_hash, '')::text AS content_hash,
     e.model_name, e.pipeline_version,
     jsonb_build_object('source_id', 'chunk:' || e.id::text, 'research_card_id', c.id,
-        'attachment_id', e.attachment_id, 'generated_document_id', e.generated_document_id,
-        'chunk_number', e.chunk_number, 'content_hash', e.content_hash,
-        'model_name', e.model_name, 'pipeline_version', e.pipeline_version,
-        'file_name', COALESCE(a.file_name, gd.document_number, c.card_number)) AS provenance
+        'generated_document_id', e.generated_document_id, 'chunk_number', e.chunk_number,
+        'content_hash', e.content_hash, 'model_name', e.model_name,
+        'pipeline_version', e.pipeline_version,
+        'file_name', COALESCE(gd.document_number, c.card_number)) AS provenance
 FROM document_embeddings e
-LEFT JOIN attachments a ON a.id = e.attachment_id
 LEFT JOIN generated_documents gd ON gd.id = e.generated_document_id
-JOIN research_cards c ON c.id = COALESCE(e.research_card_id, a.research_card_id, gd.research_card_id)
+JOIN research_cards c ON c.id = COALESCE(e.research_card_id, gd.research_card_id)
 JOIN users owner ON owner.id = c.created_by
 WHERE c.id = $1::integer
   AND ($2::varchar = 'admin'
@@ -313,7 +172,6 @@ type ListVisibleCardEmbeddingSourcesRow struct {
 	ID                  int64       `json:"id"`
 	SourceID            string      `json:"source_id"`
 	ResearchCardID      int32       `json:"research_card_id"`
-	AttachmentID        pgtype.Int8 `json:"attachment_id"`
 	GeneratedDocumentID pgtype.Int8 `json:"generated_document_id"`
 	ChunkNumber         int32       `json:"chunk_number"`
 	SourceText          string      `json:"source_text"`
@@ -344,7 +202,6 @@ func (q *Queries) ListVisibleCardEmbeddingSources(ctx context.Context, arg ListV
 			&i.ID,
 			&i.SourceID,
 			&i.ResearchCardID,
-			&i.AttachmentID,
 			&i.GeneratedDocumentID,
 			&i.ChunkNumber,
 			&i.SourceText,
@@ -365,20 +222,18 @@ func (q *Queries) ListVisibleCardEmbeddingSources(ctx context.Context, arg ListV
 
 const retrieveVisibleEmbeddings = `-- name: RetrieveVisibleEmbeddings :many
 SELECT e.id, ('chunk:' || e.id::text)::text AS source_id, c.id AS research_card_id,
-    e.attachment_id, e.generated_document_id, e.chunk_number,
+    e.generated_document_id, e.chunk_number,
     COALESCE(e.source_text, '')::text AS source_text, COALESCE(e.content_hash, '')::text AS content_hash,
     e.model_name, e.pipeline_version,
     (e.embedding <=> $1::text::vector(384))::double precision AS distance,
     jsonb_build_object('source_id', 'chunk:' || e.id::text, 'research_card_id', c.id,
-        'attachment_id', e.attachment_id, 'generated_document_id', e.generated_document_id,
-        'chunk_number', e.chunk_number, 'content_hash', e.content_hash,
-        'model_name', e.model_name, 'pipeline_version', e.pipeline_version,
-        'retrieval_pipeline_version', 'retrieval-v1',
-        'file_name', COALESCE(a.file_name, gd.document_number, c.card_number)) AS provenance
+        'generated_document_id', e.generated_document_id, 'chunk_number', e.chunk_number,
+        'content_hash', e.content_hash, 'model_name', e.model_name,
+        'pipeline_version', e.pipeline_version, 'retrieval_pipeline_version', 'retrieval-v1',
+        'file_name', COALESCE(gd.document_number, c.card_number)) AS provenance
 FROM document_embeddings e
-LEFT JOIN attachments a ON a.id = e.attachment_id
 LEFT JOIN generated_documents gd ON gd.id = e.generated_document_id
-JOIN research_cards c ON c.id = COALESCE(e.research_card_id, a.research_card_id, gd.research_card_id)
+JOIN research_cards c ON c.id = COALESCE(e.research_card_id, gd.research_card_id)
 JOIN users owner ON owner.id = c.created_by
 WHERE ($2::varchar = 'admin'
     OR ($2::varchar = 'researcher' AND c.created_by = $3::integer)
@@ -406,7 +261,6 @@ type RetrieveVisibleEmbeddingsRow struct {
 	ID                  int64       `json:"id"`
 	SourceID            string      `json:"source_id"`
 	ResearchCardID      int32       `json:"research_card_id"`
-	AttachmentID        pgtype.Int8 `json:"attachment_id"`
 	GeneratedDocumentID pgtype.Int8 `json:"generated_document_id"`
 	ChunkNumber         int32       `json:"chunk_number"`
 	SourceText          string      `json:"source_text"`
@@ -439,7 +293,6 @@ func (q *Queries) RetrieveVisibleEmbeddings(ctx context.Context, arg RetrieveVis
 			&i.ID,
 			&i.SourceID,
 			&i.ResearchCardID,
-			&i.AttachmentID,
 			&i.GeneratedDocumentID,
 			&i.ChunkNumber,
 			&i.SourceText,
@@ -467,37 +320,5 @@ WHERE id = $1::bigint AND status IN ('queued', 'running')
 
 func (q *Queries) SucceedAIRequest(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, succeedAIRequest, id)
-	return err
-}
-
-const upsertAttachmentEmbedding = `-- name: UpsertAttachmentEmbedding :exec
-INSERT INTO document_embeddings (attachment_id, chunk_number, content_hash, source_text, embedding, model_name, pipeline_version)
-VALUES ($1::bigint, $2::integer, $3::varchar, $4::text,
-    $5::text::vector(384), $6::varchar, $7::varchar)
-ON CONFLICT (attachment_id, chunk_number) WHERE attachment_id IS NOT NULL
-DO UPDATE SET content_hash = EXCLUDED.content_hash, source_text = EXCLUDED.source_text, embedding = EXCLUDED.embedding,
-    model_name = EXCLUDED.model_name, pipeline_version = EXCLUDED.pipeline_version, created_at = CURRENT_TIMESTAMP
-`
-
-type UpsertAttachmentEmbeddingParams struct {
-	AttachmentID    int64  `json:"attachment_id"`
-	ChunkNumber     int32  `json:"chunk_number"`
-	ContentHash     string `json:"content_hash"`
-	SourceText      string `json:"source_text"`
-	Embedding       string `json:"embedding"`
-	ModelName       string `json:"model_name"`
-	PipelineVersion string `json:"pipeline_version"`
-}
-
-func (q *Queries) UpsertAttachmentEmbedding(ctx context.Context, arg UpsertAttachmentEmbeddingParams) error {
-	_, err := q.db.Exec(ctx, upsertAttachmentEmbedding,
-		arg.AttachmentID,
-		arg.ChunkNumber,
-		arg.ContentHash,
-		arg.SourceText,
-		arg.Embedding,
-		arg.ModelName,
-		arg.PipelineVersion,
-	)
 	return err
 }

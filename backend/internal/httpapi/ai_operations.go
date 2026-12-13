@@ -1,23 +1,12 @@
 package httpapi
 
 import (
-	"bytes"
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
-	"math"
-	"mime"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/vniro/web-mvp/backend/internal/dto"
 	"github.com/vniro/web-mvp/backend/internal/store"
 )
@@ -27,7 +16,6 @@ type aiSource struct {
 	Rank                int             `json:"rank"`
 	Distance            float64         `json:"distance"`
 	ResearchCardID      int32           `json:"research_card_id"`
-	AttachmentID        int64           `json:"attachment_id,omitempty"`
 	GeneratedDocumentID int64           `json:"generated_document_id,omitempty"`
 	ChunkNumber         int32           `json:"chunk_number"`
 	Text                string          `json:"text"`
@@ -118,7 +106,7 @@ func (s *server) aiConclusionDraft(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		textBytes += len(row.SourceText)
-		sources = append(sources, aiSource{ID: row.SourceID, Rank: len(sources) + 1, ResearchCardID: row.ResearchCardID, AttachmentID: row.AttachmentID.Int64, GeneratedDocumentID: row.GeneratedDocumentID.Int64, ChunkNumber: row.ChunkNumber, Text: row.SourceText, ContentHash: row.ContentHash, Model: row.ModelName, PipelineVersion: row.PipelineVersion, Provenance: row.Provenance})
+		sources = append(sources, aiSource{ID: row.SourceID, Rank: len(sources) + 1, ResearchCardID: row.ResearchCardID, GeneratedDocumentID: row.GeneratedDocumentID.Int64, ChunkNumber: row.ChunkNumber, Text: row.SourceText, ContentHash: row.ContentHash, Model: row.ModelName, PipelineVersion: row.PipelineVersion, Provenance: row.Provenance})
 	}
 	result, err := s.aiJSON(r, "/v1/conclusion-draft", map[string]any{"research_card_id": input.ResearchCardID, "context": map[string]any{"card": json.RawMessage(card), "sources": ragInputSources(sources)}})
 	if err == nil {
@@ -232,172 +220,3 @@ func (s *server) aiNLSearch(w http.ResponseWriter, r *http.Request) {
 	s.completeAI(w, r, run, result)
 }
 
-type processedChunk struct {
-	number             int32
-	text, hash, vector string
-}
-
-func (s *server) validateDocumentResult(result map[string]any, cardID int32, attachmentID int64, hash string) ([]processedChunk, error) {
-	if err := validateAIResult(result, "document-ner-v1"); err != nil {
-		return nil, err
-	}
-	if result["status"] != "succeeded" {
-		return nil, invalidAI()
-	}
-	if result["dimensions"] != float64(384) {
-		return nil, &aiError{502, "embedding_dimension_mismatch"}
-	}
-	if result["model"] != s.nerModelName() || result["ner_model"] != s.nerModelName() || result["embedding_model"] != s.embeddingModelName() || result["sha256"] != hash {
-		return nil, invalidAI()
-	}
-	if result["content_hash"] != hash || !validDocumentProvenance(result["provenance"], cardID, attachmentID, hash) {
-		return nil, invalidAI()
-	}
-	values, ok := result["chunks"].([]any)
-	if !ok || len(values) == 0 || len(values) > s.chunkLimit() {
-		return nil, invalidAI()
-	}
-	chunks := make([]processedChunk, 0, len(values))
-	ids := make(map[string]bool, len(values))
-	allEntities := make([]map[string]any, 0)
-	textBytes := 0
-	for i, value := range values {
-		chunk, ok := value.(map[string]any)
-		if !ok {
-			return nil, invalidAI()
-		}
-		text, ok := chunk["text"].(string)
-		if !ok || strings.TrimSpace(text) == "" || len(text) > 16000 {
-			return nil, invalidAI()
-		}
-		textBytes += len(text)
-		if textBytes > 2*s.textLimit() {
-			return nil, invalidAI()
-		}
-		id, ok := chunk["id"].(string)
-		if !ok || id == "" || len(id) > 200 || ids[id] || chunk["chunk_number"] != float64(i) {
-			return nil, invalidAI()
-		}
-		ids[id] = true
-		start, startOK := chunk["char_start"].(float64)
-		end, endOK := chunk["char_end"].(float64)
-		if !startOK || !endOK || start < 0 || start != math.Trunc(start) || end-start != float64(len([]rune(text))) || end > float64(s.textLimit()) {
-			return nil, invalidAI()
-		}
-		sum := sha256.Sum256([]byte(text))
-		contentHash := hex.EncodeToString(sum[:])
-		if chunk["content_hash"] != contentHash {
-			return nil, invalidAI()
-		}
-		vector, err := vectorLiteral(chunk["embedding"])
-		if err != nil {
-			return nil, err
-		}
-		provenance, ok := chunk["provenance"].(map[string]any)
-		if !ok || !validDocumentProvenance(provenance, cardID, attachmentID, hash) {
-			return nil, invalidAI()
-		}
-		if provenance["chunk_id"] != id || provenance["chunk_number"] != float64(i) || provenance["char_start"] != start || provenance["char_end"] != end {
-			return nil, invalidAI()
-		}
-		entities, err := validatedChunkEntities(chunk["entities"], id, text)
-		if err != nil {
-			return nil, err
-		}
-		chunk["entities"] = entities
-		allEntities = append(allEntities, entities...)
-		chunk["provenance"] = map[string]any{"research_card_id": cardID, "attachment_id": attachmentID, "sha256": hash, "chunk_id": id, "chunk_number": i, "char_start": start, "char_end": end}
-		chunks = append(chunks, processedChunk{int32(i), text, contentHash, vector})
-	}
-	result["entities"] = allEntities
-	result["provenance"] = map[string]any{"research_card_id": cardID, "attachment_id": attachmentID, "sha256": hash}
-	return chunks, nil
-}
-func documentMultipart(fileName, contentType string, content []byte, cardID int, attachmentID int64, hash string) (io.Reader, string, error) {
-	var framing bytes.Buffer
-	writer := multipart.NewWriter(&framing)
-	for _, field := range []struct{ name, value string }{{"research_card_id", strconv.Itoa(cardID)}, {"attachment_id", strconv.FormatInt(attachmentID, 10)}, {"sha256", hash}} {
-		if err := writer.WriteField(field.name, field.value); err != nil {
-			return nil, "", err
-		}
-	}
-	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": "file", "filename": fileName}))
-	header.Set("Content-Type", contentType)
-	if _, err := writer.CreatePart(header); err != nil {
-		return nil, "", err
-	}
-	prefixLength := framing.Len()
-	if err := writer.Close(); err != nil {
-		return nil, "", err
-	}
-	frame := framing.Bytes()
-	return io.MultiReader(bytes.NewReader(frame[:prefixLength]), bytes.NewReader(content), bytes.NewReader(frame[prefixLength:])), writer.FormDataContentType(), nil
-}
-func (s *server) aiProcessAttachment(w http.ResponseWriter, r *http.Request) {
-	cardID, ok := pathID(r)
-	attachmentID, err := strconv.ParseInt(chiParam(r, "attachmentID"), 10, 64)
-	if !ok || cardID >= 1<<31 || err != nil || attachmentID < 1 {
-		writeError(w, 400, "invalid_id", "Некорректный идентификатор")
-		return
-	}
-	user := userFromContext(r)
-	attachment, err := s.store.GetVisibleAttachment(r.Context(), store.GetVisibleAttachmentParams{ID: attachmentID, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID)})
-	if err != nil || attachment.ResearchCardID != int32Value(cardID) {
-		writeError(w, 404, "not_found", "Вложение не найдено")
-		return
-	}
-	run, err := s.beginAI(r, "ner", "document-ner-v1", s.nerModelName(), map[string]any{"research_card_id": cardID, "attachment_id": attachmentID})
-	if err != nil {
-		writeError(w, 500, "ai_persistence_error", "Не удалось зарегистрировать AI-запрос")
-		return
-	}
-	if attachment.ContentType == "image/jpeg" || attachment.ContentType == "image/png" {
-		s.failAI(w, r, run, &aiError{415, "unsupported_text_source"})
-		return
-	}
-	if len(attachment.Content) == 0 || int64(len(attachment.Content)) > maxFileSize {
-		s.failAI(w, r, run, invalidAI())
-		return
-	}
-	sum := sha256.Sum256(attachment.Content)
-	hash := hex.EncodeToString(sum[:])
-	body, contentType, err := documentMultipart(attachment.FileName, attachment.ContentType, attachment.Content, cardID, attachmentID, hash)
-	if err != nil {
-		s.failAI(w, r, run, err)
-		return
-	}
-	result, err := s.aiCall(r, "/v1/document-process", contentType, body)
-	var chunks []processedChunk
-	if err == nil {
-		chunks, err = s.validateDocumentResult(result, int32Value(cardID), attachmentID, hash)
-	}
-	if err != nil {
-		s.failAI(w, r, run, err)
-		return
-	}
-	err = s.finishAI(r, run, result, func(ctx context.Context, _ pgx.Tx, q *store.Queries) error {
-		current, queryErr := q.GetVisibleAttachmentForProcessing(ctx, store.GetVisibleAttachmentForProcessingParams{ID: attachmentID, ResearchCardID: int32Value(cardID), Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID)})
-		if queryErr != nil {
-			return queryErr
-		}
-		if current.Sha256Hash != hash {
-			return &aiError{409, "attachment_changed"}
-		}
-		if deleteErr := q.DeleteAttachmentEmbeddings(ctx, attachmentID); deleteErr != nil {
-			return deleteErr
-		}
-		for _, chunk := range chunks {
-			if upsertErr := q.UpsertAttachmentEmbedding(ctx, store.UpsertAttachmentEmbeddingParams{AttachmentID: attachmentID, ChunkNumber: chunk.number, ContentHash: chunk.hash, SourceText: chunk.text, Embedding: chunk.vector, ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1"}); upsertErr != nil {
-				return upsertErr
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		s.failAI(w, r, run, err)
-		return
-	}
-	result["request_id"] = run.id
-	writeJSON(w, 200, result)
-}

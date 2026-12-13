@@ -55,21 +55,9 @@ func (s *server) llmModelName() string {
 	}
 	return "default"
 }
-func (s *server) chunkLimit() int {
-	if s.aiMaxChunks >= 1 && s.aiMaxChunks <= 256 {
-		return s.aiMaxChunks
-	}
-	return 64
-}
-func (s *server) textLimit() int {
-	if s.aiMaxTextBytes >= 1024 && s.aiMaxTextBytes <= 4<<20 {
-		return s.aiMaxTextBytes
-	}
-	return 1 << 20
-}
 
 // aiCall is the only outbound AI transport. No provider bodies or transport errors
-// are exposed to clients or logs, and redirects never forward attachment content.
+// are exposed to clients or logs, and redirects never forward request bodies.
 func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reader) (map[string]any, error) {
 	if strings.TrimSpace(s.aiURL) == "" {
 		return nil, &aiError{503, "ai_unavailable"}
@@ -113,9 +101,6 @@ func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reade
 		}
 		if err := json.Unmarshal(data, &envelope); err != nil {
 			envelope.Detail.Error.Code = ""
-		}
-		if resp.StatusCode == 415 && envelope.Detail.Error.Code == "unsupported_text_source" {
-			return nil, &aiError{415, "unsupported_text_source"}
 		}
 		if envelope.Detail.Error.Code == "embedding_dimension_mismatch" {
 			return nil, &aiError{502, "embedding_dimension_mismatch"}

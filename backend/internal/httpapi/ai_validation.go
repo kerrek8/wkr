@@ -3,8 +3,6 @@ package httpapi
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"math"
-	"strings"
 )
 
 func validateNLFields(result map[string]any) error {
@@ -44,38 +42,3 @@ func persistedAIResult(operation string, result map[string]any) map[string]any {
 	return copyResult
 }
 
-func validDocumentProvenance(value any, cardID int32, attachmentID int64, hash string) bool {
-	provenance, ok := value.(map[string]any)
-	return ok && provenance["research_card_id"] == float64(cardID) && provenance["attachment_id"] == float64(attachmentID) && provenance["sha256"] == hash
-}
-
-func validatedChunkEntities(value any, id, text string) ([]map[string]any, error) {
-	values, ok := value.([]any)
-	if !ok || len(values) > len([]rune(text)) {
-		return nil, invalidAI()
-	}
-	entities := make([]map[string]any, 0, len(values))
-	runes := []rune(text)
-	for _, raw := range values {
-		entity, ok := raw.(map[string]any)
-		if !ok {
-			return nil, invalidAI()
-		}
-		typeName, _ := entity["type"].(string)
-		if typeName != "PER" && typeName != "ORG" && typeName != "LOC" && typeName != "MISC" {
-			continue
-		}
-		start, startOK := entity["start"].(float64)
-		end, endOK := entity["end"].(float64)
-		value, valueOK := entity["value"].(string)
-		normalized, normalizedOK := entity["normalized_value"].(string)
-		if entity["chunk_id"] != id || !startOK || !endOK || start < 0 || start != math.Trunc(start) || end != math.Trunc(end) || end <= start || end > float64(len(runes)) || !valueOK || !normalizedOK || strings.TrimSpace(normalized) == "" || len(normalized) > 4000 {
-			return nil, invalidAI()
-		}
-		if value != string(runes[int(start):int(end)]) {
-			return nil, invalidAI()
-		}
-		entities = append(entities, map[string]any{"type": typeName, "value": value, "normalized_value": normalized, "chunk_id": id, "start": start, "end": end})
-	}
-	return entities, nil
-}

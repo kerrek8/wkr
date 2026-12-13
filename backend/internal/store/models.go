@@ -54,21 +54,6 @@ type AiResult struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 }
 
-// Вложение карточки
-type Attachment struct {
-	ID             int64  `json:"id"`
-	ResearchCardID int32  `json:"research_card_id"`
-	FileName       string `json:"file_name"`
-	ContentType    string `json:"content_type"`
-	FileSizeBytes  int64  `json:"file_size_bytes"`
-	Sha256Hash     string `json:"sha256_hash"`
-	// Файл в bytea; допустимые типы и лимит 20 МБ проверяются ограничениями
-	Content    []byte             `json:"content"`
-	UploadedBy int32              `json:"uploaded_by"`
-	CreatedAt  pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
-}
-
 // Неизменяемый журнал аудита
 type AuditLog struct {
 	ID                   int64              `json:"id"`
@@ -106,7 +91,7 @@ type Department struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-// Векторное представление карточки, документа или вложения
+// Векторное представление карточки или документа
 type DocumentEmbedding struct {
 	ID                  int64       `json:"id"`
 	ResearchCardID      pgtype.Int4 `json:"research_card_id"`
@@ -119,7 +104,6 @@ type DocumentEmbedding struct {
 	ModelName       string             `json:"model_name"`
 	PipelineVersion string             `json:"pipeline_version"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	AttachmentID    pgtype.Int8        `json:"attachment_id"`
 }
 
 // Версионированный шаблон DOCX
@@ -262,26 +246,6 @@ type IndicatorMeasurement struct {
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
-// Версионированное нормативное значение показателя
-type NormativeValue struct {
-	ID            int32          `json:"id"`
-	IndicatorID   int32          `json:"indicator_id"`
-	WaterBodyID   pgtype.Int4    `json:"water_body_id"`
-	ZoneID        pgtype.Int4    `json:"zone_id"`
-	NormativeCode string         `json:"normative_code"`
-	ValueKind     string         `json:"value_kind"`
-	NumericMin    pgtype.Numeric `json:"numeric_min"`
-	NumericMax    pgtype.Numeric `json:"numeric_max"`
-	TextValue     pgtype.Text    `json:"text_value"`
-	// Утвержденный источник норматива; формулы не зашиты в схему
-	SourceName      string             `json:"source_name"`
-	SourceReference pgtype.Text        `json:"source_reference"`
-	ValidFrom       pgtype.Date        `json:"valid_from"`
-	ValidTo         pgtype.Date        `json:"valid_to"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
-}
-
 // Локализация паразита в органе
 type OrganLocalization struct {
 	ID          int32              `json:"id"`
@@ -381,16 +345,6 @@ type ResearchCardRevision struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
-// Исполнитель исследования
-type ResearchExecutor struct {
-	ID             int32              `json:"id"`
-	ResearchCardID int32              `json:"research_card_id"`
-	UserID         int32              `json:"user_id"`
-	RoleInResearch string             `json:"role_in_research"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
-}
-
 // Метод исследования
 type ResearchMethod struct {
 	ID                int32              `json:"id"`
@@ -401,16 +355,6 @@ type ResearchMethod struct {
 	IsActive          bool               `json:"is_active"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
-}
-
-// Дата отбора пробы по карточке
-type ResearchSamplingDate struct {
-	ID             int32              `json:"id"`
-	ResearchCardID int32              `json:"research_card_id"`
-	SamplingDate   pgtype.Date        `json:"sampling_date"`
-	Note           pgtype.Text        `json:"note"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
 // Тип научного исследования

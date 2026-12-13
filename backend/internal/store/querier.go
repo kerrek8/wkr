@@ -19,7 +19,6 @@ type Querier interface {
 	CreateAIAudit(ctx context.Context, arg CreateAIAuditParams) error
 	CreateAIRequest(ctx context.Context, arg CreateAIRequestParams) (int64, error)
 	CreateAIResult(ctx context.Context, arg CreateAIResultParams) error
-	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (int64, error)
 	CreateCard(ctx context.Context, arg CreateCardParams) (int32, error)
 	CreateCardMethod(ctx context.Context, arg CreateCardMethodParams) (int32, error)
 	CreateFileImportError(ctx context.Context, arg CreateFileImportErrorParams) error
@@ -40,7 +39,6 @@ type Querier interface {
 	CreateUser(ctx context.Context, arg CreateUserParams) (int32, error)
 	DeactivateTemplates(ctx context.Context, templateType string) error
 	DeactivateUser(ctx context.Context, id int32) error
-	DeleteAttachmentEmbeddings(ctx context.Context, attachmentID int64) error
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteUserSessions(ctx context.Context, userID int32) error
 	FailAIRequest(ctx context.Context, arg FailAIRequestParams) error
@@ -58,8 +56,6 @@ type Querier interface {
 	GetSampleContext(ctx context.Context, id int32) (GetSampleContextRow, error)
 	GetUserBySessionToken(ctx context.Context, tokenHash string) (GetUserBySessionTokenRow, error)
 	GetUserForLogin(ctx context.Context, lower string) (GetUserForLoginRow, error)
-	GetVisibleAttachment(ctx context.Context, arg GetVisibleAttachmentParams) (GetVisibleAttachmentRow, error)
-	GetVisibleAttachmentForProcessing(ctx context.Context, arg GetVisibleAttachmentForProcessingParams) (GetVisibleAttachmentForProcessingRow, error)
 	ImportFileExists(ctx context.Context, arg ImportFileExistsParams) (bool, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) error
 	InsertRevision(ctx context.Context, arg InsertRevisionParams) error
@@ -94,7 +90,6 @@ type Querier interface {
 	UpdateCard(ctx context.Context, arg UpdateCardParams) (pgconn.CommandTag, error)
 	UpdateSample(ctx context.Context, arg UpdateSampleParams) (pgconn.CommandTag, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
-	UpsertAttachmentEmbedding(ctx context.Context, arg UpsertAttachmentEmbeddingParams) error
 	UserForDeactivation(ctx context.Context, id int32) (UserForDeactivationRow, error)
 }
 
