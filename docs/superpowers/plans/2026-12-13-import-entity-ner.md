@@ -83,7 +83,7 @@
 - [x] **Step 3: Refactor import finalization so no DB transaction spans parsing or NER.** Persist the processing row in a short transaction, parse and call NER outside a transaction, then use a short transaction for the final report/status and (for `direct_write`) the business writes. Local rules remain authoritative; AI failures only add warnings. On parse/write failure, store the existing error report and error row without leaving partial domain writes.
 - [x] **Step 4: Run the focused integration test and existing import package tests.** Run: `cd backend && VNIRO_INTEGRATION=1 go test ./internal/integration -run 'TestImportReportsIncludeNER|TestImportReportsRejectedFiles' -count=1` and `cd backend && go test ./internal/httpapi -run 'TestImport|TestExtractImportEntities' -count=1`.
 - [x] **Step 5: Update `docs/PROJECT.md`** to describe advisory NER in import reports for both modes and the private endpoint boundary; do not document the internal endpoint as public API.
-- [ ] **Step 6: Commit the end-to-end import integration and documentation** with the eval `commit` namespace.
+- [x] **Step 6: Commit the end-to-end import integration and documentation** with the eval `commit` namespace (`44b390fca3`).
 
 ### Task 4: Run final focused Go and AI verification
 
