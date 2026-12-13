@@ -17,7 +17,7 @@ def metadata(provenance: dict[str, Any]) -> dict[str, Any]:
 
 def run(data: bytes, request: DocumentProcessRequest) -> DocumentProcessResponse:
     actual_hash = hashlib.sha256(data).hexdigest()
-    provenance = {"research_card_id": request.research_card_id, "attachment_id": request.attachment_id, "sha256": actual_hash, "file_name": request.file_name, "mime_type": request.mime_type}
+    provenance = {"import_file_id": request.import_file_id, "sha256": actual_hash, "file_name": request.file_name, "mime_type": request.mime_type}
     try:
         if actual_hash != request.sha256.lower():
             raise HTTPException(422, {"code": "content_hash_mismatch", "message": "Document content hash does not match"})
@@ -28,7 +28,7 @@ def run(data: bytes, request: DocumentProcessRequest) -> DocumentProcessResponse
         chunks: list[DocumentChunk] = []
         warnings = extracted.warnings + chunk_warnings
         for chunk, vector in zip(text_chunks, vectors, strict=True):
-            identifier = f"attachment:{request.attachment_id}:{actual_hash[:16]}:{chunk.number}"
+            identifier = f"import_file:{request.import_file_id}:{actual_hash[:16]}:{chunk.number}"
             entities, entity_warnings = local_models.recognize_entities(chunk.text, identifier)
             warnings.extend(entity_warnings)
             chunk_provenance = {**provenance, "chunk_id": identifier, "chunk_number": chunk.number, "char_start": chunk.start, "char_end": chunk.end}

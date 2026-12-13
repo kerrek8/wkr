@@ -87,8 +87,7 @@ class EmbeddingResponse(BaseModel):
 
 
 class DocumentProcessRequest(BaseModel):
-    research_card_id: int = Field(gt=0)
-    attachment_id: int = Field(gt=0)
+    import_file_id: int = Field(gt=0)
     file_name: str = Field(min_length=1, max_length=255)
     mime_type: str = Field(min_length=1, max_length=200)
     sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")

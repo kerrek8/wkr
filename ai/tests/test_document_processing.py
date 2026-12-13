@@ -85,7 +85,7 @@ def test_pdf_extracts_existing_text_layer():
     ("report.csv", "text/csv", pdf_bytes()),
 ])
 def test_unsupported_text_sources_have_stable_415(name, mime, data):
-    response = client.post("/v1/document-process", files={"file": (name, data, mime)}, data={"research_card_id": "2", "attachment_id": "4"})
+    response = client.post("/v1/document-process", files={"file": (name, data, mime)}, data={"import_file_id": "4"})
     assert response.status_code == 415
     detail = response.json()["detail"]
     assert detail["error"]["code"] == "unsupported_text_source"
@@ -93,12 +93,12 @@ def test_unsupported_text_sources_have_stable_415(name, mime, data):
     assert detail["dimensions"] == 384
     assert detail["model"] == settings().ner_model
     assert detail["embedding_model"] == settings().embedding_model
-    assert detail["provenance"]["attachment_id"] == 4
+    assert detail["provenance"]["import_file_id"] == 4
 
 
 @pytest.mark.parametrize("name,mime", [("report.docx", MIME_TYPES[".docx"]), ("report.xlsx", MIME_TYPES[".xlsx"]), ("report.pdf", "application/pdf")])
 def test_invalid_documents_return_sanitized_errors(name, mime):
-    response = client.post("/v1/document-process", files={"file": (name, b"secret invalid content", mime)}, data={"research_card_id": "2", "attachment_id": "4"})
+    response = client.post("/v1/document-process", files={"file": (name, b"secret invalid content", mime)}, data={"import_file_id": "4"})
     assert response.status_code == 422
     assert response.json()["detail"]["error"]["code"] == "invalid_document"
     assert "secret invalid content" not in response.text
@@ -214,7 +214,7 @@ def fake_local_models(monkeypatch):
 
 def test_document_pipeline_metadata_and_repeatability(fake_local_models):
     data = docx_bytes()
-    form = {"research_card_id": "7", "attachment_id": "9", "sha256": hashlib.sha256(data).hexdigest()}
+    form = {"import_file_id": "15", "sha256": hashlib.sha256(data).hexdigest()}
     responses = [client.post("/v1/document-process", files={"file": ("report.docx", data, MIME_TYPES[".docx"])}, data=form) for _ in range(2)]
     assert all(response.status_code == 200 for response in responses)
     result = responses[0].json()
@@ -227,8 +227,31 @@ def test_document_pipeline_metadata_and_repeatability(fake_local_models):
     assert chunk["content_hash"] == hashlib.sha256(chunk["text"].encode()).hexdigest()
     assert chunk["entities"][0]["value"] == "Москва"
     assert chunk["entities"][0]["chunk_id"] == chunk["id"]
-    assert chunk["provenance"]["attachment_id"] == 9
+    assert chunk["provenance"]["import_file_id"] == 15
+    assert result["provenance"]["import_file_id"] == 15
+    assert "attachment_id" not in result
+    assert "attachment_id" not in result["provenance"]
+    assert "research_card_id" not in result["provenance"]
+    assert "attachment_id" not in chunk["provenance"]
+    assert chunk["id"].startswith("import_file:15:")
+    assert "attachment" not in chunk["id"]
     assert result["sha256"] == form["sha256"]
+
+def test_document_process_uses_neutral_name_when_upload_has_no_filename(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import document
+
+    seen = []
+    monkeypatch.setattr(document, "run", lambda data, request: seen.append(request.file_name))
+    upload = SimpleNamespace(
+        filename="",
+        content_type=MIME_TYPES[".docx"],
+        file=io.BytesIO(b"unused"),
+    )
+    document.document_process(file=upload, import_file_id=15)
+    assert seen == ["document"]
+
 
 
 def test_embedding_route_is_local_with_sanitized_provenance(fake_local_models):
@@ -258,7 +281,7 @@ def test_model_load_failure_is_sanitized_and_versioned(monkeypatch):
     def unavailable(*args):
         raise OSError("private model path and secret")
     monkeypatch.setattr(local_models, "_load_embedding", unavailable)
-    response = client.post("/v1/document-process", files={"file": ("report.csv", "Москва".encode(), "text/csv")}, data={"research_card_id": "2", "attachment_id": "4"})
+    response = client.post("/v1/document-process", files={"file": ("report.csv", "Москва".encode(), "text/csv")}, data={"import_file_id": "4"})
     assert response.status_code == 503
     assert "private model path" not in response.text
     detail = response.json()["detail"]
@@ -271,7 +294,7 @@ def test_document_hash_mismatch_rejected_before_models(monkeypatch):
     def unexpected(*args):
         pytest.fail("Hash mismatch reached model")
     monkeypatch.setattr(local_models, "embed_texts", unexpected)
-    response = client.post("/v1/document-process", files={"file": ("report.csv", b"hello", "text/csv")}, data={"research_card_id": "2", "attachment_id": "4", "sha256": "0" * 64})
+    response = client.post("/v1/document-process", files={"file": ("report.csv", b"hello", "text/csv")}, data={"import_file_id": "4", "sha256": "0" * 64})
     assert response.status_code == 422
     assert response.json()["detail"]["error"]["code"] == "content_hash_mismatch"
 
@@ -330,8 +353,8 @@ def test_source_reference_values_cannot_smuggle_objects():
 
     assert source_references([
         {"id": {"secret": "drop"}},
-        {"id": "safe", "title": {"secret": "drop"}, "document_id": {"secret": "drop"}, "attachment_id": 9},
-    ]) == [{"id": "safe", "attachment_id": 9}]
+        {"id": "safe", "title": {"secret": "drop"}, "document_id": 22, "attachment_id": 9, "import_file_id": 15, "research_card_id": 3},
+    ]) == [{"id": "safe", "document_id": 22, "research_card_id": 3}]
 
 
 def test_embedding_model_is_initialized_once_across_requests(monkeypatch):
@@ -369,7 +392,7 @@ def test_document_rejects_bad_embedding_before_ner(monkeypatch):
 
     monkeypatch.setattr(local_models, "_load_embedding", lambda *args: Model())
     monkeypatch.setattr(local_models, "recognize_entities", unexpected)
-    response = client.post("/v1/document-process", files={"file": ("report.csv", b"known sentence", "text/csv")}, data={"research_card_id": "2", "attachment_id": "4"})
+    response = client.post("/v1/document-process", files={"file": ("report.csv", b"known sentence", "text/csv")}, data={"import_file_id": "4"})
     assert response.status_code == 502
     detail = response.json()["detail"]
     assert detail["error"]["code"] == "embedding_dimension_mismatch"

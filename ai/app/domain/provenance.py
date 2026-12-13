@@ -18,7 +18,7 @@ def source_references(value: Any) -> list[dict[str, Any]]:
             maximum = 2000 if key == "uri" else 500
             if isinstance(field, str) and field:
                 reference[key] = field[:maximum]
-        for key in ("document_id", "attachment_id", "research_card_id", "chunk_number"):
+        for key in ("document_id", "research_card_id", "chunk_number"):
             field = item.get(key)
             if isinstance(field, int) and not isinstance(field, bool) and field >= 0:
                 reference[key] = field
