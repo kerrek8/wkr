@@ -726,27 +726,16 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "database_error", "Не удалось сохранить файл импорта")
 			return
 		}
+		if err = tx.Commit(r.Context()); err != nil {
+			writeError(w, 500, "database_error", "Не удалось сохранить файл импорта")
+			return
+		}
 		plan, parseErr := importDocumentData(content, profile)
 		if parseErr == nil && len(plan.Cards) != 1 {
 			parseErr = fmt.Errorf("ожидалась ровно одна карточка")
 		}
 		if parseErr != nil {
-			result, marshalErr := json.Marshal(map[string]string{"code": "parse_error", "message": parseErr.Error()})
-			if marshalErr != nil {
-				rollbackOperation(r.Context(), tx)
-				writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
-				return
-			}
-			err = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result})
-			if err == nil {
-				err = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "parse_error", Message: parseErr.Error(), Details: result})
-			}
-			if err == nil {
-				err = tx.Commit(r.Context())
-			} else {
-				rollbackOperation(r.Context(), tx)
-			}
-			if err != nil {
+			if err = s.recordImportFileError(r.Context(), fileID, "parse_error", parseErr.Error()); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить ошибку разбора")
 				return
 			}
@@ -765,13 +754,34 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		}
 		resultData["card"] = cardData
 		resultData["sample"] = sampleData
+		nerResult, nerErr := s.extractImportEntities(r, fileID, header.Filename, content, hash)
+		if nerErr != nil {
+			slog.Warn("import entity extraction unavailable", "import_file_id", fileID, "error", nerErr)
+			resultData["entity_extraction"] = map[string]string{
+				"status": "unavailable", "warning": "entity_extraction_unavailable",
+			}
+		} else {
+			resultData["entity_extraction"] = nerResult
+		}
 		if mode == "validate_only" {
+			tx, err = s.db.Begin(r.Context())
+			if err != nil {
+				writeError(w, 500, "database_error", "Не удалось начать проверку файла импорта")
+				return
+			}
+			txStore = s.store.WithTx(tx)
 			var result []byte
 			result, err = json.Marshal(resultData)
 			if err == nil {
 				err = txStore.MarkValidatedImportFile(r.Context(), store.MarkValidatedImportFileParams{ID: fileID, Result: result})
 			}
 		} else {
+			tx, err = s.db.Begin(r.Context())
+			if err != nil {
+				writeError(w, 500, "database_error", "Не удалось начать запись файла импорта")
+				return
+			}
+			txStore = s.store.WithTx(tx)
 			hasSample := len(cardData.Samples) > 0
 			var speciesID, researchTypeID, waterBodyID int32
 			var examined int32
@@ -892,7 +902,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			rollbackOperation(r.Context(), tx)
-			if err = s.recordRejectedImportFile(r.Context(), batchID, header.Filename, header.Size, "import_error", "Не удалось записать данные файла"); err != nil {
+			if err = s.recordImportFileError(r.Context(), fileID, "import_error", "Не удалось записать данные файла"); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить ошибку импорта")
 				return
 			}
@@ -948,6 +958,28 @@ func (s *server) recordRejectedImportFile(ctx context.Context, batchID int64, na
 	if err := queries.CreateFileImportError(ctx, store.CreateFileImportErrorParams{
 		ImportFileID: id, ErrorCode: code, Message: message, Details: result,
 	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *server) recordImportFileError(ctx context.Context, fileID int64, code, message string) error {
+	result, err := json.Marshal(map[string]string{"code": code, "message": message})
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	queries := s.store.WithTx(tx)
+	if err = queries.MarkImportFileError(ctx, store.MarkImportFileErrorParams{ID: fileID, Result: result}); err != nil {
+		rollbackOperation(ctx, tx)
+		return err
+	}
+	if err = queries.CreateImportError(ctx, store.CreateImportErrorParams{
+		ImportFileID: fileID, ErrorCode: code, Message: message, Details: result,
+	}); err != nil {
+		rollbackOperation(ctx, tx)
 		return err
 	}
 	return tx.Commit(ctx)

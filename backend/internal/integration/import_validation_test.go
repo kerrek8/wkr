@@ -4,16 +4,24 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/vniro/web-mvp/backend/internal/config"
+	"github.com/vniro/web-mvp/backend/internal/httpapi"
 )
 
 func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
@@ -477,5 +485,160 @@ WHERE c.contype = 'f'
 		if !errors.As(err, &postgresError) || postgresError.Code != "23503" {
 			t.Fatalf("expected foreign-key restriction, got %v", err)
 		}
+	}
+}
+func TestImportReportsIncludeNER(t *testing.T) {
+	h := newIntegrationHarness(t)
+	wantFiles := map[string][]byte{
+		"validate.docx":    integrationDOCX(t),
+		"direct.docx":      integrationDOCX(t),
+		"unavailable.docx": integrationDOCX(t),
+		"invalid.docx":     []byte("not a DOCX"),
+	}
+	calls := 0
+	aiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		importFileID, err := strconv.ParseInt(r.FormValue("import_file_id"), 10, 64)
+		if err != nil || importFileID <= 0 {
+			t.Errorf("AI request import_file_id = %q, err=%v", r.FormValue("import_file_id"), err)
+			http.Error(w, "bad file id", http.StatusBadRequest)
+			return
+		}
+		hash := r.FormValue("sha256")
+		file, header, err := r.FormFile("file")
+		if err != nil {
+			t.Errorf("AI request file: %v", err)
+			http.Error(w, "missing file", http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		content, err := io.ReadAll(file)
+		if err != nil {
+			t.Errorf("read AI request file: %v", err)
+			http.Error(w, "bad file", http.StatusBadRequest)
+			return
+		}
+		wantContent, ok := wantFiles[header.Filename]
+		if !ok || !bytes.Equal(content, wantContent) {
+			t.Errorf("AI request file %q does not match uploaded DOCX", header.Filename)
+		}
+		sum := sha256.Sum256(content)
+		wantHash := hex.EncodeToString(sum[:])
+		if hash != wantHash {
+			t.Errorf("AI request hash = %q, want %q", hash, wantHash)
+		}
+		var persisted bool
+		if err := h.pool.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM import_files WHERE id = $1)`, importFileID).Scan(&persisted); err != nil || !persisted {
+			t.Errorf("processing import file %d is not committed before NER: persisted=%t err=%v", importFileID, persisted, err)
+			http.Error(w, "file is not committed", http.StatusInternalServerError)
+			return
+		}
+		if header.Filename == "unavailable.docx" {
+			http.Error(w, "NER unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "succeeded", "pipeline_version": "import-entity-ner-v1",
+			"model": "integration-model", "ner_model": "integration-ner",
+			"file_name": header.Filename, "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+			"sha256": hash, "import_file_id": importFileID,
+			"entities": []map[string]any{{"type": "ORG", "value": "VNIRO", "normalized_value": "VNIRO", "start": 0, "end": 5}},
+			"warnings": []string{},
+			"provenance": map[string]any{
+				"import_file_id": importFileID, "sha256": hash, "file_name": header.Filename,
+				"mime_type":   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				"chunk_count": 1, "entity_count": 1,
+			},
+		})
+	}))
+	defer aiServer.Close()
+
+	cfg := config.Config{AIURL: aiServer.URL, SessionTTL: 2 * time.Hour}
+	server := httptest.NewServer(httpapi.NewHandler(h.pool, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
+
+	upload := func(mode, name string, content []byte) int {
+		t.Helper()
+		var batch bytes.Buffer
+		writer := multipart.NewWriter(&batch)
+		if mode != "" {
+			if err := writer.WriteField("mode", mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		part, err := writer.CreateFormFile("files", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = part.Write(content); err != nil {
+			t.Fatal(err)
+		}
+		if err = writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		resp, err := client.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		responseBody, readErr := io.ReadAll(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("close import response: %v", closeErr)
+		}
+		if readErr != nil || resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("import %q: %v %d %s", name, readErr, resp.StatusCode, responseBody)
+		}
+		return responseID(t, responseBody)
+	}
+	report := func(batchID int, name string) map[string]any {
+		t.Helper()
+		status, _, body := client.request(t, http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", batchID), nil)
+		if status != http.StatusOK {
+			t.Fatalf("report: %d %s", status, body)
+		}
+		for _, file := range aiObjects(t, decodeObject(t, body), "files") {
+			if file["file_name"] == name {
+				result, ok := file["result"].(map[string]any)
+				if !ok {
+					t.Fatalf("file result is not an object: %s", mustJSON(file))
+				}
+				return result
+			}
+		}
+		t.Fatalf("file %q absent from import report: %s", name, body)
+		return nil
+	}
+
+	validateBatch := upload("validate_only", "validate.docx", wantFiles["validate.docx"])
+	if extraction, ok := report(validateBatch, "validate.docx")["entity_extraction"].(map[string]any); !ok || extraction["status"] != "succeeded" || len(aiObjects(t, extraction, "entities")) != 1 {
+		t.Fatalf("validate-only report lacks NER result: %s", mustJSON(extraction))
+	}
+	directBatch := upload("direct_write", "direct.docx", wantFiles["direct.docx"])
+	if extraction, ok := report(directBatch, "direct.docx")["entity_extraction"].(map[string]any); !ok || extraction["status"] != "succeeded" || len(aiObjects(t, extraction, "entities")) != 1 {
+		t.Fatalf("direct-write report lacks NER result: %s", mustJSON(extraction))
+	}
+	unavailableBatch := upload("direct_write", "unavailable.docx", wantFiles["unavailable.docx"])
+	unavailableResult := report(unavailableBatch, "unavailable.docx")
+	if _, ok := unavailableResult["card_id"]; !ok {
+		t.Fatalf("direct-write result omitted the created card after NER failure: %s", mustJSON(unavailableResult))
+	}
+	if extraction, ok := unavailableResult["entity_extraction"].(map[string]any); !ok || extraction["status"] != "unavailable" || extraction["warning"] != "entity_extraction_unavailable" {
+		t.Fatalf("NER failure is not reported as a safe advisory warning: %s", mustJSON(extraction))
+	}
+	callsBeforeInvalid := calls
+	invalidBatch := upload("validate_only", "invalid.docx", wantFiles["invalid.docx"])
+	invalidResult := report(invalidBatch, "invalid.docx")
+	if calls != callsBeforeInvalid || invalidResult["entity_extraction"] != nil {
+		t.Fatalf("NER was called for invalid local parse: calls before=%d after=%d, result=%s", callsBeforeInvalid, calls, mustJSON(invalidResult))
 	}
 }
