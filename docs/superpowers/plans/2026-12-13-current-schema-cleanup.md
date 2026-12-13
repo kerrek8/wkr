@@ -69,30 +69,29 @@
 **Файлы:** `ai/app/api/document.py`, `ai/app/domain/contracts.py`, `ai/app/domain/provenance.py`, `ai/app/pipelines/document.py`, `ai/tests/test_document_processing.py`, внутренний AI OpenAPI из FastAPI/Pydantic.
 
 **Шаги (TDD):**
-1. Сначала обновить тесты: `import_file_id` входит в provenance и chunk IDs; `attachment_id` и обязательный `research_card_id` не являются контрактом.
+1. Сначала обновить тесты: `import_file_id` входит в provenance и chunk IDs обработки DOCX; `attachment_id` и обязательный `research_card_id` не являются контрактом.
 2. Запустить целевые тесты до реализации.
 
 **Команда RED:** `python -m pytest tests/test_document_processing.py -q` из `ai/`.
 **Expected:** новые assertions падают на старом attachment provenance/контракте.
 
 3. Обновить request/response pipeline на `import_file_id`; сохранить hash validation, extraction, chunking, NER, лимиты и ошибочные ответы.
-4. Удалить attachment terms/allowlist из provenance и внутреннего AI OpenAPI; не добавлять импортные vectors в `document_embeddings`/RAG.
+4. Удалить `attachment_id` из generic RAG `source_references`, сохранив поддерживаемую provenance карточек/сгенерированных документов. Не включать `import_file_id` в RAG source allowlist и не добавлять импортные vectors в `document_embeddings`.
 
 **Проверка блока:** `python -m pytest tests/test_document_processing.py -q` и `python -m pytest -q` из `ai/`.
 **Expected:** целевые тесты и весь AI suite проходят.
 
 ## Task 4: Удалить остатки типа вложений и актуализировать точку входа
 
-**Файлы:** `frontend/src/main.tsx`, `frontend/src/styles.css` (только если attachment-only правила больше не используются), `backend/openapi.yaml`, `docs/PROJECT.md`, `docs/ROADMAP.md`; другие поддерживаемые документы — только при подтверждённом устаревшем утверждении.
+**Файлы:** `frontend/src/main.tsx`, `frontend/src/styles.css` (только если attachment-only правила больше не используются), `backend/openapi.yaml`, `docs/PROJECT.md`, `docs/ROADMAP.md`, `docs/ROADMAP_ACCEPTANCE.md`; другие поддерживаемые документы — только при подтверждённом устаревшем утверждении.
 
 **Шаги:**
 1. Удалить `attachments` из типа карточки и только attachment-specific отображение/стили; сохранить DOCX import и AI card/document источники.
 2. Удалить пользовательский attachment contract из Go OpenAPI; внутренний NER контракт описать через AI OpenAPI, не добавлять его в Go API.
-3. Обновить карту проекта: миграции `0001`–`0003`, реальные upload/import поверхности, команды проверок и границы AI retrieval.
-4. Исправить противоречие в roadmap о scope схемы и устаревшие известные ошибки attachment endpoint; явно указать, что переписанные миграции — только для чистой БД и не обновляют версию 5.
-5. Сохранить незавершённые roadmap-функции; пометить только реально выполненную в этой работе веху чистой схемы.
+3. Обновить карту проекта: миграции `0001`–`0003`, реальные upload/import поверхности, команды проверок и границы AI retrieval. Удалить из `docs/PROJECT.md` явно неактивный альтернативный раздел «Справочная проектная модель данных», не используемый приложением и исключённый из roadmap.
+4. Исправить противоречие в roadmap о scope схемы и устаревшие известные ошибки attachment endpoint. Добавить milestone 1 по чистой схеме как unchecked в `ROADMAP.md` и добавить его критерии/пустые поля результата в `ROADMAP_ACCEPTANCE.md`; явно указать, что переписанные миграции предназначены только для чистой БД и не обновляют версию 5.
+5. Сохранить незавершённые roadmap-функции; Task 5 отметит новую веху выполненной только после регрессии и внесёт реальные результаты в оба roadmap-документа.
 6. Проверить сопровождаемую документацию на устаревшие названия таблиц/маршрутов. Не удалять пользовательские/private QA файлы, HTTP `Content-Disposition` и поддержку импорта DOCX.
-
 **Проверка блока:** `bun run check && bun run build` из `frontend/`; вручную сверить ссылки/команды/миграции в обновлённых документах с текущей структурой и регистрацией маршрутов.
 **Expected:** frontend type-check/build проходят; документы описывают только активную схему и API.
 
@@ -104,7 +103,7 @@
 1. Повторно применить `0001`–`0003` с нуля и выполнить schema shape/FK/vector compatibility tests.
 2. Выполнить полный набор тестов, integration acceptance, build и доступный Go lint.
 3. При сбоях отделить независимые существующие причины; не скрывать их и не расширять scope.
-4. Отметить в roadmap только завершённую веху чистой схемы/неиспользуемых моделей.
+4. После успешных проверок отметить выполненной только новую веху чистой схемы в `docs/ROADMAP.md` и `docs/ROADMAP_ACCEPTANCE.md`, указав фактические команды/результаты.
 
 **Проверка блока:** `task test`; `task test:backend:integration`; `task build`; `golangci-lint run` из `backend/`, если доступен.
 **Expected:** все команды проходят; миграции и integration tests используют только временную БД; пользовательская БД не затронута.
