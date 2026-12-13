@@ -852,8 +852,9 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			}
 			cardID, cardErr := txStore.CreateImportedCard(r.Context(), store.CreateImportedCardParams{
 				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardData.Title, //nolint:gosec // User IDs originate from int32 database columns.
-				Column4: cardData.CatchPeriodText, Column5: cardData.CatchDateStart, Column6: cardData.CatchDateEnd,
-				Column7: cardData.AnalysisDateStart, Column8: cardData.AnalysisDateEnd, Column9: cardData.Conclusion,
+				CatchPeriodText: cardData.CatchPeriodText, CatchDateStart: cardData.CatchDateStart,
+				CatchDateEnd: cardData.CatchDateEnd, AnalysisDateStart: cardData.AnalysisDateStart,
+				AnalysisDateEnd: cardData.AnalysisDateEnd, Conclusion: cardData.Conclusion,
 			})
 			err = cardErr
 			if err == nil && (researchTypeID != 0 || waterBodyID != 0) {

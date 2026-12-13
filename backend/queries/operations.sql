@@ -82,14 +82,14 @@ UPDATE import_files SET status='created',result=$2 WHERE id=$1;
 
 -- name: CreateImportedCard :one
 INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,conclusion)
-VALUES ($1,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM water_bodies ORDER BY id LIMIT 1),(SELECT id FROM card_statuses WHERE code='draft'),$2,$3,NULLIF($4,''),NULLIF($5,'')::date,NULLIF($6,'')::date,NULLIF($7,'')::date,NULLIF($8,'')::date,NULLIF($9,'')) RETURNING id;
+VALUES (sqlc.arg('card_number')::varchar,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM water_bodies ORDER BY id LIMIT 1),(SELECT id FROM card_statuses WHERE code='draft'),sqlc.arg('created_by')::int,sqlc.arg('title')::varchar,NULLIF(sqlc.arg('catch_period_text')::text,''),NULLIF(sqlc.arg('catch_date_start')::text,'')::date,NULLIF(sqlc.arg('catch_date_end')::text,'')::date,NULLIF(sqlc.arg('analysis_date_start')::text,'')::date,NULLIF(sqlc.arg('analysis_date_end')::text,'')::date,NULLIF(sqlc.arg('conclusion')::text,'')) RETURNING id;
 
 -- name: FindFishSpecies :one
 SELECT id FROM fish_species WHERE lower(code)=lower($1) OR lower(common_name)=lower($1) ORDER BY id LIMIT 1;
 
 -- name: CreateImportedSample :one
-INSERT INTO fish_samples (research_card_id,fish_species_id,fish_age,examined_count,sample_weight_or_size,note)
-VALUES ($1,$2,NULLIF($3,''),$4,NULLIF($5,''),NULLIF($6,'')) RETURNING id;
+INSERT INTO fish_samples (research_card_id,fish_species_id,fish_age,examined_count,sample_weight_or_size,parasites_in_muscles_absent,note)
+VALUES (sqlc.arg('research_card_id')::int,sqlc.arg('fish_species_id')::int,NULLIF(sqlc.arg('fish_age')::text,''),sqlc.arg('examined_count')::int,NULLIF(sqlc.arg('sample_weight_or_size')::text,''),sqlc.arg('parasites_in_muscles_absent')::bool,NULLIF(sqlc.arg('note')::text,'')) RETURNING id;
 
 -- name: MarkCreatedImportFile :exec
 UPDATE import_files SET status='created',research_card_id=$2,result=$3 WHERE id=$1;

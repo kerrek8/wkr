@@ -203,21 +203,26 @@ func assertImportProvenance(t *testing.T, tables [][][]string, content []byte, p
 			t.Error("import source paragraph does not contain its retained raw value")
 		}
 	}
-	for _, card := range plan.Cards {
-		for _, sample := range card.Samples {
-			for _, measurement := range sample.Measurements {
+	for cardIndex := range plan.Cards {
+		card := &plan.Cards[cardIndex]
+		for sampleIndex := range card.Samples {
+			sample := &card.Samples[sampleIndex]
+			for measurementIndex := range sample.Measurements {
+				measurement := &sample.Measurements[measurementIndex]
 				if source := measurement.Source; source.Raw == "" || strings.TrimSpace(measurement.RawDisplayValue) != assertCell(source) {
 					t.Error("measurement preview value does not match its source coordinate")
 				}
 			}
-			for _, finding := range sample.Findings {
+			for findingIndex := range sample.Findings {
+				finding := &sample.Findings[findingIndex]
 				if source := finding.Source; source.Raw == "" || strings.TrimSpace(finding.Raw) != assertCell(source) {
 					t.Error("finding preview value does not match its source coordinate")
 				}
 			}
 		}
 	}
-	for _, issue := range plan.Issues {
+	for issueIndex := range plan.Issues {
+		issue := &plan.Issues[issueIndex]
 		source := issue.Source
 		if source.Raw == "" {
 			t.Error("import issue lost its source value")

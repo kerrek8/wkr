@@ -16,7 +16,18 @@ INSERT INTO parasitology_findings (
     extensity_percent, intensity_mean, amplitude_min, amplitude_max,
     abundance_index, average_number
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+VALUES (
+    sqlc.arg('fish_sample_id')::int,
+    sqlc.arg('parasite_id')::int,
+    sqlc.narg('localization_id')::int,
+    sqlc.narg('infected_count')::int,
+    sqlc.narg('extensity_percent')::numeric,
+    sqlc.narg('intensity_mean')::numeric,
+    sqlc.narg('amplitude_min')::int,
+    sqlc.narg('amplitude_max')::int,
+    sqlc.narg('abundance_index')::numeric,
+    sqlc.narg('average_number')::numeric
+)
 RETURNING id;
 
 -- name: UpdateSample :execresult

@@ -39,7 +39,7 @@ func (s *server) createMeasurement(w http.ResponseWriter, r *http.Request) {
 	id, err := s.store.CreateMeasurement(r.Context(), store.CreateMeasurementParams{
 		FishSampleID:     int32(sampleID),
 		IndicatorID:      int32(input.IndicatorID),
-		Column3:          input.ValueQualifier,
+		ValueQualifier:   input.ValueQualifier,
 		NumericValue:     nullableNumeric(input.NumericValue),
 		TextValue:        nullableText(input.TextValue),
 		BooleanValue:     nullableBool(input.BooleanValue),
