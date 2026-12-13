@@ -176,6 +176,63 @@ func TestImportGoldenDOCX(t *testing.T) {
 	}
 }
 
+func assertImportProvenance(t *testing.T, tables [][][]string, content []byte, plan importPlan) {
+	t.Helper()
+	text, err := extractDocxText(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paragraphs := strings.Split(text, "\n")
+	assertCell := func(source importSource) string {
+		t.Helper()
+		if source.Table < 1 || source.Table > len(tables) || source.Row < 1 || source.Row > len(tables[source.Table-1]) {
+			t.Error("import source points outside the source document")
+			return ""
+		}
+		row := tables[source.Table-1][source.Row-1]
+		if source.Column < 1 || source.Column > len(row) {
+			t.Error("import source column points outside the source document")
+			return ""
+		}
+		return strings.TrimSpace(row[source.Column-1])
+	}
+	assertParagraph := func(source importSource) {
+		t.Helper()
+		if source.Paragraph < 1 || source.Paragraph > len(paragraphs) ||
+			!strings.Contains(paragraphs[source.Paragraph-1], source.Raw) {
+			t.Error("import source paragraph does not contain its retained raw value")
+		}
+	}
+	for _, card := range plan.Cards {
+		for _, sample := range card.Samples {
+			for _, measurement := range sample.Measurements {
+				if source := measurement.Source; source.Raw == "" || strings.TrimSpace(measurement.RawDisplayValue) != assertCell(source) {
+					t.Error("measurement preview value does not match its source coordinate")
+				}
+			}
+			for _, finding := range sample.Findings {
+				if source := finding.Source; source.Raw == "" || strings.TrimSpace(finding.Raw) != assertCell(source) {
+					t.Error("finding preview value does not match its source coordinate")
+				}
+			}
+		}
+	}
+	for _, issue := range plan.Issues {
+		source := issue.Source
+		if source.Raw == "" {
+			t.Error("import issue lost its source value")
+			continue
+		}
+		if source.Table > 0 {
+			if source.Raw != assertCell(source) {
+				t.Error("import issue source cell does not match its retained raw value")
+			}
+		} else {
+			assertParagraph(source)
+		}
+	}
+}
+
 func TestImportTableRowsRejectsIncompleteVerticalMerge(t *testing.T) {
 	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Header</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl></w:body></w:document>`)
 	if _, err := importTableRows(input); err == nil {
