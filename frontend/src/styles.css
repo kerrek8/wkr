@@ -57,6 +57,33 @@ tbody tr:hover { background: #f7fbff; }
 .badge.archived { background: #e8e8ec; color: #55596a; }
 .overlay { position: fixed; inset: 0; background: rgb(16 35 50 / 38%); display: grid; place-items: center; padding: 20px; z-index: 3; }
 .dialog { width: min(720px, 100%); max-height: 90vh; overflow-y: auto; padding: 28px; display: grid; gap: 18px; }
+ .import-dialog { width: min(920px, 100%); }
+ .import-dialog > p { margin: 0; }
+ .import-mapping { border: 1px solid var(--color-border); border-radius: 10px; padding: 12px 14px; }
+ .import-mapping > summary, .import-detail > summary { cursor: pointer; font-weight: 600; }
+ .import-mapping-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+ .import-mapping-grid label { color: var(--color-text-secondary); font-size: var(--font-size-label); }
+ .import-preview { display: grid; gap: 12px; }
+ .import-preview-summary, .import-file-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+ .import-preview-summary p, .import-file-preview p, .import-card-preview p { margin: 0; }
+ .import-file-preview { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--color-border); border-radius: 10px; }
+ .import-file-head > strong, .import-card-preview h4 { overflow-wrap: anywhere; }
+ .import-error { background: #fff0f0; color: #8f1d1d; }
+ .import-ok { background: #e6f4ea; color: #176139; }
+ .import-card-preview { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+ .import-card-preview h4 { margin: 0; }
+ .import-facts { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+ .import-facts dt { color: var(--color-text-muted); }
+ .import-facts dd { margin: 0; overflow-wrap: anywhere; }
+ .import-detail ul, .import-issues ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 20px; }
+ .import-detail li { display: grid; gap: 4px; overflow-wrap: anywhere; }
+ .import-issues { border-top: 1px solid var(--color-border); padding-top: 10px; }
+ .import-issues h4 { margin: 0; }
+ .import-issues small { color: var(--color-text-muted); }
+ .import-write { display: grid; gap: 10px; border-top: 1px solid var(--color-border); padding-top: 14px; }
+ label.import-confirm { display: flex; grid-template-columns: auto 1fr; align-items: start; gap: 10px; }
+ .import-confirm input { width: auto; margin: 4px 0 0; }
+ @media (max-width: 720px) { .import-mapping-grid, .import-facts { grid-template-columns: 1fr; } .import-preview-summary, .import-file-head { flex-direction: column; } }
 .dialog-head { display: flex; justify-content: space-between; gap: 18px; align-items: start; }
 .facts { display: grid; grid-template-columns: 150px 1fr; gap: 8px 18px; margin: 0; }
 .facts dt { color: #63778a; }

@@ -14,7 +14,13 @@ type CardDetails = Card & { research_type_id: number; water_body_id: number; cat
 type Option = { id: number; name: string; code?: string; category?: string; value_kind?: string };
 type Dictionaries = { research_types: Option[]; water_bodies: Option[]; zones: Option[]; departments: Option[]; users: Option[]; fishing_gears: Option[]; fish_species: Option[]; indicators: Option[]; parasites: Option[]; organ_localizations: Option[]; research_methods: Option[]; sanitary_statuses: Option[] };
 type ImportSummary = { created: number; validated: number; skipped: number; error: number };
-type ImportResult = { id: number; status: string; created?: number; validated?: number; skipped?: number; error?: number; summary?: ImportSummary; files?: Array<{ file_name: string; status: string; result?: { title?: string }; error?: string; errors?: Array<{ message: string }> }> };
+type ImportSource = { field?: string; table?: number; row?: number; column?: number; paragraph?: number };
+type ImportIssue = { code: string; severity: string; message: string; source?: ImportSource; candidates?: Array<Record<string, unknown>> };
+type ImportPreviewSample = { fish_species?: string; fish_age?: string; examined_count?: number; sample_weight_or_size?: string; findings?: Array<{ parasite?: string; localization?: string }>; measurements?: Array<{ indicator_code?: string; raw_display_value?: string }> };
+type ImportPreviewCard = { title?: string; card_number?: string; research_type?: string; water_body?: string; catch_period_text?: string; catch_date_start?: string; catch_date_end?: string; analysis_date_start?: string; analysis_date_end?: string; conclusion?: string; samples?: ImportPreviewSample[]; methods?: Array<{ name?: string }> };
+type ImportResolution = { kind: string; name: string; id: number; created: boolean };
+type ImportFileReport = { id: number; file_name: string; status: string; result?: { title?: string; profile?: string; validated?: boolean; cards?: ImportPreviewCard[]; issues?: ImportIssue[]; candidates?: Array<Record<string, unknown>>; references_created?: ImportResolution[]; entity_extraction?: { status?: string; warning?: string; warnings?: string[]; entities?: unknown[] } }; errors?: Array<{ code?: string; message: string }> };
+type ImportResult = { id: number; status: string; mode?: string; created?: number; validated?: number; skipped?: number; error?: number; summary?: ImportSummary; files?: ImportFileReport[] };
 const adminRole = 'admin';
 const researcherRole = 'researcher';
 const labManagerRole = 'lab_manager';
@@ -104,13 +110,139 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   }
   async function logout() { await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' }); onLogout(); }
   if (showPassword) return <PasswordChange onCancel={() => setShowPassword(false)} onDone={onLogout} onChangePassword={async (currentPassword, newPassword) => { await api('/auth/password', { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) }); }} />;
-  return <div className="app"><header className="topbar"><div><img src="/favicon.svg" width="36" height="36" alt="" style={{ verticalAlign: "middle", marginRight: 8 }} /><strong>ВНИРО</strong><span>Карточки НИР</span></div><div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={() => setShowPassword(true)}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div></header><main className="content"><section className="toolbar"><div><h1>Научно-исследовательские работы</h1><p className="muted">Записей: {total}</p></div><div className="actions">{(user.role === 'admin' || user.role === 'lab_manager') && <>{user.role === 'admin' && <button className="secondary" onClick={() => setShowAudit(true)}>Журнал действий</button>}<button className="secondary" onClick={() => setShowTemplates(true)}>Шаблоны</button></>}{(user.role === 'admin' && <><button className="secondary" onClick={() => setShowBackups(true)}>Резервные копии</button></>)}{<button className="secondary" onClick={() => setShowReferences(true)}>Справочники</button>}{user.role === 'admin' && <button className="secondary" onClick={() => setShowUsers(true)}>Пользователи</button>}<button className="secondary" onClick={() => setShowImport(true)}>Импорт DOCX</button><button className="primary-action" onClick={() => setShowCreate(true)}>Новая карточка</button></div></section>{error && <p className="error banner" role="alert">{error}</p>}<section className="panel"><div className="search"><input placeholder="Номер, название, место, вид, заключение или примечание пробы" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && !loadingCards && applyFilters()} /><button className="secondary" disabled={loadingCards} onClick={applyFilters}>Найти</button></div><div className="filters"><label>Статус<select value={status} onChange={e => setStatus(e.target.value)}><option value="">Все статусы</option><option value="draft">Черновик</option><option value="in_review">На проверке</option><option value="approved">Утверждено</option><option value="archived">Архив</option></select></label><label>Начало отбора с<input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} /></label><label>Начало отбора по<input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} /></label><label>Водоём<select value={structuredFilters.water_body_id} onChange={e => setRegistryFilter(registryFilterKeys.waterBody, e.target.value)}><option value="">Все водоёмы</option>{dict.water_bodies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Зона<select value={structuredFilters.zone_id} onChange={e => setRegistryFilter(registryFilterKeys.zone, e.target.value)}><option value="">Все зоны</option>{dict.zones.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Вид рыбы<select value={structuredFilters.fish_species_id} onChange={e => setRegistryFilter(registryFilterKeys.fishSpecies, e.target.value)}><option value="">Все виды</option>{dict.fish_species.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{user.role === adminRole && <label>Подразделение<select value={structuredFilters.filter_department_id} onChange={e => setRegistryFilter(registryFilterKeys.department, e.target.value)}><option value="">Все подразделения</option>{dict.departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}<label>Исполнитель<select value={structuredFilters.executor_id} onChange={e => setRegistryFilter(registryFilterKeys.executor, e.target.value)}><option value="">Все исполнители</option>{dict.users.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div><><div className="filters"><label>Сохранённые наборы<select value={selectedSavedFilter} onChange={event => setSelectedSavedFilter(event.target.value)}><option value="">Не выбрано</option>{savedFilters.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label><div className="actions"><button type="button" className="secondary" onClick={saveRegistryFilter}>Сохранить текущие</button><button type="button" className="secondary" disabled={!selectedSavedFilter} onClick={applySavedRegistryFilter}>Применить</button><button type="button" className="link" disabled={!selectedSavedFilter} onClick={deleteSavedRegistryFilter}>Удалить</button>{user.role === researcherRole && <button type="button" className="secondary" onClick={() => applyQuickList()}>Мои исследования</button>}{user.role === labManagerRole && <button type="button" className="secondary" onClick={() => applyQuickList(inReviewStatus)}>На проверке у меня</button>}</div></div><details className="advanced-ai-search"><summary>AI-поиск</summary><form className="ai-search" onSubmit={aiSearch}><input placeholder="AI-поиск: например, утверждённые работы по щуке" value={aiQuery} onChange={e => setAiQuery(e.target.value)} /><button className="secondary" disabled={aiBusy || loadingCards}>{aiBusy ? 'Ищу…' : 'AI-поиск'}</button></form></details></><section className="summary" aria-label="Сводка по статусам"><strong>Сводка по статусам</strong>{summary === null ? <span>{loadingCards ? 'Загрузка…' : 'Сводка недоступна'}</span> : summary.length === 0 ? <span>Нет записей</span> : <dl>{summary.map(item => <div key={item.status}><dt>{item.status_name}</dt><dd><span>{item.count}</span><meter aria-label={`Доля статуса ${item.status_name}`} min={0} max={Math.max(...summary.map(entry => entry.count), 1)} value={item.count} /></dd></div>)}</dl>}</section><div className="table-wrap"><table><thead><tr><th>Номер</th><th>Название</th><th>Тип</th><th>Водоём</th><th>Статус</th><th>Изменено</th></tr></thead><tbody>{cards.map(card => <tr key={card.id}><td>{card.card_number}</td><td><button type="button" className="link" aria-label={`Открыть карточку ${card.card_number}: ${card.title}`} onClick={() => open(card.id)}>{card.title}</button></td><td>{card.research_type}</td><td>{card.water_body}</td><td><span className={`badge ${card.status}`}>{card.status_name}</span></td><td>{new Date(card.updated_at).toLocaleDateString('ru-RU')}</td></tr>)}{cards.length === 0 && <tr><td colSpan={6} className="empty">Карточек пока нет</td></tr>}</tbody></table></div><nav className="pagination" aria-label="Страницы реестра"><button className="secondary" disabled={loadingCards || page <= 1} onClick={() => load(appliedFilters, page - 1)}>Назад</button><span>Страница {page} из {Math.max(1, Math.ceil(total / pageSize))}</span><button className="secondary" disabled={loadingCards || page * pageSize >= total} onClick={() => load(appliedFilters, page + 1)}>Вперёд</button></nav></section></main>{showCreate && <CreateForm dict={dict} onClose={() => setShowCreate(false)} onCreated={async id => { setShowCreate(false); await load(); await open(id); }} />}{showImport && <ImportDialog onClose={() => setShowImport(false)} onDone={async result => { setShowImport(false); setError(result.files?.filter(item => item.error).map(item => `${item.file_name}: ${item.error}`).join('; ') || `Импорт ${result.status}: создано ${result.created}, проверено ${result.validated}`); await load(); }} />}{(showBackups || showUsers || showReferences || showAudit) ? <>{showAudit && <AuditDialog onClose={() => setShowAudit(false)} />}{showBackups && <BackupsDialog onClose={() => setShowBackups(false)} />}{(showUsers || showReferences) ? <>{showUsers && <UsersDialog currentUserID={user.id} onClose={() => setShowUsers(false)} />}{showReferences && <ReferenceAdmin api={api} onClose={() => setShowReferences(false)} onChanged={() => { void api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setError(e.message)); }} canManage={user.role === 'admin'} />}</> : null}</> : null}{showTemplates && <TemplatesDialog user={user} onClose={() => setShowTemplates(false)} />}{selected && <CardDialog card={selected} user={user} onClose={() => setSelected(null)} onAction={action} onRefresh={() => open(selected.id)} dict={dict} />}</div>;
+  return <div className="app"><header className="topbar"><div><img src="/favicon.svg" width="36" height="36" alt="" style={{ verticalAlign: "middle", marginRight: 8 }} /><strong>ВНИРО</strong><span>Карточки НИР</span></div><div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={() => setShowPassword(true)}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div></header><main className="content"><section className="toolbar"><div><h1>Научно-исследовательские работы</h1><p className="muted">Записей: {total}</p></div><div className="actions">{(user.role === 'admin' || user.role === 'lab_manager') && <>{user.role === 'admin' && <button className="secondary" onClick={() => setShowAudit(true)}>Журнал действий</button>}<button className="secondary" onClick={() => setShowTemplates(true)}>Шаблоны</button></>}{(user.role === 'admin' && <><button className="secondary" onClick={() => setShowBackups(true)}>Резервные копии</button></>)}{<button className="secondary" onClick={() => setShowReferences(true)}>Справочники</button>}{user.role === 'admin' && <button className="secondary" onClick={() => setShowUsers(true)}>Пользователи</button>}<button className="secondary" onClick={() => setShowImport(true)}>Импорт DOCX</button><button className="primary-action" onClick={() => setShowCreate(true)}>Новая карточка</button></div></section>{error && <p className="error banner" role="alert">{error}</p>}<section className="panel"><div className="search"><input placeholder="Номер, название, место, вид, заключение или примечание пробы" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && !loadingCards && applyFilters()} /><button className="secondary" disabled={loadingCards} onClick={applyFilters}>Найти</button></div><div className="filters"><label>Статус<select value={status} onChange={e => setStatus(e.target.value)}><option value="">Все статусы</option><option value="draft">Черновик</option><option value="in_review">На проверке</option><option value="approved">Утверждено</option><option value="archived">Архив</option></select></label><label>Начало отбора с<input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} /></label><label>Начало отбора по<input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} /></label><label>Водоём<select value={structuredFilters.water_body_id} onChange={e => setRegistryFilter(registryFilterKeys.waterBody, e.target.value)}><option value="">Все водоёмы</option>{dict.water_bodies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Зона<select value={structuredFilters.zone_id} onChange={e => setRegistryFilter(registryFilterKeys.zone, e.target.value)}><option value="">Все зоны</option>{dict.zones.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Вид рыбы<select value={structuredFilters.fish_species_id} onChange={e => setRegistryFilter(registryFilterKeys.fishSpecies, e.target.value)}><option value="">Все виды</option>{dict.fish_species.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{user.role === adminRole && <label>Подразделение<select value={structuredFilters.filter_department_id} onChange={e => setRegistryFilter(registryFilterKeys.department, e.target.value)}><option value="">Все подразделения</option>{dict.departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}<label>Исполнитель<select value={structuredFilters.executor_id} onChange={e => setRegistryFilter(registryFilterKeys.executor, e.target.value)}><option value="">Все исполнители</option>{dict.users.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div><><div className="filters"><label>Сохранённые наборы<select value={selectedSavedFilter} onChange={event => setSelectedSavedFilter(event.target.value)}><option value="">Не выбрано</option>{savedFilters.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label><div className="actions"><button type="button" className="secondary" onClick={saveRegistryFilter}>Сохранить текущие</button><button type="button" className="secondary" disabled={!selectedSavedFilter} onClick={applySavedRegistryFilter}>Применить</button><button type="button" className="link" disabled={!selectedSavedFilter} onClick={deleteSavedRegistryFilter}>Удалить</button>{user.role === researcherRole && <button type="button" className="secondary" onClick={() => applyQuickList()}>Мои исследования</button>}{user.role === labManagerRole && <button type="button" className="secondary" onClick={() => applyQuickList(inReviewStatus)}>На проверке у меня</button>}</div></div><details className="advanced-ai-search"><summary>AI-поиск</summary><form className="ai-search" onSubmit={aiSearch}><input placeholder="AI-поиск: например, утверждённые работы по щуке" value={aiQuery} onChange={e => setAiQuery(e.target.value)} /><button className="secondary" disabled={aiBusy || loadingCards}>{aiBusy ? 'Ищу…' : 'AI-поиск'}</button></form></details></><section className="summary" aria-label="Сводка по статусам"><strong>Сводка по статусам</strong>{summary === null ? <span>{loadingCards ? 'Загрузка…' : 'Сводка недоступна'}</span> : summary.length === 0 ? <span>Нет записей</span> : <dl>{summary.map(item => <div key={item.status}><dt>{item.status_name}</dt><dd><span>{item.count}</span><meter aria-label={`Доля статуса ${item.status_name}`} min={0} max={Math.max(...summary.map(entry => entry.count), 1)} value={item.count} /></dd></div>)}</dl>}</section><div className="table-wrap"><table><thead><tr><th>Номер</th><th>Название</th><th>Тип</th><th>Водоём</th><th>Статус</th><th>Изменено</th></tr></thead><tbody>{cards.map(card => <tr key={card.id}><td>{card.card_number}</td><td><button type="button" className="link" aria-label={`Открыть карточку ${card.card_number}: ${card.title}`} onClick={() => open(card.id)}>{card.title}</button></td><td>{card.research_type}</td><td>{card.water_body}</td><td><span className={`badge ${card.status}`}>{card.status_name}</span></td><td>{new Date(card.updated_at).toLocaleDateString('ru-RU')}</td></tr>)}{cards.length === 0 && <tr><td colSpan={6} className="empty">Карточек пока нет</td></tr>}</tbody></table></div><nav className="pagination" aria-label="Страницы реестра"><button className="secondary" disabled={loadingCards || page <= 1} onClick={() => load(appliedFilters, page - 1)}>Назад</button><span>Страница {page} из {Math.max(1, Math.ceil(total / pageSize))}</span><button className="secondary" disabled={loadingCards || page * pageSize >= total} onClick={() => load(appliedFilters, page + 1)}>Вперёд</button></nav></section></main>{showCreate && <CreateForm dict={dict} onClose={() => setShowCreate(false)} onCreated={async id => { setShowCreate(false); await load(); await open(id); }} />}{showImport && <ImportDialog isAdmin={user.role === adminRole} onClose={() => setShowImport(false)} onDone={async result => { setShowImport(false); const errors = result.files?.flatMap(item => item.errors?.map(itemError => `${item.file_name}: ${itemError.message}`) || []) || []; setError(errors.join('; ') || `Импорт ${result.status}: создано ${result.created}, проверено ${result.validated}`); await load(); }} />}{(showBackups || showUsers || showReferences || showAudit) ? <>{showAudit && <AuditDialog onClose={() => setShowAudit(false)} />}{showBackups && <BackupsDialog onClose={() => setShowBackups(false)} />}{(showUsers || showReferences) ? <>{showUsers && <UsersDialog currentUserID={user.id} onClose={() => setShowUsers(false)} />}{showReferences && <ReferenceAdmin api={api} onClose={() => setShowReferences(false)} onChanged={() => { void api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setError(e.message)); }} canManage={user.role === 'admin'} />}</> : null}</> : null}{showTemplates && <TemplatesDialog user={user} onClose={() => setShowTemplates(false)} />}{selected && <CardDialog card={selected} user={user} onClose={() => setSelected(null)} onAction={action} onRefresh={() => open(selected.id)} dict={dict} />}</div>;
 }
 
-function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
-  const [files, setFiles] = useState<FileList | null>(null); const [mode, setMode] = useState('validate_only'); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent) { event.preventDefault(); if (!files?.length) { setError('Выберите DOCX-файл'); return; } setBusy(true); try { const form = new FormData(); form.set('mode', mode); Array.from(files).forEach(file => form.append('files', file)); const created = await api<ImportResult>('/imports', { method: 'POST', body: form }); const report = await api<ImportResult>(`/imports/${created.id}`); await onDone({ ...report, ...(report.summary || {}), files: report.files?.map(file => ({ ...file, error: file.error || file.errors?.map(item => item.message).join('; ') })) }); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
-  return <div className="overlay"><form className="panel dialog" onSubmit={submit}><div className="dialog-head"><h2>Импорт DOCX</h2><button type="button" className="link" onClick={onClose}>Закрыть</button></div><label>Файлы<input type="file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={e => setFiles(e.target.files)} /></label><label>Режим<select value={mode} onChange={e => setMode(e.target.value)}><option value="validate_only">Проверить без записи</option><option value="direct_write">Создать карточки</option></select></label><p className="muted">Файлы обрабатываются независимо. Ошибка одного файла не отменяет остальные.</p>{error && <p className="error" role="alert">{error}</p>}<button type="submit" disabled={busy}>{busy ? 'Обработка…' : 'Запустить импорт'}</button></form></div>;
+const importMappingFields = [
+  { key: 'card.title', label: 'Название карточки' },
+  { key: 'card.card_number', label: 'Номер карточки' },
+  { key: 'card.research_type', label: 'Тип исследования' },
+  { key: 'card.water_body', label: 'Водоём' },
+  { key: 'sample.fish_species', label: 'Вид рыбы' },
+  { key: 'sample.fish_age', label: 'Возраст рыбы' },
+  { key: 'sample.examined_count', label: 'Количество исследованных рыб' },
+] as const;
+type ImportMappingKey = typeof importMappingFields[number]['key'];
+
+function importMappingPayload(values: Record<ImportMappingKey, string>) {
+  const mapping: Record<string, Record<string, string>> = {};
+  for (const { key } of importMappingFields) {
+    const source = values[key].trim();
+    if (!source) continue;
+    const [group, field] = key.split('.');
+    mapping[group] ||= {};
+    mapping[group][field] = source;
+  }
+  return Object.keys(mapping).length ? JSON.stringify(mapping) : '';
+}
+
+function importCandidateLabel(candidate: Record<string, unknown>) {
+  const label = candidate.name ?? candidate.label ?? candidate.value ?? candidate.code;
+  return typeof label === 'string' ? label : JSON.stringify(candidate);
+}
+
+function ImportPreview({ report }: { report: ImportResult }) {
+  const summary = report.summary;
+  return <section className="import-preview" aria-live="polite">
+    <div className="import-preview-summary">
+      <div><h3>Предпросмотр импорта</h3><p className="muted">Пакет #{report.id} · {report.status}</p></div>
+      {summary && <p>{summary.validated} проверено · {summary.error} с ошибками · {summary.skipped} пропущено</p>}
+    </div>
+    {report.files?.map(file => <article className="import-file-preview" key={file.id}>
+      <div className="import-file-head"><strong>{file.file_name}</strong><span className={`badge ${file.status === 'error' ? 'import-error' : 'import-ok'}`}>{file.status}</span></div>
+      {file.errors?.map((item, index) => <p className="error" role="alert" key={`${item.code || 'error'}-${index}`}>{item.message}</p>)}
+      {file.result?.cards?.map((card, cardIndex) => <section className="import-card-preview" key={`${card.card_number || card.title || 'card'}-${cardIndex}`}>
+        <h4>{card.title || 'Название не определено'}</h4>
+        <dl className="import-facts">
+          {card.card_number && <><dt>Номер</dt><dd>{card.card_number}</dd></>}
+          {card.research_type && <><dt>Тип исследования</dt><dd>{card.research_type}</dd></>}
+          {card.water_body && <><dt>Водоём</dt><dd>{card.water_body}</dd></>}
+          {card.catch_period_text && <><dt>Период отбора</dt><dd>{card.catch_period_text}</dd></>}
+          {(card.catch_date_start || card.catch_date_end) && <><dt>Даты отбора</dt><dd>{[card.catch_date_start, card.catch_date_end].filter(Boolean).join(' — ')}</dd></>}
+          {(card.analysis_date_start || card.analysis_date_end) && <><dt>Даты анализа</dt><dd>{[card.analysis_date_start, card.analysis_date_end].filter(Boolean).join(' — ')}</dd></>}
+          {card.conclusion && <><dt>Заключение</dt><dd>{card.conclusion}</dd></>}
+        </dl>
+        {card.samples?.length ? <details className="import-detail"><summary>Пробы ({card.samples.length})</summary><ul>{card.samples.map((sample, sampleIndex) => <li key={`${sample.fish_species || 'sample'}-${sampleIndex}`}>
+          <strong>{sample.fish_species || 'Вид не определён'}</strong>
+          <span>Возраст: {sample.fish_age || '—'} · Исследовано: {sample.examined_count ?? '—'}</span>
+          {sample.sample_weight_or_size && <span>Масса/размер: {sample.sample_weight_or_size}</span>}
+          {sample.measurements?.map((measurement, index) => <span key={`${measurement.indicator_code || 'measurement'}-${index}`}>{measurement.indicator_code}: {measurement.raw_display_value}</span>)}
+          {sample.findings?.map((finding, index) => <span key={`${finding.parasite || 'finding'}-${index}`}>{finding.parasite}{finding.localization ? ` · ${finding.localization}` : ''}</span>)}
+        </li>)}</ul></details> : <p className="muted">Пробы не распознаны.</p>}
+        {card.methods?.length ? <p><strong>Методы:</strong> {card.methods.map(method => method.name).filter(Boolean).join(', ')}</p> : null}
+      </section>)}
+      {file.result?.issues?.length ? <section className="import-issues"><h4>Замечания</h4><ul>{file.result.issues.map((issue, index) => <li key={`${issue.code}-${index}`}>
+        <strong>{issue.severity === 'error' ? 'Ошибка' : 'Предупреждение'}:</strong> {issue.message}
+        {issue.source?.field && <small> · {issue.source.field}{issue.source.table ? `, таблица ${issue.source.table}` : ''}{issue.source.row ? `, строка ${issue.source.row}` : ''}{issue.source.column ? `, столбец ${issue.source.column}` : ''}{issue.source.paragraph ? `, абзац ${issue.source.paragraph}` : ''}</small>}
+        {issue.candidates?.length ? <ul>{issue.candidates.map((candidate, candidateIndex) => <li key={candidateIndex}>{importCandidateLabel(candidate)}</li>)}</ul> : null}
+      </li>)}</ul></section> : null}
+      {file.result?.candidates?.length ? <section className="import-issues"><h4>Варианты сопоставления</h4><ul>{file.result.candidates.map((candidate, index) => <li key={index}>{importCandidateLabel(candidate)}</li>)}</ul></section> : null}
+      {file.result?.entity_extraction && <p className="muted">NER: {file.result.entity_extraction.status || 'неизвестно'}{file.result.entity_extraction.entities ? ` · сущностей: ${file.result.entity_extraction.entities.length}` : ''}{file.result.entity_extraction.warning ? ` · ${file.result.entity_extraction.warning}` : ''}{file.result.entity_extraction.warnings?.length ? ` · ${file.result.entity_extraction.warnings.join('; ')}` : ''}</p>}
+      {file.result?.references_created?.length ? <section className="import-issues"><h4>Разрешённые справочники</h4><ul>{file.result.references_created.map((reference, index) => <li key={`${reference.kind}-${reference.id}-${index}`}>{reference.name}: {reference.created ? 'создан новый элемент' : 'найден существующий'}</li>)}</ul></section> : null}
+    </article>)}
+  </section>;
+}
+
+function ImportDialog({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
+  const [files, setFiles] = useState<FileList | null>(null);
+  const [mapping, setMapping] = useState<Record<ImportMappingKey, string>>({
+    'card.title': '', 'card.card_number': '', 'card.research_type': '', 'card.water_body': '',
+    'sample.fish_species': '', 'sample.fish_age': '', 'sample.examined_count': '',
+  });
+  const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [confirmWrite, setConfirmWrite] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const readyToWrite = Boolean(isAdmin && preview?.files?.length && preview.files.length === files?.length && preview.files.every(file => file.status === 'validated'));
+
+  async function runImport(mode: 'validate_only' | 'direct_write') {
+    if (!files?.length) { setError('Выберите DOCX-файл'); return; }
+    setError('');
+    setBusy(true);
+    try {
+      const form = new FormData();
+      form.set('mode', mode);
+      const mappingValue = importMappingPayload(mapping);
+      if (mappingValue) form.set('mapping', mappingValue);
+      Array.from(files).forEach(file => form.append('files', file));
+      const created = await api<ImportResult>('/imports', { method: 'POST', body: form });
+      const report = await api<ImportResult>(`/imports/${created.id}`);
+      const result = { ...report, ...(report.summary || {}) };
+      if (mode === 'validate_only') {
+        setPreview(result);
+        setConfirmWrite(false);
+      } else {
+        await onDone(result);
+      }
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  function updateMapping(key: ImportMappingKey, value: string) {
+    setMapping(previous => ({ ...previous, [key]: value }));
+    setPreview(null);
+    setConfirmWrite(false);
+  }
+
+  return <div className="overlay"><form className="panel dialog import-dialog" onSubmit={event => { event.preventDefault(); void runImport('validate_only'); }}>
+    <div className="dialog-head"><h2>Импорт DOCX</h2><button type="button" className="link" disabled={busy} onClick={onClose}>Закрыть</button></div>
+    <label>Файлы DOCX<input type="file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={event => { setFiles(event.target.files); setPreview(null); setConfirmWrite(false); }} /></label>
+    <p className="muted">Сначала проверьте распознанные карточки. Ошибка одного файла не отменяет остальные.</p>
+    <details className="import-mapping"><summary>Сопоставить подписи полей документа</summary>
+      <p className="muted">Если подпись в DOCX отличается, укажите её текст до двоеточия. Пустые поля используют стандартное распознавание.</p>
+      <div className="import-mapping-grid">{importMappingFields.map(field => <label key={field.key}>{field.label}<input value={mapping[field.key]} disabled={busy} placeholder="Например: Тип исследования" onChange={event => updateMapping(field.key, event.target.value)} /></label>)}</div>
+    </details>
+    {error && <p className="error banner" role="alert">{error}</p>}
+    <button type="submit" disabled={busy}>{busy ? 'Проверка…' : 'Проверить и показать предпросмотр'}</button>
+    {preview && <ImportPreview report={preview} />}
+    {preview && isAdmin && <div className="import-write">
+      {readyToWrite
+        ? <label className="import-confirm"><input type="checkbox" checked={confirmWrite} disabled={busy} onChange={event => setConfirmWrite(event.target.checked)} />Создать карточки из этих же файлов</label>
+        : <p className="muted">Запись доступна только если все файлы прошли проверку без ошибок. Исправьте сопоставление и запустите проверку снова.</p>}
+      <button type="button" disabled={busy || !readyToWrite || !confirmWrite} onClick={() => void runImport('direct_write')}>{busy ? 'Запись…' : 'Записать проверенные файлы'}</button>
+    </div>}
+    {preview && !isAdmin && <p className="muted">Прямая запись доступна только администратору.</p>}
+  </form></div>;
 }
 
 function CreateForm({ dict, onClose, onCreated }: { dict: Dictionaries; onClose: () => void; onCreated: (id: number) => void }) {
