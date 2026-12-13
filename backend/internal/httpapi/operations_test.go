@@ -109,6 +109,37 @@ func TestImportGoldenDOCX(t *testing.T) {
 			if len(tables) != fixture.tables {
 				t.Errorf("table count = %d, want %d", len(tables), fixture.tables)
 			}
+			if fixture.sampleRows >= 0 {
+				plan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
+				if planErr != nil {
+					t.Fatal(planErr)
+				}
+				if plan.Profile != "appendix_a" || len(plan.Cards) != 1 {
+					t.Fatalf("profile/cards = %q/%d", plan.Profile, len(plan.Cards))
+				}
+				if len(plan.Cards[0].Samples) != fixture.sampleRows {
+					t.Errorf("planned samples = %d, want %d", len(plan.Cards[0].Samples), fixture.sampleRows)
+				}
+				plannedMeasurements, plannedNoData := 0, 0
+				measurementColumns := make(map[int]int)
+				indicatorCodes := make(map[int]string)
+				for _, sample := range plan.Cards[0].Samples {
+					for _, measurement := range sample.Measurements {
+						plannedMeasurements++
+						measurementColumns[measurement.Source.Column]++
+						indicatorCodes[measurement.Source.Column] = measurement.IndicatorCode
+						if measurement.RawDisplayValue == "Нет данных" {
+							plannedNoData++
+						}
+					}
+				}
+				if plannedMeasurements != fixture.measurementCells {
+					t.Errorf("planned measurements = %d, want %d; columns=%v indicators=%v", plannedMeasurements, fixture.measurementCells, measurementColumns, indicatorCodes)
+				}
+				if plannedNoData != fixture.noDataValues {
+					t.Errorf("planned no-data measurements = %d, want %d; columns=%v", plannedNoData, fixture.noDataValues, measurementColumns)
+				}
+			}
 			sampleRows, measurementCells, noDataValues := 0, 0, 0
 			for _, table := range tables {
 				for _, row := range table {
@@ -146,5 +177,39 @@ func TestImportTableRowsRejectsIncompleteVerticalMerge(t *testing.T) {
 	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Header</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl></w:body></w:document>`)
 	if _, err := importTableRows(input); err == nil {
 		t.Fatal("importTableRows() accepted a vMerge continuation without an active merge")
+	}
+}
+func TestImportDocumentDataBuildsStructuredAppendixPlan(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Показатели</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Pb (мг/кг)</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>0,13+0,04</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Нет данных</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Profile != "appendix_a" || len(plan.Cards) != 1 || len(plan.Cards[0].Samples) != 1 {
+		t.Fatalf("import plan = %#v", plan)
+	}
+	measurement := plan.Cards[0].Samples[0].Measurements[0]
+	if measurement.IndicatorCode != "pb" || measurement.Unit != "мг/кг" || measurement.RawDisplayValue != "0,13+0,04" {
+		t.Fatalf("measurement = %#v", measurement)
+	}
+	if measurement.Source.Table != 1 || measurement.Source.Row != 3 || measurement.Source.Column != 2 {
+		t.Fatalf("measurement source = %#v", measurement.Source)
+	}
+}
+func TestImportPlanFlagsUnparsedMeasurement(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Показатели</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Pb (мг/кг)</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>следы</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Нет данных</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Cards) != 1 || len(plan.Cards[0].Samples) != 1 {
+		t.Fatalf("import plan = %#v", plan)
+	}
+	measurement := plan.Cards[0].Samples[0].Measurements[0]
+	if measurement.RawDisplayValue != "следы" || measurement.NumericValue != nil {
+		t.Fatalf("measurement = %#v", measurement)
+	}
+	if len(plan.Issues) != 1 || plan.Issues[0].Code != "unparsed_measurement" || plan.Issues[0].Severity != "warning" {
+		t.Fatalf("import issues = %#v", plan.Issues)
 	}
 }

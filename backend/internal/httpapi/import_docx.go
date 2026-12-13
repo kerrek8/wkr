@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const maxImportDocumentXMLBytes int64 = 64 * 1024 * 1024

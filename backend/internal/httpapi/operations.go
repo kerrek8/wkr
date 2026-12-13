@@ -499,42 +499,6 @@ func resolveImportValue(key, title string, fields map[string]string, profile imp
 	return ""
 }
 
-func importDocumentData(content []byte, profile importProfile) (map[string]string, error) {
-	recognized, err := recognizedImportForm(content)
-	if err != nil {
-		return nil, err
-	}
-	if !recognized {
-		return nil, fmt.Errorf("unsupported_form: неподдерживаемая форма DOCX")
-	}
-	text, err := extractDocxText(content)
-	if err != nil {
-		return nil, err
-	}
-	title := strings.Join(strings.Fields(text), " ")
-	if title == "" {
-		return nil, fmt.Errorf("в DOCX не найден текст карточки")
-	}
-	if utf8.RuneCountInString(title) > maxImportTitleRunes {
-		title = string([]rune(title)[:maxImportTitleRunes])
-	}
-	fields := extractImportFields(text)
-	data := map[string]string{"title": title, "card.title": title}
-	keys := []string{
-		"card_number", "research_type", "water_body", "catch_period_text", "catch_date_start", "catch_date_end",
-		"analysis_date_start", "analysis_date_end", "conclusion",
-		"sample.fish_species", "sample.fish_age", "sample.examined_count",
-		"sample.sample_weight_or_size", "sample.note", "measurement.indicator_code",
-		"measurement.numeric_value", "measurement.text_value", "measurement.raw_display_value",
-	}
-	for _, key := range keys {
-		value := resolveImportValue(key, title, fields, profile)
-		if value != "" {
-			data[key] = value
-		}
-	}
-	return data, nil
-}
 func normalizeImportedReferenceName(value string) string {
 	return strings.ToLower(strings.Join(strings.Fields(value), " "))
 }
@@ -755,7 +719,10 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "database_error", "Не удалось сохранить файл импорта")
 			return
 		}
-		data, parseErr := importDocumentData(content, profile)
+		plan, parseErr := importDocumentData(content, profile)
+		if parseErr == nil && len(plan.Cards) != 1 {
+			parseErr = fmt.Errorf("ожидалась ровно одна карточка")
+		}
 		if parseErr != nil {
 			result, marshalErr := json.Marshal(map[string]string{"code": "parse_error", "message": parseErr.Error()})
 			if marshalErr != nil {
@@ -779,10 +746,18 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			failed++
 			continue
 		}
+		cardData := plan.Cards[0]
+		sampleData := importSample{}
+		if len(cardData.Samples) > 0 {
+			sampleData = cardData.Samples[0]
+		}
 		referencesCreated := make([]map[string]any, 0, 3)
-		resultData := map[string]any{"title": data["title"], "validated": mode == "validate_only", "profile": profile.name}
-		resultData["card"] = map[string]string{"card_number": data["card_number"], "research_type": data["research_type"], "water_body": data["water_body"], "catch_period_text": data["catch_period_text"], "conclusion": data["conclusion"]}
-		resultData["sample"] = map[string]string{"fish_species": data["sample.fish_species"], "fish_age": data["sample.fish_age"], "examined_count": data["sample.examined_count"], "sample_weight_or_size": data["sample.sample_weight_or_size"], "note": data["sample.note"]}
+		resultData := map[string]any{
+			"title": cardData.Title, "validated": mode == "validate_only", "profile": plan.Profile,
+			"cards": plan.Cards, "issues": plan.Issues,
+		}
+		resultData["card"] = cardData
+		resultData["sample"] = sampleData
 		if mode == "validate_only" {
 			var result []byte
 			result, err = json.Marshal(resultData)
@@ -790,38 +765,44 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				err = txStore.MarkValidatedImportFile(r.Context(), store.MarkValidatedImportFileParams{ID: fileID, Result: result})
 			}
 		} else {
-			hasSample := data["sample.fish_species"] != "" || data["sample.fish_age"] != "" || data["sample.examined_count"] != "" || data["sample.sample_weight_or_size"] != "" || data["sample.note"] != ""
+			hasSample := len(cardData.Samples) > 0
 			var speciesID, researchTypeID, waterBodyID int32
-			var examined int64
+			var examined int32
 			var validationErr error
+			if len(cardData.Samples) > 1 {
+				validationErr = fmt.Errorf("для прямой записи пока требуется одна проба")
+			}
 			if hasSample {
-				if strings.TrimSpace(data["sample.fish_species"]) == "" {
+				if strings.TrimSpace(sampleData.FishSpecies) == "" {
 					validationErr = fmt.Errorf("не указан вид рыбы")
-				} else if utf8.RuneCountInString(strings.TrimSpace(data["sample.fish_species"])) > 150 {
+				} else if utf8.RuneCountInString(strings.TrimSpace(sampleData.FishSpecies)) > 150 {
 					validationErr = fmt.Errorf("название вида рыбы слишком длинное")
 				}
-				if data["sample.examined_count"] != "" {
-					examined, err = strconv.ParseInt(data["sample.examined_count"], 10, 32)
-					if err != nil || examined < 0 {
-						validationErr = fmt.Errorf("некорректное количество исследованных рыб: %s", data["sample.examined_count"])
+				if sampleData.ExaminedCount != nil {
+					examined = *sampleData.ExaminedCount
+					if examined < 0 {
+						validationErr = fmt.Errorf("некорректное количество исследованных рыб: %d", examined)
 					}
 				}
+				if len(sampleData.Measurements) > 0 || len(sampleData.Findings) > 0 {
+					validationErr = fmt.Errorf("измерения и находки требуют структурированной записи")
+				}
 			}
-			if data["research_type"] != "" && utf8.RuneCountInString(strings.TrimSpace(data["research_type"])) > 150 {
+			if cardData.ResearchType != "" && utf8.RuneCountInString(strings.TrimSpace(cardData.ResearchType)) > 150 {
 				validationErr = fmt.Errorf("название типа исследования слишком длинное")
 			}
-			if data["water_body"] != "" && utf8.RuneCountInString(strings.TrimSpace(data["water_body"])) > 250 {
+			if cardData.WaterBody != "" && utf8.RuneCountInString(strings.TrimSpace(cardData.WaterBody)) > 250 {
 				validationErr = fmt.Errorf("название водоёма слишком длинное")
 			}
 			if validationErr == nil && hasSample {
 				var created bool
-				speciesID, created, err = findOrCreateImportedFish(r.Context(), tx, data["sample.fish_species"])
+				speciesID, created, err = findOrCreateImportedFish(r.Context(), tx, sampleData.FishSpecies)
 				if err != nil {
 					rollbackOperation(r.Context(), tx)
 					writeError(w, 500, "database_error", "Не удалось создать или найти вид рыбы")
 					return
 				}
-				appendImportedReference(&referencesCreated, "fish_species", data["sample.fish_species"], speciesID, created)
+				appendImportedReference(&referencesCreated, "fish_species", sampleData.FishSpecies, speciesID, created)
 			}
 			if validationErr != nil {
 				result, marshalErr := json.Marshal(map[string]string{"code": "validation_error", "message": validationErr.Error()})
@@ -846,44 +827,40 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			var created bool
-			if data["research_type"] != "" {
-				researchTypeID, created, err = findOrCreateImportedResearchType(r.Context(), tx, data["research_type"])
+			if cardData.ResearchType != "" {
+				researchTypeID, created, err = findOrCreateImportedResearchType(r.Context(), tx, cardData.ResearchType)
 				if err != nil {
 					rollbackOperation(r.Context(), tx)
 					writeError(w, 500, "database_error", "Не удалось создать или найти тип исследования")
 					return
 				}
-				appendImportedReference(&referencesCreated, "research_types", data["research_type"], researchTypeID, created)
+				appendImportedReference(&referencesCreated, "research_types", cardData.ResearchType, researchTypeID, created)
 			}
-			if data["water_body"] != "" {
-				waterBodyID, created, err = findOrCreateImportedWaterBody(r.Context(), tx, data["water_body"])
+			if cardData.WaterBody != "" {
+				waterBodyID, created, err = findOrCreateImportedWaterBody(r.Context(), tx, cardData.WaterBody)
 				if err != nil {
 					rollbackOperation(r.Context(), tx)
 					writeError(w, 500, "database_error", "Не удалось создать или найти водоём")
 					return
 				}
-				appendImportedReference(&referencesCreated, "water_bodies", data["water_body"], waterBodyID, created)
+				appendImportedReference(&referencesCreated, "water_bodies", cardData.WaterBody, waterBodyID, created)
 			}
 			resultData["references_created"] = referencesCreated
-			cardTitle := data["card.title"]
-			if cardTitle == "" {
-				cardTitle = data["title"]
-			}
-			cardNumber := data["card_number"]
+			cardNumber := cardData.CardNumber
 			if cardNumber == "" {
 				cardNumber = fmt.Sprintf("IMP-%d-%d", batchID, time.Now().UnixNano()%1000000)
 			}
 			cardID, cardErr := txStore.CreateImportedCard(r.Context(), store.CreateImportedCardParams{
-				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardTitle, //nolint:gosec // User IDs originate from int32 database columns.
-				Column4: data["catch_period_text"], Column5: data["catch_date_start"], Column6: data["catch_date_end"],
-				Column7: data["analysis_date_start"], Column8: data["analysis_date_end"], Column9: data["conclusion"],
+				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardData.Title, //nolint:gosec // User IDs originate from int32 database columns.
+				Column4: cardData.CatchPeriodText, Column5: cardData.CatchDateStart, Column6: cardData.CatchDateEnd,
+				Column7: cardData.AnalysisDateStart, Column8: cardData.AnalysisDateEnd, Column9: cardData.Conclusion,
 			})
 			err = cardErr
 			if err == nil && (researchTypeID != 0 || waterBodyID != 0) {
 				_, err = tx.Exec(r.Context(), `UPDATE research_cards SET research_type_id = COALESCE(NULLIF($1, 0), research_type_id), water_body_id = COALESCE(NULLIF($2, 0), water_body_id) WHERE id = $3`, researchTypeID, waterBodyID, cardID)
 			}
 			if err == nil && hasSample {
-				sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{ResearchCardID: cardID, FishSpeciesID: speciesID, Column3: data["sample.fish_age"], ExaminedCount: int32(examined), Column5: data["sample.sample_weight_or_size"], Column6: data["sample.note"]})
+				sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{ResearchCardID: cardID, FishSpeciesID: speciesID, Column3: sampleData.FishAge, ExaminedCount: examined, Column5: sampleData.SampleWeightOrSize, Column6: sampleData.Note})
 				err = sampleErr
 				resultData["sample_id"] = sampleID
 			}
