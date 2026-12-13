@@ -500,6 +500,13 @@ func resolveImportValue(key, title string, fields map[string]string, profile imp
 }
 
 func importDocumentData(content []byte, profile importProfile) (map[string]string, error) {
+	recognized, err := recognizedImportForm(content)
+	if err != nil {
+		return nil, err
+	}
+	if !recognized {
+		return nil, fmt.Errorf("unsupported_form: неподдерживаемая форма DOCX")
+	}
 	text, err := extractDocxText(content)
 	if err != nil {
 		return nil, err

@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -50,13 +52,55 @@ func TestRenderDocxReplacesKnownAndPreservesUnknown(t *testing.T) {
 	}
 }
 
-func TestImportDocumentDataUsesLabelledFields(t *testing.T) {
-	input := testDocx(t, `<w:document><w:body><w:p><w:r><w:t>Card title</w:t></w:r></w:p><w:p><w:r><w:t>Card number: C-42</w:t></w:r></w:p><w:p><w:r><w:t>Research type: Field survey</w:t></w:r></w:p><w:p><w:r><w:t>Water body: Lake One</w:t></w:r></w:p><w:p><w:r><w:t>Fish age: 2</w:t></w:r></w:p></w:body></w:document>`)
-	data, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
-	if err != nil {
-		t.Fatal(err)
+func TestImportDocumentDataRejectsUnrecognizedForm(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Arbitrary title only</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	_, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	if err == nil || !strings.Contains(err.Error(), "unsupported_form") {
+		t.Fatalf("importDocumentData error = %v, want unsupported_form", err)
 	}
-	if data["title"] != "Card title Card number: C-42 Research type: Field survey Water body: Lake One Fish age: 2" || data["card_number"] != "C-42" || data["research_type"] != "Field survey" || data["water_body"] != "Lake One" || data["sample.fish_age"] != "2" {
-		t.Fatalf("imported data = %#v", data)
+}
+func TestImportDocumentDataRequiresFormHeadersInsideTables(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:body></w:document>`)
+	_, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	if err == nil || !strings.Contains(err.Error(), "unsupported_form") {
+		t.Fatalf("importDocumentData error = %v, want unsupported_form", err)
+	}
+}
+
+func TestImportGoldenDOCX(t *testing.T) {
+	dir := os.Getenv("VNIRO_GOLDEN_DIR")
+	if dir == "" {
+		t.Skip("VNIRO_GOLDEN_DIR is not set")
+	}
+	for _, fixture := range []struct {
+		name string
+		want bool
+	}{
+		{"Протокол исследований.docx", true},
+		{"Приложение А  Форма 4  1 кв. 2022 г.docx", true},
+		{"Приложение А.docx", true},
+		{"Приложение 4 кв 2022.docx", true},
+		{"ПТП_ВНИРО.docx", false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			content, err := os.ReadFile(filepath.Join(dir, fixture.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := recognizedImportForm(content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != fixture.want {
+				t.Fatalf("recognizedImportForm() = %t, want %t", got, fixture.want)
+			}
+		})
+	}
+}
+
+func TestImportTableRowsRejectsIncompleteVerticalMerge(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Header</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	if _, err := importTableRows(input); err == nil {
+		t.Fatal("importTableRows() accepted a vMerge continuation without an active merge")
 	}
 }
