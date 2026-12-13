@@ -213,10 +213,17 @@ type documentSample struct {
 	fishSpecies string
 	fishCode    string
 	fishAge     string
-	examined    int
+	examined    string
 	weight      string
 	note        string
 	sanitary    string
+}
+
+func documentExaminedCount(value pgtype.Int4) string {
+	if !value.Valid {
+		return ""
+	}
+	return strconv.FormatInt(int64(value.Int32), 10)
 }
 
 func setDocumentValue(values map[string]string, prefix, key, value string) {
@@ -861,7 +868,16 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				_, err = tx.Exec(r.Context(), `UPDATE research_cards SET research_type_id = COALESCE(NULLIF($1, 0), research_type_id), water_body_id = COALESCE(NULLIF($2, 0), water_body_id) WHERE id = $3`, researchTypeID, waterBodyID, cardID)
 			}
 			if err == nil && hasSample {
-				sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{ResearchCardID: cardID, FishSpeciesID: speciesID, Column3: sampleData.FishAge, ExaminedCount: examined, Column5: sampleData.SampleWeightOrSize, Column6: sampleData.Note})
+				var examinedCount pgtype.Int4
+				if sampleData.ExaminedCount != nil {
+					examinedCount = pgtype.Int4{Int32: *sampleData.ExaminedCount, Valid: true}
+				}
+				sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{
+					ResearchCardID: cardID, FishSpeciesID: speciesID, FishAge: sampleData.FishAge,
+					ExaminedCount: examinedCount, SampleWeightOrSize: sampleData.SampleWeightOrSize,
+					ParasitesInMusclesAbsent: sampleData.ParasitesInMusclesAbsent != nil && *sampleData.ParasitesInMusclesAbsent,
+					Note:                     sampleData.Note,
+				})
 				err = sampleErr
 				resultData["sample_id"] = sampleID
 			}
