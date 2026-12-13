@@ -624,6 +624,17 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 		plan.Issues = append(plan.Issues, methodIssues...)
 	}
 	fields := extractImportFields(text)
+	fieldSources := importFieldSources(text)
+	titleSource := importTitleSource(text)
+	card.Sources = make(map[string]importSource)
+	for _, field := range []string{"card_number", "research_type", "water_body", "catch_period_text", "catch_date_start", "catch_date_end", "analysis_date_start", "analysis_date_end", "conclusion"} {
+		if source, ok := importValueSource(field, fieldSources, titleSource, profile); ok {
+			card.Sources[field] = source
+		}
+	}
+	if source, ok := importValueSource("card.title", fieldSources, titleSource, profile); ok {
+		card.Sources["title"] = source
+	}
 	card.CardNumber = resolveImportValue("card_number", card.Title, fields, profile)
 	card.ResearchType = resolveImportValue("research_type", card.Title, fields, profile)
 	card.WaterBody = resolveImportValue("water_body", card.Title, fields, profile)
@@ -640,24 +651,28 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 			card.CatchDateStart = dateValues["catch_date_start"]
 			if source, ok := dateSources["catch_date_start"]; ok {
 				card.DateSources["catch_date_start"] = source
+				card.Sources["catch_date_start"] = source
 			}
 		}
 		if card.CatchDateEnd == "" {
 			card.CatchDateEnd = dateValues["catch_date_end"]
 			if source, ok := dateSources["catch_date_end"]; ok {
 				card.DateSources["catch_date_end"] = source
+				card.Sources["catch_date_end"] = source
 			}
 		}
 		if card.AnalysisDateStart == "" {
 			card.AnalysisDateStart = dateValues["analysis_date_start"]
 			if source, ok := dateSources["analysis_date_start"]; ok {
 				card.DateSources["analysis_date_start"] = source
+				card.Sources["analysis_date_start"] = source
 			}
 		}
 		if card.AnalysisDateEnd == "" {
 			card.AnalysisDateEnd = dateValues["analysis_date_end"]
 			if source, ok := dateSources["analysis_date_end"]; ok {
 				card.DateSources["analysis_date_end"] = source
+				card.Sources["analysis_date_end"] = source
 			}
 		}
 	}

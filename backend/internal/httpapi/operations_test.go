@@ -270,6 +270,7 @@ func TestImportDocumentDataParsesAppendixSampleFieldsAndFindings(t *testing.T) {
 }
 func TestImportDocumentDataParsesProtocolMethods(t *testing.T) {
 	input := testDocx(t, `<w:document><w:body>
+<w:p><w:r><w:t>card_number: QA-42</w:t></w:r></w:p>
 <w:p><w:r><w:t>Дата отбора: 01.02.2024</w:t></w:r></w:p>
 <w:p><w:r><w:t>Дата анализа: 03.02.2024 - 04.02.2024</w:t></w:r></w:p>
 <w:p><w:r><w:t>Методы: метод A, метод B, 12.02.2024</w:t></w:r></w:p>
@@ -282,7 +283,7 @@ func TestImportDocumentDataParsesProtocolMethods(t *testing.T) {
 <w:tc><w:p><w:r><w:t>4</w:t></w:r></w:p></w:tc>
 <w:tc><w:p><w:r><w:t>Паразит A</w:t></w:r></w:p></w:tc>
 </w:tr></w:tbl></w:body></w:document>`)
-	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{"card_number": "card_number"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,6 +294,13 @@ func TestImportDocumentDataParsesProtocolMethods(t *testing.T) {
 		t.Fatalf("protocol methods = %#v", plan.Cards[0].Methods)
 	}
 	card := plan.Cards[0]
+	if card.CardNumber != "QA-42" {
+		t.Errorf("card number = %q, want mapped value", card.CardNumber)
+	}
+	source, ok := card.Sources["card_number"]
+	if !ok || source.Field != "card.card_number" || source.Paragraph < 1 || source.Raw != "QA-42" {
+		t.Errorf("card number provenance = %#v", source)
+	}
 	if card.CatchDateStart != "2024-02-01" || card.CatchDateEnd != "2024-02-01" ||
 		card.AnalysisDateStart != "2024-02-03" || card.AnalysisDateEnd != "2024-02-04" {
 		t.Errorf("protocol dates = %q/%q and %q/%q", card.CatchDateStart, card.CatchDateEnd, card.AnalysisDateStart, card.AnalysisDateEnd)
