@@ -26,16 +26,34 @@ const (
 type aiError struct {
 	status int
 	code   string
+	stage  string
+	reason string
+}
+
+type aiFailure struct {
+	status int
+	code   string
+	stage  string
+	reason string
 }
 
 func (e *aiError) Error() string { return e.code }
-func invalidAI() error           { return &aiError{http.StatusBadGateway, "provider_invalid_response"} }
-func aiFailureDetails(err error) (status int, code string) {
+func classifiedAIError(status int, code, stage, reason string) error {
+	return &aiError{status: status, code: code, stage: stage, reason: reason}
+}
+func invalidAI() error {
+	return classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "response_validation", "invalid_payload")
+}
+func aiFailureFromError(err error) aiFailure {
 	var failure *aiError
 	if errors.As(err, &failure) {
-		return failure.status, failure.code
+		return aiFailure{status: failure.status, code: failure.code, stage: failure.stage, reason: failure.reason}
 	}
-	return http.StatusInternalServerError, "ai_persistence_error"
+	return aiFailure{status: http.StatusInternalServerError, code: "ai_persistence_error", stage: "persistence", reason: "database_error"}
+}
+func aiFailureDetails(err error) (status int, code string) {
+	failure := aiFailureFromError(err)
+	return failure.status, failure.code
 }
 func (s *server) embeddingModelName() string {
 	if s.embeddingModel != "" {
@@ -60,7 +78,7 @@ func (s *server) llmModelName() string {
 // are exposed to clients or logs, and redirects never forward request bodies.
 func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reader) (map[string]any, error) {
 	if strings.TrimSpace(s.aiURL) == "" {
-		return nil, &aiError{503, "ai_unavailable"}
+		return nil, classifiedAIError(http.StatusServiceUnavailable, "ai_unavailable", "configuration", "provider_url_missing")
 	}
 	timeout := s.aiTimeout
 	if timeout < time.Second || timeout > 120*time.Second {
@@ -70,26 +88,32 @@ func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reade
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.aiURL, "/")+path, body)
 	if err != nil {
-		return nil, &aiError{503, "ai_unavailable"}
+		return nil, classifiedAIError(http.StatusServiceUnavailable, "ai_unavailable", "configuration", "provider_url_invalid")
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Correlation-ID", correlationIDFromContext(r.Context()))
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, &aiError{503, "ai_unavailable"}
+		reason := "connection_failed"
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "timeout"
+		} else if errors.Is(err, context.Canceled) {
+			reason = "canceled"
+		}
+		return nil, classifiedAIError(http.StatusServiceUnavailable, "ai_unavailable", "transport", reason)
 	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
-			s.logger.Warn("closing AI response body", "error", closeErr)
+			s.logger.Warn("closing AI response body failed", "stage", "provider_response", "reason", "body_close_failed", "correlation_id", correlationIDFromContext(r.Context()))
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, aiResponseLimit+1))
 	if err != nil {
-		return nil, &aiError{503, "ai_unavailable"}
+		return nil, classifiedAIError(http.StatusServiceUnavailable, "ai_unavailable", "provider_response", "read_failed")
 	}
 	if len(data) > aiResponseLimit {
-		return nil, invalidAI()
+		return nil, classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "provider_response", "response_too_large")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var envelope struct {
@@ -103,23 +127,32 @@ func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reade
 			envelope.Detail.Error.Code = ""
 		}
 		if envelope.Detail.Error.Code == "embedding_dimension_mismatch" {
-			return nil, &aiError{502, "embedding_dimension_mismatch"}
+			return nil, classifiedAIError(http.StatusBadGateway, "embedding_dimension_mismatch", "provider", "embedding_dimension_mismatch")
 		}
-		if resp.StatusCode >= 500 && resp.StatusCode != 502 {
-			return nil, &aiError{503, "ai_unavailable"}
+		if resp.StatusCode >= 500 && resp.StatusCode != http.StatusBadGateway {
+			return nil, classifiedAIError(http.StatusServiceUnavailable, "ai_unavailable", "provider", "server_error")
 		}
-		return nil, invalidAI()
+		reason := "unexpected_status"
+		switch {
+		case resp.StatusCode == http.StatusBadGateway:
+			reason = "bad_gateway"
+		case resp.StatusCode == http.StatusTooManyRequests:
+			reason = "rate_limited"
+		case resp.StatusCode >= 400:
+			reason = "client_error"
+		}
+		return nil, classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "provider", reason)
 	}
 	var result map[string]any
 	if json.Unmarshal(data, &result) != nil || result == nil {
-		return nil, invalidAI()
+		return nil, classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "provider_response", "invalid_json")
 	}
 	return result, nil
 }
 func (s *server) aiJSON(r *http.Request, path string, input any) (map[string]any, error) {
 	body, err := json.Marshal(input)
 	if err != nil {
-		return nil, invalidAI()
+		return nil, classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "request_serialization", "invalid_input")
 	}
 	return s.aiCall(r, path, "application/json", bytes.NewReader(body))
 }
@@ -139,7 +172,7 @@ func validateAIResult(result map[string]any, version string) error {
 func vectorLiteral(value any) (string, error) {
 	values, ok := value.([]any)
 	if !ok || len(values) != 384 {
-		return "", &aiError{502, "embedding_dimension_mismatch"}
+		return "", classifiedAIError(http.StatusBadGateway, "embedding_dimension_mismatch", "response_validation", "embedding_dimension_mismatch")
 	}
 	var b strings.Builder
 	b.Grow(384 * 12)
@@ -148,7 +181,7 @@ func vectorLiteral(value any) (string, error) {
 	for i, item := range values {
 		n, ok := item.(float64)
 		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Abs(n) > math.MaxFloat32 {
-			return "", invalidAI()
+			return "", classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "response_validation", "invalid_embedding_vector")
 		}
 		if n != 0 {
 			nonzero = true
@@ -159,7 +192,7 @@ func vectorLiteral(value any) (string, error) {
 		b.WriteString(strconv.FormatFloat(n, 'g', -1, 64))
 	}
 	if !nonzero {
-		return "", invalidAI()
+		return "", classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "response_validation", "zero_embedding_vector")
 	}
 	b.WriteByte(']')
 	return b.String(), nil
@@ -194,20 +227,31 @@ func (s *server) beginAI(r *http.Request, operation, version, model string, meta
 	if err != nil {
 		return run, err
 	}
-	if auditErr := s.aiAudit(ctx, q, r, run, "running"); auditErr != nil {
+	if auditErr := s.aiAudit(ctx, q, r, run, "running", aiFailure{}); auditErr != nil {
 		return run, auditErr
 	}
 	err = tx.Commit(ctx)
 	return run, err
 }
-func (s *server) aiAudit(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, status string) error {
-	metadata, err := json.Marshal(map[string]any{"status": status, "operation_type": run.operation, "pipeline_version": run.version, "model": run.model, "embedding_model": s.embeddingModelName(), "ner_model": s.nerModelName(), "dimensions": 384})
+func (s *server) aiAuditMetadata(ctx context.Context, run aiRun, status string, failure aiFailure) map[string]any {
+	metadata := map[string]any{
+		"status": status, "operation_type": run.operation, "pipeline_version": run.version, "model": run.model,
+		"embedding_model": s.embeddingModelName(), "ner_model": s.nerModelName(), "dimensions": 384,
+		"correlation_id": correlationIDFromContext(ctx),
+	}
+	if failure.code != "" {
+		metadata["failure_code"], metadata["stage"], metadata["reason"] = failure.code, failure.stage, failure.reason
+	}
+	return metadata
+}
+func (s *server) aiAudit(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, status string, failure aiFailure) error {
+	metadata, err := json.Marshal(s.aiAuditMetadata(ctx, run, status, failure))
 	if err != nil {
 		return err
 	}
 	return q.CreateAIAudit(ctx, store.CreateAIAuditParams{ActorUserID: int32Value(userFromContext(r).ID), AiRequestID: run.id, RequestCorrelationID: correlationIDFromContext(ctx), Metadata: metadata})
 }
-func (s *server) finishAITx(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, result map[string]any, failureCode string) error {
+func (s *server) finishAITx(ctx context.Context, q *store.Queries, r *http.Request, run aiRun, result map[string]any, failure aiFailure) error {
 	status, _ := result["status"].(string)
 	if model, ok := result["model"].(string); ok {
 		run.model = model
@@ -224,10 +268,10 @@ func (s *server) finishAITx(ctx context.Context, q *store.Queries, r *http.Reque
 		}
 	}
 	params := store.CreateAIResultParams{AiRequestID: run.id, Status: status, ResultJson: encoded, ModelName: run.model, PipelineVersion: run.version, SourceReferences: sources}
-	if failureCode != "" {
-		params.ErrorCode = pgtype.Text{String: failureCode, Valid: true}
+	if failure.code != "" {
+		params.ErrorCode = pgtype.Text{String: failure.code, Valid: true}
 		params.ErrorMessage = pgtype.Text{String: "AI operation failed", Valid: true}
-		err = q.FailAIRequest(ctx, store.FailAIRequestParams{ID: run.id, FailureCode: failureCode, FailureMessage: "AI operation failed"})
+		err = q.FailAIRequest(ctx, store.FailAIRequestParams{ID: run.id, FailureCode: failure.code, FailureMessage: "AI operation failed"})
 	} else {
 		err = q.SucceedAIRequest(ctx, run.id)
 	}
@@ -237,7 +281,7 @@ func (s *server) finishAITx(ctx context.Context, q *store.Queries, r *http.Reque
 	if err := q.CreateAIResult(ctx, params); err != nil {
 		return err
 	}
-	return s.aiAudit(ctx, q, r, run, status)
+	return s.aiAudit(ctx, q, r, run, status, failure)
 }
 func (s *server) finishAI(r *http.Request, run aiRun, result map[string]any, mutate func(context.Context, pgx.Tx, *store.Queries) error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
@@ -253,7 +297,7 @@ func (s *server) finishAI(r *http.Request, run aiRun, result map[string]any, mut
 			return err
 		}
 	}
-	if err := s.finishAITx(ctx, q, r, run, result, ""); err != nil {
+	if err := s.finishAITx(ctx, q, r, run, result, aiFailure{}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -265,14 +309,15 @@ func (s *server) rollbackAI(ctx context.Context, tx pgx.Tx) {
 }
 
 func (s *server) failAI(w http.ResponseWriter, r *http.Request, run aiRun, cause error) {
-	status, code := aiFailureDetails(cause)
+	failure := aiFailureFromError(cause)
+	status, code := failure.status, failure.code
 	result := map[string]any{"request_id": run.id, "status": "failed", "pipeline_version": run.version, "model": run.model, "ner_model": s.nerModelName(), "embedding_model": s.embeddingModelName(), "dimensions": 384, "sources": []any{}, "code": code, "error": map[string]string{"code": code, "message": "AI-операция не выполнена"}}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
 	tx, err := s.db.Begin(ctx)
 	if err == nil {
 		defer s.rollbackAI(ctx, tx)
-		err = s.finishAITx(ctx, s.store.WithTx(tx), r, run, result, code)
+		err = s.finishAITx(ctx, s.store.WithTx(tx), r, run, result, failure)
 		if err == nil {
 			err = tx.Commit(ctx)
 		}

@@ -20,10 +20,14 @@ func TestAIGatewayTransportBoundsAndSanitizes(t *testing.T) {
 		body       string
 		wantStatus int
 		wantCode   string
+		wantStage  string
+		wantReason string
 	}{
-		{"provider outage", 503, `{"detail":"secret-key and private document text"}`, 503, "ai_unavailable"},
-		{"invalid response", 200, `not JSON secret-key`, 502, "provider_invalid_response"},
-		{"oversized response", 200, strings.Repeat("x", aiResponseLimit+1), 502, "provider_invalid_response"},
+		{"provider outage", 503, `{"detail":"secret-key and private document text"}`, 503, "ai_unavailable", "provider", "server_error"},
+		{"invalid response", 200, `not JSON secret-key`, 502, "provider_invalid_response", "provider_response", "invalid_json"},
+		{"oversized response", 200, strings.Repeat("x", aiResponseLimit+1), 502, "provider_invalid_response", "provider_response", "response_too_large"},
+		{"provider rate limit", 429, `{"detail":"private quota information"}`, 502, "provider_invalid_response", "provider", "rate_limited"},
+		{"known provider error", 502, `{"detail":{"error":{"code":"embedding_dimension_mismatch","message":"secret"}}}`, 502, "embedding_dimension_mismatch", "provider", "embedding_dimension_mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -36,13 +40,37 @@ func TestAIGatewayTransportBoundsAndSanitizes(t *testing.T) {
 			s := &server{aiURL: upstream.URL}
 			_, err := s.aiJSON(httptest.NewRequestWithContext(t.Context(), "POST", "/", http.NoBody), "/v1/embeddings", map[string]string{"text": "hello"})
 			status, code := aiFailureDetails(err)
-			if err == nil || status != tc.wantStatus || code != tc.wantCode {
-				t.Fatalf("status=%d code=%s error=%v", status, code, err)
+			failure := aiFailureFromError(err)
+			if err == nil || status != tc.wantStatus || code != tc.wantCode || failure.stage != tc.wantStage || failure.reason != tc.wantReason {
+				t.Fatalf("status=%d code=%s stage=%s reason=%s error=%v", status, code, failure.stage, failure.reason, err)
 			}
-			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "private") {
-				t.Fatal("provider body leaked into error")
+			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "quota") {
+				t.Fatal("provider details leaked into error")
 			}
 		})
+	}
+}
+
+func TestAIAuditMetadataCorrelatesClassifiedFailure(t *testing.T) {
+	ctx := context.WithValue(t.Context(), correlationContextKey, "unit-ai-audit")
+	s := &server{}
+	failure := aiFailure{status: http.StatusServiceUnavailable, code: "ai_unavailable", stage: "provider", reason: "server_error"}
+	metadata := s.aiAuditMetadata(ctx, aiRun{operation: "embedding", version: "v1", model: "test-model"}, "failed", failure)
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"correlation_id": "unit-ai-audit", "status": "failed", "failure_code": "ai_unavailable",
+		"stage": "provider", "reason": "server_error",
+	} {
+		if got[key] != want {
+			t.Errorf("%s=%v, want %q", key, got[key], want)
+		}
 	}
 }
 
