@@ -136,7 +136,7 @@ class OriginalTemplateTests(unittest.TestCase):
             self.assertEqual(row_content(table.rows[2]), ["{{sample.date}}"])
             for key in ("card.methods", "card.findings", "card.conclusion", "card.references", "card.protocol_date",
                         "sample.fish_species", "sample.age", "sample.finding.parasite", "sample.finding.prevalence",
-                        "sample.finding.intensity", "sample.finding.abundance"):
+                        "sample.finding.intensity", "sample.finding.amplitude"):
                 self.assertEqual(tokens.count(key), 1, key)
 
     def test_rejects_marker_in_static_label(self):

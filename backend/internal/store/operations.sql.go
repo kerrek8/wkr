@@ -373,26 +373,45 @@ func (q *Queries) GetAuditLog(ctx context.Context, id int64) (GetAuditLogRow, er
 }
 
 const getDocumentCard = `-- name: GetDocumentCard :one
-SELECT c.card_number AS card_number,c.title AS title,COALESCE(c.catch_period_text,'') AS catch_period_text,COALESCE(c.catch_date_start::text,'')::varchar AS catch_date_start,COALESCE(c.catch_date_end::text,'')::varchar AS catch_date_end,COALESCE(c.analysis_date_start::text,'')::varchar AS analysis_date_start,COALESCE(c.analysis_date_end::text,'')::varchar AS analysis_date_end,COALESCE(c.conclusion,'') AS conclusion,rt.name AS research_type,wb.name AS water_body,st.code AS status
+SELECT c.card_number AS card_number,c.title AS title,COALESCE(c.catch_period_text,'') AS catch_period_text,COALESCE(c.catch_date_start::text,'')::varchar AS catch_date_start,COALESCE(c.catch_date_end::text,'')::varchar AS catch_date_end,COALESCE(c.analysis_date_start::text,'')::varchar AS analysis_date_start,COALESCE(c.analysis_date_end::text,'')::varchar AS analysis_date_end,COALESCE(c.conclusion,'') AS conclusion,rt.name AS research_type,wb.name AS water_body,st.code AS status,COALESCE(z.code,'')::varchar AS zone,COALESCE(c.clinical_summary,'') AS clinical_summary,COALESCE(methods.names,'')::text AS methods,COALESCE(import_card.value,'{}'::jsonb) AS import_card
 FROM research_cards c
 JOIN research_types rt ON rt.id=c.research_type_id
 JOIN water_bodies wb ON wb.id=c.water_body_id
 JOIN card_statuses st ON st.id=c.status_id
+LEFT JOIN zones z ON z.id=wb.zone_id
+LEFT JOIN LATERAL (
+    SELECT string_agg(rm.name, ', ' ORDER BY rcm.id) AS names
+    FROM research_card_methods rcm
+    JOIN research_methods rm ON rm.id=rcm.method_id
+    WHERE rcm.research_card_id=c.id
+) methods ON true
+LEFT JOIN LATERAL (
+    SELECT f.result->'cards'->(ifc.position-1) AS value
+    FROM import_file_cards ifc
+    JOIN import_files f ON f.id=ifc.import_file_id
+    WHERE ifc.research_card_id=c.id AND f.result->>'profile'='protocol'
+    ORDER BY ifc.import_file_id
+    LIMIT 1
+) import_card ON true
 WHERE c.id=$1
 `
 
 type GetDocumentCardRow struct {
-	CardNumber        string `json:"card_number"`
-	Title             string `json:"title"`
-	CatchPeriodText   string `json:"catch_period_text"`
-	CatchDateStart    string `json:"catch_date_start"`
-	CatchDateEnd      string `json:"catch_date_end"`
-	AnalysisDateStart string `json:"analysis_date_start"`
-	AnalysisDateEnd   string `json:"analysis_date_end"`
-	Conclusion        string `json:"conclusion"`
-	ResearchType      string `json:"research_type"`
-	WaterBody         string `json:"water_body"`
-	Status            string `json:"status"`
+	CardNumber        string      `json:"card_number"`
+	Title             string      `json:"title"`
+	CatchPeriodText   string      `json:"catch_period_text"`
+	CatchDateStart    string      `json:"catch_date_start"`
+	CatchDateEnd      string      `json:"catch_date_end"`
+	AnalysisDateStart string      `json:"analysis_date_start"`
+	AnalysisDateEnd   string      `json:"analysis_date_end"`
+	Conclusion        string      `json:"conclusion"`
+	ResearchType      string      `json:"research_type"`
+	WaterBody         string      `json:"water_body"`
+	Status            string      `json:"status"`
+	Zone              string      `json:"zone"`
+	ClinicalSummary   string      `json:"clinical_summary"`
+	Methods           string      `json:"methods"`
+	ImportCard        interface{} `json:"import_card"`
 }
 
 func (q *Queries) GetDocumentCard(ctx context.Context, id int32) (GetDocumentCardRow, error) {
@@ -410,6 +429,10 @@ func (q *Queries) GetDocumentCard(ctx context.Context, id int32) (GetDocumentCar
 		&i.ResearchType,
 		&i.WaterBody,
 		&i.Status,
+		&i.Zone,
+		&i.ClinicalSummary,
+		&i.Methods,
+		&i.ImportCard,
 	)
 	return i, err
 }

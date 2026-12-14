@@ -355,7 +355,7 @@ func (s *server) generateMultiCardDocument(w http.ResponseWriter, r *http.Reques
 func multiCardDocumentData(projections []documentProjection, cardIDs []int, printFields map[string]string) (map[string]string, docxTemplateRows, []int) {
 	values := projections[0].values()
 	for key, value := range printFields {
-		if !strings.HasPrefix(key, "sample.") && values[key] == "" {
+		if !strings.HasPrefix(key, "sample.") && isMissingDocumentPrintField(values[key]) {
 			values[key] = value
 		}
 	}
@@ -371,7 +371,7 @@ func multiCardDocumentData(projections []documentProjection, cardIDs []int, prin
 				}
 			}
 			for key, value := range printFields {
-				if rowValues[key] == "" {
+				if isMissingDocumentPrintField(rowValues[key]) {
 					rowValues[key] = value
 				}
 			}
@@ -405,17 +405,22 @@ func missingAppendixAPrintFields(templateFields map[string]struct{}, values map[
 				continue
 			}
 			for index, row := range rows {
-				if strings.TrimSpace(row[field]) == "" {
+				if isMissingDocumentPrintField(row[field]) {
 					add(field, rowCardIDs[index])
 				}
 			}
 			continue
 		}
-		if strings.TrimSpace(values[field]) == "" {
+		if isMissingDocumentPrintField(values[field]) {
 			add(field, 0)
 		}
 	}
 	return missing
+}
+
+func isMissingDocumentPrintField(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || value == "—"
 }
 
 func (s *server) downloadGeneratedDocument(w http.ResponseWriter, r *http.Request) {
@@ -457,8 +462,9 @@ func setDocumentValue(values map[string]string, prefix, key, value string) {
 }
 
 type documentProjection struct {
-	Card    documentCardProjection
-	Samples []documentSampleProjection
+	Card       documentCardProjection
+	ImportCard *importCard
+	Samples    []documentSampleProjection
 }
 
 type documentCardProjection struct {
@@ -473,10 +479,17 @@ type documentCardProjection struct {
 	ResearchType      string
 	WaterBody         string
 	Status            string
+	Zone              string
+	ClinicalSummary   string
+	Methods           string
 }
 
 type documentSampleProjection struct {
 	ID            int32
+	Date          string
+	CatchArea     string
+	CatchPeriod   string
+	Zone          string
 	FishSpecies   string
 	FishCode      string
 	FishAge       string
@@ -510,6 +523,7 @@ type documentFindingProjection struct {
 	IntensityMean    string
 	AmplitudeMin     string
 	AmplitudeMax     string
+	AmplitudeSingle  string
 	AbundanceIndex   string
 	AverageNumber    string
 }
@@ -526,16 +540,52 @@ func documentProjectionFromRows(
 			CatchDateStart: card.CatchDateStart, CatchDateEnd: card.CatchDateEnd,
 			AnalysisDateStart: card.AnalysisDateStart, AnalysisDateEnd: card.AnalysisDateEnd,
 			Conclusion: card.Conclusion, ResearchType: card.ResearchType, WaterBody: card.WaterBody, Status: card.Status,
+			Zone: card.Zone, ClinicalSummary: card.ClinicalSummary, Methods: card.Methods,
 		},
 		Samples: make([]documentSampleProjection, len(samples)),
+	}
+	if card.ImportCard != nil {
+		var rawReport []byte
+		switch report := card.ImportCard.(type) {
+		case []byte:
+			rawReport = report
+		case string:
+			rawReport = []byte(report)
+		default:
+			var err error
+			rawReport, err = json.Marshal(report)
+			if err != nil {
+				return documentProjection{}, fmt.Errorf("encode saved document import report: %w", err)
+			}
+		}
+		if len(rawReport) > 0 && string(rawReport) != "{}" && string(rawReport) != "null" {
+			var report importCard
+			if err := json.Unmarshal(rawReport, &report); err != nil {
+				return documentProjection{}, fmt.Errorf("decode saved document import report: %w", err)
+			}
+			projection.ImportCard = &report
+		}
 	}
 	sampleIndexes := make(map[int32]int, len(samples))
 	for index, row := range samples {
 		projection.Samples[index] = documentSampleProjection{
 			ID: row.ID, FishSpecies: row.FishSpecies, FishCode: row.FishCode, FishAge: row.FishAge,
 			ExaminedCount: documentExaminedCount(row.ExaminedCount), Weight: row.Weight, Note: row.Note, Sanitary: row.Sanitary,
+			CatchArea: card.WaterBody, CatchPeriod: card.CatchPeriodText, Zone: card.Zone,
 		}
 		sampleIndexes[row.ID] = index
+	}
+	reportSamples := make(map[int32]importSample)
+	if projection.ImportCard != nil {
+		for _, sample := range projection.ImportCard.Samples {
+			reportSamples[sample.ID] = sample
+		}
+		for index := range projection.Samples {
+			reportSample, ok := reportSamples[projection.Samples[index].ID]
+			if ok {
+				projection.Samples[index].Date = reportSample.Date
+			}
+		}
 	}
 	for _, row := range measurements {
 		index, ok := sampleIndexes[row.FishSampleID]
@@ -552,13 +602,29 @@ func documentProjectionFromRows(
 		if !ok {
 			return documentProjection{}, fmt.Errorf("document finding %d references unknown sample %d", row.ID, row.FishSampleID)
 		}
-		projection.Samples[index].Findings = append(projection.Samples[index].Findings, documentFindingProjection{
+		finding := documentFindingProjection{
 			ID: row.ID, Code: row.Code, Name: row.Name, LocalizationID: row.LocalizationID, Localization: row.Localization,
 			InfectedCount: row.InfectedCount, ExtensityPercent: row.ExtensityPercent, IntensityMean: row.IntensityMean,
 			AmplitudeMin: row.AmplitudeMin, AmplitudeMax: row.AmplitudeMax, AbundanceIndex: row.AbundanceIndex, AverageNumber: row.AverageNumber,
-		})
+		}
+		if imported, ok := reportSamples[row.FishSampleID]; ok {
+			matches := make([]importFinding, 0, 1)
+			for _, candidate := range imported.Findings {
+				if sameDocumentText(candidate.Parasite, finding.Name) && sameDocumentText(candidate.Localization, finding.Localization) {
+					matches = append(matches, candidate)
+				}
+			}
+			if len(matches) == 1 && matches[0].AmplitudeSingle != nil {
+				finding.AmplitudeSingle = strconv.FormatFloat(*matches[0].AmplitudeSingle, 'f', -1, 64)
+			}
+		}
+		projection.Samples[index].Findings = append(projection.Samples[index].Findings, finding)
 	}
 	return projection, nil
+}
+
+func sameDocumentText(left, right string) bool {
+	return strings.EqualFold(strings.Join(strings.Fields(left), " "), strings.Join(strings.Fields(right), " "))
 }
 
 func (s *server) documentProjection(ctx context.Context, cardID int) (documentProjection, error) {
@@ -582,41 +648,75 @@ func (s *server) documentProjection(ctx context.Context, cardID int) (documentPr
 }
 
 func (projection documentProjection) values() map[string]string {
-	values := make(map[string]string, 16+len(projection.Samples)*10)
+	values := make(map[string]string, 32+len(projection.Samples)*10)
+	for field := range documentTemplateFields[templateTypeProtocol] {
+		values[field] = "—"
+	}
 	cardFields := map[string]string{
-		"card_number": projection.Card.CardNumber, "title": projection.Card.Title, "report_title": projection.Card.Title, "catch_period_text": projection.Card.CatchPeriodText,
-		"catch_date_start": projection.Card.CatchDateStart, "catch_date_end": projection.Card.CatchDateEnd,
-		"analysis_date_start": projection.Card.AnalysisDateStart, "analysis_date_end": projection.Card.AnalysisDateEnd,
-		"conclusion": projection.Card.Conclusion, "research_type": projection.Card.ResearchType, "water_body": projection.Card.WaterBody, "status": projection.Card.Status,
+		"card_number": projection.Card.CardNumber, "title": projection.Card.Title, "report_title": projection.Card.Title,
+		"catch_period_text": projection.Card.CatchPeriodText, "catch_date_start": projection.Card.CatchDateStart,
+		"catch_date_end": projection.Card.CatchDateEnd, "analysis_date_start": projection.Card.AnalysisDateStart,
+		"analysis_date_end": projection.Card.AnalysisDateEnd, "conclusion": projection.Card.Conclusion,
+		"research_type": projection.Card.ResearchType, "water_body": projection.Card.WaterBody, "status": projection.Card.Status,
+		"methods": projection.Card.Methods, "findings": projection.Card.ClinicalSummary,
+	}
+	if projection.ImportCard != nil {
+		cardFields["protocol_date"] = projection.ImportCard.ProtocolDate
+		if projection.ImportCard.Organization != "" {
+			values["organization.name"] = projection.ImportCard.Organization
+			values["organization.full_name"] = projection.ImportCard.Organization
+		}
+		if cardFields["methods"] == "" {
+			cardFields["methods"] = strings.Join(importMethodNames(projection.ImportCard.Methods), ", ")
+		}
+		if cardFields["findings"] == "" {
+			cardFields["findings"] = projection.ImportCard.ClinicalSummary
+		}
 	}
 	for key, value := range cardFields {
-		setDocumentValue(values, "card", key, value)
+		if value != "" {
+			setDocumentValue(values, "card", key, value)
+		}
 	}
+
+	var species, counts, allParasites []string
 	for sampleIndex, sample := range projection.Samples {
 		samplePrefix := fmt.Sprintf("samples.%d", sampleIndex)
 		sampleFields := map[string]string{
 			"id": strconv.Itoa(int(sample.ID)), "fish_species": sample.FishSpecies, "fish_species_code": sample.FishCode,
-			"fish_age": sample.FishAge, "examined_count": sample.ExaminedCount, "sample_weight_or_size": sample.Weight,
-			"note": sample.Note, "sanitary_status": sample.Sanitary,
+			"fish_age": sample.FishAge, "age": sample.FishAge, "examined_count": sample.ExaminedCount,
+			"sample_weight_or_size": sample.Weight, "note": sample.Note, "sanitary_status": sample.Sanitary,
+			"date": sample.Date, "catch_area": sample.CatchArea, "catch_period": sample.CatchPeriod, "zone": sample.Zone,
 		}
 		for key, value := range sampleFields {
+			if value == "" {
+				continue
+			}
 			setDocumentValue(values, samplePrefix, key, value)
 			if sampleIndex == 0 {
 				setDocumentValue(values, "sample", key, value)
 				setDocumentValue(values, "samples", key, value)
 			}
 		}
+		if sample.FishSpecies != "" {
+			species = append(species, sample.FishSpecies)
+		}
+		if sample.ExaminedCount != "" {
+			counts = append(counts, sample.ExaminedCount)
+		}
+
 		parasites := make([]string, 0, len(sample.Findings))
 		for findingIndex, finding := range sample.Findings {
 			if finding.Name != "" {
 				parasites = append(parasites, finding.Name)
+				allParasites = append(allParasites, finding.Name)
 			}
 			findingFields := map[string]string{
 				"id": strconv.Itoa(int(finding.ID)), "code": finding.Code, "parasite": finding.Name,
 				"localization_id": finding.LocalizationID, "localization": finding.Localization, "infected_count": finding.InfectedCount,
 				"extensity_percent": finding.ExtensityPercent, "intensity_mean": finding.IntensityMean,
 				"amplitude_min": finding.AmplitudeMin, "amplitude_max": finding.AmplitudeMax,
-				"abundance_index": finding.AbundanceIndex, "average_number": finding.AverageNumber,
+				"amplitude": findingAmplitude(finding), "abundance_index": finding.AbundanceIndex, "average_number": finding.AverageNumber,
 			}
 			findingPrefix := fmt.Sprintf("%s.findings.%d", samplePrefix, findingIndex)
 			for key, value := range findingFields {
@@ -627,8 +727,9 @@ func (projection documentProjection) values() map[string]string {
 			}
 			if findingIndex == 0 {
 				for key, value := range map[string]string{
-					"parasite": finding.Name, "prevalence": finding.ExtensityPercent,
+					"parasite": finding.Name, "prevalence": findingPrevalence(finding, sample.ExaminedCount),
 					"intensity": finding.IntensityMean, "abundance": finding.AbundanceIndex,
+					"amplitude": findingAmplitude(finding),
 				} {
 					setDocumentValue(values, samplePrefix+".finding", key, value)
 					if sampleIndex == 0 {
@@ -638,13 +739,13 @@ func (projection documentProjection) values() map[string]string {
 				}
 			}
 		}
-		parasitology := strings.Join(parasites, ", ")
-		setDocumentValue(values, samplePrefix, "parasitology", parasitology)
-		if sampleIndex == 0 {
-			setDocumentValue(values, "sample", "parasitology", parasitology)
-			setDocumentValue(values, "samples", "parasitology", parasitology)
-			setDocumentValue(values, "samples", "parasitology_summary", parasitology)
+		if len(parasites) > 0 {
+			setDocumentValue(values, samplePrefix, "parasitology", strings.Join(parasites, ", "))
+			if sampleIndex == 0 {
+				setDocumentValue(values, "sample", "parasitology", strings.Join(parasites, ", "))
+			}
 		}
+
 		for measurementIndex, measurement := range sample.Measurements {
 			value := measurement.RawDisplayValue
 			if value == "" {
@@ -681,7 +782,71 @@ func (projection documentProjection) values() map[string]string {
 			}
 		}
 	}
+
+	if projection.ImportCard != nil {
+		if len(species) == 0 {
+			species = append(species, projection.ImportCard.Material)
+		}
+		if len(counts) == 0 {
+			counts = append(counts, projection.ImportCard.ExaminedText)
+		}
+	}
+	if value := strings.Join(nonEmpty(species), ", "); value != "" {
+		values["samples.fish_species"] = value
+	}
+	if value := strings.Join(nonEmpty(counts), ", "); value != "" {
+		values["samples.examined_count"] = value
+	}
+	if len(allParasites) > 0 {
+		summary := strings.Join(allParasites, ", ")
+		values["samples.parasitology"] = summary
+		values["samples.parasitology_summary"] = summary
+	}
 	return values
+}
+
+func importMethodNames(methods []importMethod) []string {
+	names := make([]string, 0, len(methods))
+	for _, method := range methods {
+		if name := strings.TrimSpace(method.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func nonEmpty(values []string) []string {
+	filtered := values[:0]
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			filtered = append(filtered, value)
+		}
+	}
+	return filtered
+}
+
+func findingPrevalence(finding documentFindingProjection, examinedCount string) string {
+	if finding.InfectedCount != "" && examinedCount != "" {
+		if _, err := strconv.Atoi(finding.InfectedCount); err == nil {
+			if _, err := strconv.Atoi(examinedCount); err == nil {
+				return finding.InfectedCount + " из " + examinedCount
+			}
+		}
+	}
+	if finding.ExtensityPercent != "" {
+		return finding.ExtensityPercent
+	}
+	return "—"
+}
+
+func findingAmplitude(finding documentFindingProjection) string {
+	if finding.AmplitudeMin != "" && finding.AmplitudeMax != "" {
+		return finding.AmplitudeMin + "-" + finding.AmplitudeMax
+	}
+	if finding.AmplitudeSingle != "" {
+		return finding.AmplitudeSingle
+	}
+	return "—"
 }
 
 func renderDocx(content []byte, values map[string]string) ([]byte, error) {

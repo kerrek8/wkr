@@ -2,28 +2,28 @@
   "assets": [
     {
       "output": "protocol.docx",
-      "output_sha256": "94410c763d22bd8d8fbb32aaaf0f07806e6709cb128ad129de895071938ef3fb",
+      "output_sha256": "59b6d4296587397a42e409cb954d61b2437e05df778195987a747bbc155f343b",
       "source": "Протокол исследований.docx",
       "source_sha256": "01eb26c6c234928dffa599982dc57847361bdc55723fbce040c86d5b1e43e368",
       "template_type": "protocol"
     },
     {
-      "output": "appendix-a-q3.docx",
-      "output_sha256": "4c6fb1f75aebfa148c7a09c9a4c857ef715ffd3c8aebcc83cebaf6965dbda3f4",
-      "source": "Приложение А.docx",
-      "source_sha256": "6a1f1ed5e4a213e140d5b0786f1974030e159190eab5813a5100151060539996",
-      "template_type": "appendix_a"
-    },
-    {
       "output": "appendix-a-q1.docx",
-      "output_sha256": "e81011c3adb5c76ed49d79b5521b956e238ac48e95c53d6127bda5bcbc41a62a",
+      "output_sha256": "a22c15ebbb04d6185039696edfe059d5fd932d11b15672ef5765fa1078344ca6",
       "source": "Приложение А  Форма 4  1 кв. 2022 г.docx",
       "source_sha256": "11092fe039205a0a949bd7292f370686677d9b0cb230ddf7d1a3d9234363acc0",
       "template_type": "appendix_a"
     },
     {
+      "output": "appendix-a-q3.docx",
+      "output_sha256": "b591d8751b07ad66db641eaa5db68c9de97b0addffb61b42d9341a60353d9dc1",
+      "source": "Приложение А.docx",
+      "source_sha256": "6a1f1ed5e4a213e140d5b0786f1974030e159190eab5813a5100151060539996",
+      "template_type": "appendix_a"
+    },
+    {
       "output": "appendix-a-q4.docx",
-      "output_sha256": "300b3e1718405ec9203cea768ea772a7128705098b35e2d1f9ffe3acdc975d4c",
+      "output_sha256": "8cbf1338d7b5fc319190b89b096550c1f7e0da7784edb8a10d4eadc62b921c18",
       "source": "Приложение 4 кв 2022.docx",
       "source_sha256": "c70c06ddaa698bf2af821c68e07de5eca2f8867312444489117882f3a655f03f",
       "template_type": "appendix_a"

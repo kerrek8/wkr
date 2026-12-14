@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
 )
 
 const testWordNamespace = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
@@ -19,6 +20,8 @@ func TestValidateDocumentTemplateAcceptsSanitizedFixtures(t *testing.T) {
 	}{
 		{name: "protocol.docx", templateType: templateTypeProtocol},
 		{name: "appendix-a-q1.docx", templateType: templateTypeAppendixA},
+		{name: "appendix-a-q3.docx", templateType: templateTypeAppendixA},
+		{name: "appendix-a-q4.docx", templateType: templateTypeAppendixA},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			content, err := os.ReadFile(filepath.Join("testdata", "docx-templates", fixture.name))
@@ -168,23 +171,60 @@ func TestRenderDocxEnforcesOutputAndExpandedSizeLimits(t *testing.T) {
 func TestDocumentProjectionBuildsRepeatedSampleAndFindingRows(t *testing.T) {
 	projection := documentProjection{Samples: []documentSampleProjection{
 		{
-			FishSpecies:  "Pike",
+			FishSpecies: "Pike", FishAge: "2+", ExaminedCount: "6", Date: "2022-05-17",
 			Measurements: []documentMeasurementProjection{{Code: "Pb", RawDisplayValue: "<0.01"}},
 			Findings: []documentFindingProjection{
-				{Name: "Parasite one", ExtensityPercent: "10"},
+				{Name: "Parasite one", InfectedCount: "2", ExtensityPercent: "33.3", AmplitudeSingle: "740"},
 				{Name: "Parasite two", ExtensityPercent: "20"},
 			},
 		},
-		{FishSpecies: "Perch"},
+		{FishSpecies: "Perch", Date: "2022-05-24", Findings: []documentFindingProjection{{Name: "Parasite three"}}},
 	}}
 	rows := projection.templateRows()
-	if len(rows["samples"]) != 2 || len(rows["findings"]) != 2 {
+	if len(rows["samples"]) != 2 || len(rows["findings"]) != 3 {
 		t.Fatalf("repeated row counts = samples:%d findings:%d", len(rows["samples"]), len(rows["findings"]))
 	}
 	if rows["samples"][0]["sample.measurements.pb"] != "<0.01" || rows["samples"][1]["row.number"] != "2" {
 		t.Fatalf("sample row values = %#v", rows["samples"])
 	}
-	if rows["findings"][1]["sample.fish_species"] != "Pike" || rows["findings"][1]["finding.parasite"] != "Parasite two" || rows["findings"][1]["sample.finding.prevalence"] != "20" {
-		t.Fatalf("finding row values = %#v", rows["findings"])
+	if rows["samples"][0]["sample.age"] != "2+" || rows["samples"][0]["sample.date"] != "2022-05-17" {
+		t.Fatalf("sample identity/date = %#v", rows["samples"][0])
+	}
+	if rows["findings"][0]["sample.finding.prevalence"] != "2 из 6" ||
+		rows["findings"][0]["sample.finding.amplitude"] != "740" {
+		t.Fatalf("protocol finding values = %#v", rows["findings"][0])
+	}
+	if rows["findings"][1]["sample.date"] != "2022-05-17" ||
+		rows["findings"][2]["sample.date"] != "2022-05-24" {
+		t.Fatalf("finding date associations = %#v", rows["findings"])
+	}
+}
+
+func TestRenderDocxKeepsProtocolDateHeaderWithFindings(t *testing.T) {
+	document := `<w:document ` + testWordNamespace + `><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>{{sample.date}}</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>{{#findings}}{{sample.finding.parasite}}{{/findings}}</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`
+	rows := docxTemplateRows{"findings": {
+		{"sample.date": "17 мая 2022", "sample.finding.parasite": "Первая находка"},
+		{"sample.date": "24 мая 2022", "sample.finding.parasite": "Вторая находка"},
+		{"sample.date": "24 мая 2022", "sample.finding.parasite": "Третья находка"},
+	}}
+	rendered, err := renderDocxTableRowsWithLimit([]byte(document), nil, rows, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rendered)
+	if strings.Count(text, "17 мая 2022") != 1 || strings.Count(text, "24 мая 2022") != 1 {
+		t.Fatalf("date headers were not emitted once per date: %s", text)
+	}
+	if strings.Index(text, "17 мая 2022") > strings.Index(text, "Первая находка") ||
+		strings.Index(text, "24 мая 2022") > strings.Index(text, "Вторая находка") ||
+		strings.Index(text, "Вторая находка") > strings.Index(text, "Третья находка") {
+		t.Fatalf("date headers or findings are out of order: %s", text)
+	}
+	empty, err := renderDocxTableRowsWithLimit([]byte(document), nil, docxTemplateRows{"findings": {}}, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(empty), "{{sample.date}}") {
+		t.Fatalf("date header remained without findings: %s", empty)
 	}
 }

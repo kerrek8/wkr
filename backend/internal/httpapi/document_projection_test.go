@@ -34,7 +34,7 @@ func TestDocumentProjectionKeepsOrderedRelatedRows(t *testing.T) {
 	for key, want := range map[string]string{
 		"card.card_number":                        "CARD-7",
 		"card.report_title":                       "Document card",
-		"samples.fish_species":                    "Pike",
+		"samples.fish_species":                    "Pike, Perch",
 		"samples.0.fish_species":                  "Pike",
 		"samples.1.fish_species":                  "Perch",
 		"samples.0.measurements.0.value":          "<0.01",
@@ -46,8 +46,8 @@ func TestDocumentProjectionKeepsOrderedRelatedRows(t *testing.T) {
 		"sample.measurements.pb":                  "<0.01",
 		"sample.finding.prevalence":               "10",
 		"sample.parasitology":                     "Parasite one, Parasite two",
-		"samples.parasitology":                    "Parasite one, Parasite two",
-		"samples.parasitology_summary":            "Parasite one, Parasite two",
+		"samples.parasitology":                    "Parasite one, Parasite two, Parasite three",
+		"samples.parasitology_summary":            "Parasite one, Parasite two, Parasite three",
 	} {
 		if got := values[key]; got != want {
 			t.Errorf("projection value %q = %q, want %q", key, got, want)

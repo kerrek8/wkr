@@ -43,11 +43,12 @@ var documentTemplateFields = map[string]map[string]struct{}{
 		organization.department_continuation organization.address organization.position
 		samples.fish_species samples.examined_count samples.parasitology samples.parasitology_summary samples.parasitology_table_title
 		sample.date sample.fish_species sample.age sample.parasitology sample.finding.parasite sample.finding.prevalence
-		sample.finding.intensity sample.finding.abundance sample.finding.id sample.finding.code sample.finding.localization_id
+		sample.finding.intensity sample.finding.abundance sample.finding.amplitude sample.finding.id sample.finding.code sample.finding.localization_id
 		sample.finding.localization sample.finding.infected_count sample.finding.extensity_percent sample.finding.intensity_mean
 		sample.finding.amplitude_min sample.finding.amplitude_max sample.finding.abundance_index sample.finding.average_number
 		finding.id finding.code finding.parasite finding.localization_id finding.localization finding.infected_count
-		finding.extensity_percent finding.intensity_mean finding.amplitude_min finding.amplitude_max finding.abundance_index finding.average_number
+		finding.extensity_percent finding.intensity_mean finding.amplitude_min finding.amplitude_max finding.amplitude
+		finding.abundance_index finding.average_number
 	`),
 	templateTypeAppendixA: fieldSet(`
 		card.title card.card_number card.report_title card.year card.quarter
@@ -71,7 +72,7 @@ func (projection documentProjection) templateRows() docxTemplateRows {
 		rows["samples"] = append(rows["samples"], sampleValues)
 		for _, finding := range sample.Findings {
 			findingValues := sample.templateValues(sampleIndex + 1)
-			setFindingTemplateValues(findingValues, finding)
+			setFindingTemplateValues(findingValues, finding, sample.ExaminedCount)
 			rows["findings"] = append(rows["findings"], findingValues)
 		}
 	}
@@ -79,14 +80,22 @@ func (projection documentProjection) templateRows() docxTemplateRows {
 }
 
 func (sample documentSampleProjection) templateValues(rowNumber int) map[string]string {
-	values := make(map[string]string, 16+len(sample.Measurements))
+	values := make(map[string]string, 20+len(sample.Measurements))
+	for field := range documentTemplateFields[templateTypeProtocol] {
+		if strings.HasPrefix(field, "sample.") || strings.HasPrefix(field, "finding.") {
+			values[field] = "—"
+		}
+	}
 	fields := map[string]string{
 		"id": strconv.Itoa(int(sample.ID)), "fish_species": sample.FishSpecies, "fish_species_code": sample.FishCode,
-		"fish_age": sample.FishAge, "examined_count": sample.ExaminedCount, "sample_weight_or_size": sample.Weight,
-		"note": sample.Note, "sanitary_status": sample.Sanitary,
+		"fish_age": sample.FishAge, "age": sample.FishAge, "examined_count": sample.ExaminedCount, "sample_weight_or_size": sample.Weight,
+		"note": sample.Note, "sanitary_status": sample.Sanitary, "date": sample.Date,
+		"catch_area": sample.CatchArea, "catch_period": sample.CatchPeriod, "zone": sample.Zone,
 	}
 	for key, value := range fields {
-		setDocumentValue(values, "sample", key, value)
+		if value != "" {
+			setDocumentValue(values, "sample", key, value)
+		}
 	}
 	setDocumentValue(values, "row", "number", strconv.Itoa(rowNumber))
 
@@ -96,9 +105,11 @@ func (sample documentSampleProjection) templateValues(rowNumber int) map[string]
 			parasites = append(parasites, finding.Name)
 		}
 	}
-	setDocumentValue(values, "sample", "parasitology", strings.Join(parasites, ", "))
+	if len(parasites) > 0 {
+		setDocumentValue(values, "sample", "parasitology", strings.Join(parasites, ", "))
+	}
 	if len(sample.Findings) > 0 {
-		setFindingTemplateValues(values, sample.Findings[0])
+		setFindingTemplateValues(values, sample.Findings[0], sample.ExaminedCount)
 	}
 	for _, measurement := range sample.Measurements {
 		value := measurement.RawDisplayValue
@@ -118,22 +129,28 @@ func (sample documentSampleProjection) templateValues(rowNumber int) map[string]
 	return values
 }
 
-func setFindingTemplateValues(values map[string]string, finding documentFindingProjection) {
+func setFindingTemplateValues(values map[string]string, finding documentFindingProjection, examinedCount string) {
 	fields := map[string]string{
 		"id": strconv.Itoa(int(finding.ID)), "code": finding.Code, "parasite": finding.Name,
 		"localization_id": finding.LocalizationID, "localization": finding.Localization,
 		"infected_count": finding.InfectedCount, "extensity_percent": finding.ExtensityPercent,
 		"intensity_mean": finding.IntensityMean, "amplitude_min": finding.AmplitudeMin,
-		"amplitude_max": finding.AmplitudeMax, "abundance_index": finding.AbundanceIndex,
-		"average_number": finding.AverageNumber,
+		"amplitude_max": finding.AmplitudeMax, "amplitude": findingAmplitude(finding),
+		"abundance_index": finding.AbundanceIndex, "average_number": finding.AverageNumber,
 	}
 	for key, value := range fields {
-		setDocumentValue(values, "finding", key, value)
-		setDocumentValue(values, "sample.finding", key, value)
+		if value != "" {
+			setDocumentValue(values, "finding", key, value)
+			setDocumentValue(values, "sample.finding", key, value)
+		}
 	}
-	setDocumentValue(values, "sample.finding", "prevalence", finding.ExtensityPercent)
-	setDocumentValue(values, "sample.finding", "intensity", finding.IntensityMean)
-	setDocumentValue(values, "sample.finding", "abundance", finding.AbundanceIndex)
+	setDocumentValue(values, "sample.finding", "prevalence", findingPrevalence(finding, examinedCount))
+	if finding.IntensityMean != "" {
+		setDocumentValue(values, "sample.finding", "intensity", finding.IntensityMean)
+	}
+	if finding.AbundanceIndex != "" {
+		setDocumentValue(values, "sample.finding", "abundance", finding.AbundanceIndex)
+	}
 }
 
 func validateDocumentTemplate(content []byte, templateType string) error {
@@ -721,9 +738,15 @@ func renderDocxTableRowsWithLimit(data []byte, values map[string]string, repeate
 	document := string(data)
 	output := &boundedBuffer{limit: limit}
 	position := 0
+	dateHeader := ""
 	for position < len(document) {
 		row, ok := findDocxTableRow(document, position)
 		if !ok {
+			if dateHeader != "" {
+				if err := writeDocxXMLFragment(dateHeader, values, nil, output); err != nil {
+					return nil, err
+				}
+			}
 			if err := writeDocxXMLFragment(document[position:], values, nil, output); err != nil {
 				return nil, err
 			}
@@ -738,12 +761,23 @@ func renderDocxTableRowsWithLimit(data []byte, values map[string]string, repeate
 			return nil, err
 		}
 		markers := make([]docxTemplateToken, 0, 2)
+		ordinary := make([]docxTemplateToken, 0, 1)
 		for _, token := range tokens {
 			if token.isSection {
 				markers = append(markers, token)
+			} else {
+				ordinary = append(ordinary, token)
 			}
 		}
-		if len(markers) == 0 {
+		if len(markers) == 0 && len(ordinary) == 1 && ordinary[0].key == "sample.date" {
+			dateHeader = rowText
+		} else if len(markers) == 0 {
+			if dateHeader != "" {
+				if err := writeDocxXMLFragment(dateHeader, values, nil, output); err != nil {
+					return nil, err
+				}
+				dateHeader = ""
+			}
 			if err := writeDocxXMLFragment(rowText, values, nil, output); err != nil {
 				return nil, err
 			}
@@ -751,9 +785,32 @@ func renderDocxTableRowsWithLimit(data []byte, values map[string]string, repeate
 			if len(markers) != 2 || !markers[0].open || markers[1].open || markers[0].section != markers[1].section {
 				return nil, fmt.Errorf("each repeated-row section must have one matching open/close pair in the same table row")
 			}
-			for _, rowValues := range repeatedRows[markers[0].section] {
-				if err := writeDocxXMLFragmentWithSections(rowText, values, rowValues, output, true); err != nil {
-					return nil, err
+			if markers[0].section == "findings" && dateHeader != "" {
+				lastDate := ""
+				for _, rowValues := range repeatedRows["findings"] {
+					date := rowValues["sample.date"]
+					if date != lastDate {
+						if err := writeDocxXMLFragment(dateHeader, values, map[string]string{"sample.date": date}, output); err != nil {
+							return nil, err
+						}
+						lastDate = date
+					}
+					if err := writeDocxXMLFragmentWithSections(rowText, values, rowValues, output, true); err != nil {
+						return nil, err
+					}
+				}
+				dateHeader = ""
+			} else {
+				if dateHeader != "" {
+					if err := writeDocxXMLFragment(dateHeader, values, nil, output); err != nil {
+						return nil, err
+					}
+					dateHeader = ""
+				}
+				for _, rowValues := range repeatedRows[markers[0].section] {
+					if err := writeDocxXMLFragmentWithSections(rowText, values, rowValues, output, true); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}

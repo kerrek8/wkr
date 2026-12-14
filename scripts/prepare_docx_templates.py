@@ -35,7 +35,7 @@ APPENDIX_FIELDS = (
 )
 PROTOCOL_FIELDS = (
     "sample.fish_species", "sample.age", "sample.finding.parasite", "sample.finding.prevalence",
-    "sample.finding.intensity", "sample.finding.abundance",
+    "sample.finding.intensity", "sample.finding.amplitude",
 )
 SENSITIVE_PATTERNS = (
     re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
