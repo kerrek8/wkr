@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
 )
 
 const testWordNamespace = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
