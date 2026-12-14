@@ -64,6 +64,8 @@ services:
       BACKUP_DIR: /backups
       PG_DUMP_BIN: pg_dump
     depends_on:
+      ai:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       migrate:
