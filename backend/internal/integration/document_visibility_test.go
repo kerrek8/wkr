@@ -92,7 +92,7 @@ VALUES ('protocol', 1, 'visibility.docx', $1, $2, $3, $4) RETURNING id`,
 		docxContentType, []byte("test template"), strings.Repeat("a", 64), adminID).Scan(&templateID); err != nil {
 		t.Fatalf("create template: %v", err)
 	}
-	insertDocument := func(number string, primaryCardID int, metadata any) int64 {
+	insertDocument := func(number string, primaryCardID int, cardIDs []int, metadata any) int64 {
 		t.Helper()
 		encoded, err := json.Marshal(metadata)
 		if err != nil {
@@ -106,10 +106,17 @@ VALUES ($1, $2, $3, CURRENT_DATE, $4, $5, $6, $7, $8::jsonb) RETURNING id`,
 		if err != nil {
 			t.Fatalf("insert document %s: %v", number, err)
 		}
+		for position, cardID := range cardIDs {
+			if _, err := h.pool.Exec(ctx, `
+INSERT INTO generated_document_cards (generated_document_id, research_card_id, position)
+VALUES ($1, $2, $3)`, id, cardID, position+1); err != nil {
+				t.Fatalf("link document %s to card %d: %v", number, cardID, err)
+			}
+		}
 		return id
 	}
-	legacyDocumentID := insertDocument("DOC-visibility-single", ownerCardID, map[string]any{"template_type": "protocol", "card_id": ownerCardID})
-	multiDocumentID := insertDocument("DOC-visibility-multi", ownerCardID, map[string]any{"template_type": "appendix_a", "card_ids": []int{ownerCardID, otherCardID}})
+	legacyDocumentID := insertDocument("DOC-visibility-single", ownerCardID, []int{ownerCardID}, map[string]any{"template_type": "protocol", "card_id": ownerCardID})
+	multiDocumentID := insertDocument("DOC-visibility-multi", ownerCardID, []int{ownerCardID, otherCardID}, map[string]any{"template_type": "appendix_a", "card_ids": []int{ownerCardID, otherCardID}})
 
 	assertDownload := func(t *testing.T, client *apiClient, documentID int64, wantStatus int) {
 		t.Helper()
