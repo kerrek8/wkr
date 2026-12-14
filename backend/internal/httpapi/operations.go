@@ -39,8 +39,8 @@ func isSupportedDocumentTemplateType(templateType string) bool {
 }
 
 const (
-	maxImportFiles          = 10
-	maxImportBodySize int64 = 64 * 1024 * 1024
+	maxImportFiles            = 10
+	maxImportBodySize   int64 = 64 * 1024 * 1024
 	maxImportTitleRunes       = 300
 )
 
@@ -1149,24 +1149,6 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		sum := sha256.Sum256(content)
 		hash := hex.EncodeToString(sum[:])
 		var duplicate bool
-		duplicate, err = s.store.ImportFileExists(r.Context(), store.ImportFileExistsParams{ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true}})
-		if err != nil {
-			writeError(w, 500, "database_error", "Не удалось проверить файл")
-			return
-		}
-		if duplicate {
-			result, marshalErr := json.Marshal(map[string]any{"code": "duplicate", "message": "Файл с таким SHA-256 уже есть в пакете", "sha256_hash": hash})
-			if marshalErr != nil {
-				writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
-				return
-			}
-			if err = s.store.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content, Result: result}); err != nil {
-				writeError(w, 500, "database_error", "Не удалось сохранить отчёт о дубликате")
-				return
-			}
-			skipped++
-			continue
-		}
 		var tx pgx.Tx
 		tx, err = s.db.Begin(r.Context())
 		if err != nil {
@@ -1174,8 +1156,43 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		txStore := s.store.WithTx(tx)
+		duplicate, err = txStore.ImportFileExists(r.Context(), store.ImportFileExistsParams{
+			ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true}, Mode: mode,
+		})
+		if err != nil {
+			rollbackOperation(r.Context(), tx)
+			writeError(w, 500, "database_error", "Не удалось проверить файл")
+			return
+		}
+		if duplicate {
+			result, marshalErr := json.Marshal(map[string]any{
+				"code": "duplicate", "message": "Файл с таким SHA-256 уже импортирован или присутствует в пакете", "sha256_hash": hash,
+			})
+			if marshalErr != nil {
+				rollbackOperation(r.Context(), tx)
+				writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
+				return
+			}
+			if err = txStore.CreateSkippedImportFile(r.Context(), store.CreateSkippedImportFileParams{
+				ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)),
+				Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content, Result: result,
+			}); err != nil {
+				rollbackOperation(r.Context(), tx)
+				writeError(w, 500, "database_error", "Не удалось сохранить отчёт о дубликате")
+				return
+			}
+			if err = tx.Commit(r.Context()); err != nil {
+				writeError(w, 500, "database_error", "Не удалось сохранить отчёт о дубликате")
+				return
+			}
+			skipped++
+			continue
+		}
 		var fileID int64
-		fileID, err = txStore.CreateProcessingImportFile(r.Context(), store.CreateProcessingImportFileParams{ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)), Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content})
+		fileID, err = txStore.CreateProcessingImportFile(r.Context(), store.CreateProcessingImportFileParams{
+			ImportBatchID: batchID, FileName: header.Filename, FileSizeBytes: int64(len(content)),
+			Sha256Hash: pgtype.Text{String: hash, Valid: true}, Content: content,
+		})
 		if err != nil {
 			rollbackOperation(r.Context(), tx)
 			writeError(w, 500, "database_error", "Не удалось сохранить файл импорта")
@@ -1218,6 +1235,16 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		} else {
 			resultData["entity_extraction"] = nerResult
 		}
+		if validationErr := validateImportPlan(plan); validationErr != nil {
+			resultData["validated"] = false
+			resultData["validation_error"] = validationErr.Error()
+			if err = s.recordImportFileError(r.Context(), fileID, "validation_error", validationErr.Error(), resultData); err != nil {
+				writeError(w, 500, "database_error", "Не удалось сохранить ошибку проверки")
+				return
+			}
+			failed++
+			continue
+		}
 		if mode == "validate_only" {
 			tx, err = s.db.Begin(r.Context())
 			if err != nil {
@@ -1237,66 +1264,53 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			txStore = s.store.WithTx(tx)
-			hasSample := len(cardData.Samples) > 0
-			var speciesID, researchTypeID, waterBodyID int32
-			var examined int32
-			var validationErr error
-			if len(cardData.Samples) > 1 {
-				validationErr = fmt.Errorf("для прямой записи пока требуется одна проба")
+			if err = txStore.LockImportFileHash(r.Context(), pgtype.Text{String: hash, Valid: true}); err != nil {
+				rollbackOperation(r.Context(), tx)
+				writeError(w, 500, "database_error", "Не удалось заблокировать файл для записи")
+				return
 			}
-			if hasSample {
-				if strings.TrimSpace(sampleData.FishSpecies) == "" {
-					validationErr = fmt.Errorf("не указан вид рыбы")
-				} else if utf8.RuneCountInString(strings.TrimSpace(sampleData.FishSpecies)) > 150 {
-					validationErr = fmt.Errorf("название вида рыбы слишком длинное")
+			duplicate, err = txStore.ImportFileExists(r.Context(), store.ImportFileExistsParams{
+				ImportBatchID: batchID, Sha256Hash: pgtype.Text{String: hash, Valid: true},
+				Mode: mode, ExcludeFileID: fileID,
+			})
+			if err != nil {
+				rollbackOperation(r.Context(), tx)
+				writeError(w, 500, "database_error", "Не удалось проверить повтор файла")
+				return
+			}
+			if duplicate {
+				resultData["code"] = "duplicate"
+				resultData["message"] = "Файл с таким SHA-256 уже импортирован или присутствует в пакете"
+				var result []byte
+				result, err = json.Marshal(resultData)
+				if err == nil {
+					err = txStore.MarkSkippedImportFile(r.Context(), store.MarkSkippedImportFileParams{ID: fileID, Result: result})
 				}
-				if sampleData.ExaminedCount != nil {
-					examined = *sampleData.ExaminedCount
-					if examined < 0 {
-						validationErr = fmt.Errorf("некорректное количество исследованных рыб: %d", examined)
-					}
-				}
-				if len(sampleData.Measurements) > 0 || len(sampleData.Findings) > 0 {
-					validationErr = fmt.Errorf("измерения и находки требуют структурированной записи")
-				}
-			}
-			if cardData.ResearchType != "" && utf8.RuneCountInString(strings.TrimSpace(cardData.ResearchType)) > 150 {
-				validationErr = fmt.Errorf("название типа исследования слишком длинное")
-			}
-			if cardData.WaterBody != "" && utf8.RuneCountInString(strings.TrimSpace(cardData.WaterBody)) > 250 {
-				validationErr = fmt.Errorf("название водоёма слишком длинное")
-			}
-			if validationErr == nil && hasSample {
-				var created bool
-				speciesID, created, err = findOrCreateImportedFish(r.Context(), tx, sampleData.FishSpecies)
 				if err != nil {
+					rollbackOperation(r.Context(), tx)
+					writeError(w, 500, "database_error", "Не удалось сохранить отчёт о дубликате")
+					return
+				}
+				if err = tx.Commit(r.Context()); err != nil {
+					writeError(w, 500, "database_error", "Не удалось сохранить отчёт о дубликате")
+					return
+				}
+				skipped++
+				continue
+			}
+			hasSample := len(cardData.Samples) > 0
+			speciesIDs := make([]int32, len(cardData.Samples))
+			var researchTypeID, waterBodyID int32
+			for index := range cardData.Samples {
+				sample := &cardData.Samples[index]
+				speciesID, created, fishErr := findOrCreateImportedFish(r.Context(), tx, sample.FishSpecies)
+				if fishErr != nil {
 					rollbackOperation(r.Context(), tx)
 					writeError(w, 500, "database_error", "Не удалось создать или найти вид рыбы")
 					return
 				}
-				appendImportedReference(&referencesCreated, "fish_species", sampleData.FishSpecies, speciesID, created)
-			}
-			if validationErr != nil {
-				result, marshalErr := json.Marshal(map[string]string{"code": "validation_error", "message": validationErr.Error()})
-				if marshalErr != nil {
-					rollbackOperation(r.Context(), tx)
-					writeError(w, 500, "serialization_error", "Не удалось сформировать отчёт")
-					return
-				}
-				if err = txStore.MarkImportFileError(r.Context(), store.MarkImportFileErrorParams{ID: fileID, Result: result}); err == nil {
-					err = txStore.CreateImportError(r.Context(), store.CreateImportErrorParams{ImportFileID: fileID, ErrorCode: "validation_error", Message: validationErr.Error(), Details: result})
-				}
-				if err == nil {
-					err = tx.Commit(r.Context())
-				} else {
-					rollbackOperation(r.Context(), tx)
-				}
-				if err != nil {
-					writeError(w, 500, "database_error", "Не удалось сохранить ошибку проверки")
-					return
-				}
-				failed++
-				continue
+				speciesIDs[index] = speciesID
+				appendImportedReference(&referencesCreated, "fish_species", sample.FishSpecies, speciesID, created)
 			}
 			var created bool
 			if cardData.ResearchType != "" {
@@ -1332,19 +1346,111 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			if err == nil && (researchTypeID != 0 || waterBodyID != 0) {
 				_, err = tx.Exec(r.Context(), `UPDATE research_cards SET research_type_id = COALESCE(NULLIF($1, 0), research_type_id), water_body_id = COALESCE(NULLIF($2, 0), water_body_id) WHERE id = $3`, researchTypeID, waterBodyID, cardID)
 			}
-			if err == nil && hasSample {
-				var examinedCount pgtype.Int4
-				if sampleData.ExaminedCount != nil {
-					examinedCount = pgtype.Int4{Int32: *sampleData.ExaminedCount, Valid: true}
+			if err == nil {
+				seenMethods := make(map[string]struct{}, len(cardData.Methods))
+				for _, method := range cardData.Methods {
+					name := strings.TrimSpace(method.Name)
+					key := normalizeImportedReferenceName(name)
+					if key == "" {
+						continue
+					}
+					if _, exists := seenMethods[key]; exists {
+						continue
+					}
+					seenMethods[key] = struct{}{}
+					methodID, created, methodErr := findOrCreateImportedNamedReference(r.Context(), tx, "research_methods", name)
+					if methodErr == nil {
+						appendImportedReference(&referencesCreated, "research_methods", name, methodID, created)
+						_, methodErr = txStore.CreateCardMethod(r.Context(), store.CreateCardMethodParams{ResearchCardID: cardID, MethodID: methodID})
+					}
+					if methodErr != nil {
+						err = methodErr
+						break
+					}
 				}
-				sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{
-					ResearchCardID: cardID, FishSpeciesID: speciesID, FishAge: sampleData.FishAge,
-					ExaminedCount: examinedCount, SampleWeightOrSize: sampleData.SampleWeightOrSize,
-					ParasitesInMusclesAbsent: sampleData.ParasitesInMusclesAbsent != nil && *sampleData.ParasitesInMusclesAbsent,
-					Note:                     sampleData.Note,
-				})
-				err = sampleErr
-				resultData["sample_id"] = sampleID
+			}
+			if err == nil && hasSample {
+				sampleIDs := make([]int32, 0, len(cardData.Samples))
+				for index := range cardData.Samples {
+					sample := &cardData.Samples[index]
+					var examinedCount pgtype.Int4
+					if sample.ExaminedCount != nil {
+						examinedCount = pgtype.Int4{Int32: *sample.ExaminedCount, Valid: true}
+					}
+					sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{
+						ResearchCardID: cardID, FishSpeciesID: speciesIDs[index], FishAge: sample.FishAge,
+						ExaminedCount: examinedCount, SampleWeightOrSize: sample.SampleWeightOrSize,
+						ParasitesInMusclesAbsent: sample.ParasitesInMusclesAbsent != nil && *sample.ParasitesInMusclesAbsent,
+						Note:                     sample.Note,
+					})
+					if sampleErr != nil {
+						err = sampleErr
+						break
+					}
+					sampleIDs = append(sampleIDs, sampleID)
+					for measurementIndex := range sample.Measurements {
+						measurement := &sample.Measurements[measurementIndex]
+						indicatorID, unitID, unitCreated, indicatorCreated, indicatorErr := findOrCreateImportedIndicator(r.Context(), tx, *measurement)
+						if indicatorErr != nil {
+							err = indicatorErr
+							break
+						}
+						appendImportedReference(&referencesCreated, "units", measurement.Unit, unitID, unitCreated)
+						appendImportedReference(&referencesCreated, "indicator_definitions", measurement.IndicatorCode, indicatorID, indicatorCreated)
+						numericValue, numericErr := numericImportValue(measurement.NumericValue)
+						if numericErr != nil {
+							err = numericErr
+							break
+						}
+						uncertaintyValue, numericErr := numericImportValue(measurement.UncertaintyValue)
+						if numericErr != nil {
+							err = numericErr
+							break
+						}
+						_, err = txStore.CreateMeasurement(r.Context(), store.CreateMeasurementParams{
+							FishSampleID: sampleID, IndicatorID: indicatorID, ValueQualifier: measurement.Qualifier,
+							NumericValue: numericValue, UncertaintyValue: uncertaintyValue,
+							RawDisplayValue: pgtype.Text{String: measurement.RawDisplayValue, Valid: measurement.RawDisplayValue != ""},
+						})
+						if err != nil {
+							break
+						}
+					}
+					if err != nil {
+						break
+					}
+					for _, finding := range sample.Findings {
+						parasiteID, created, findingErr := findOrCreateImportedNamedReference(r.Context(), tx, "parasites", finding.Parasite)
+						if findingErr != nil {
+							err = findingErr
+							break
+						}
+						appendImportedReference(&referencesCreated, "parasites", finding.Parasite, parasiteID, created)
+						localizationID := pgtype.Int4{}
+						if strings.TrimSpace(finding.Localization) != "" {
+							id, created, localizationErr := findOrCreateImportedNamedReference(r.Context(), tx, "organ_localizations", finding.Localization)
+							if localizationErr != nil {
+								err = localizationErr
+								break
+							}
+							appendImportedReference(&referencesCreated, "organ_localizations", finding.Localization, id, created)
+							localizationID = pgtype.Int4{Int32: id, Valid: true}
+						}
+						_, err = txStore.CreateParasitologyFinding(r.Context(), store.CreateParasitologyFindingParams{
+							FishSampleID: sampleID, ParasiteID: parasiteID, LocalizationID: localizationID,
+						})
+						if err != nil {
+							break
+						}
+					}
+					if err != nil {
+						break
+					}
+				}
+				if err == nil && len(sampleIDs) > 0 {
+					resultData["sample_id"] = sampleIDs[0]
+					resultData["sample_ids"] = sampleIDs
+				}
 			}
 			if err == nil {
 				resultData["card_id"] = cardID
@@ -1512,18 +1618,16 @@ func (s *server) getImport(w http.ResponseWriter, r *http.Request) {
 	}
 	files := make([]map[string]any, 0)
 	rows, rowsErr := s.store.ListImportFiles(r.Context(), id)
-	if rowsErr == nil {
-		for _, row := range rows {
-			file := map[string]any{"id": row.ID, "file_name": row.FileName, "file_size_bytes": row.FileSizeBytes, "sha256_hash": row.Sha256Hash, "status": row.Status, "research_card_id": row.ResearchCardID, "error_count": row.ErrorCount, "result": json.RawMessage(row.Result), "errors": []map[string]any{}}
-			errorRows, errorErr := s.store.ListImportErrors(r.Context(), row.ID)
-			if errorErr == nil {
-				errors := make([]map[string]any, 0, len(errorRows))
-				for _, errorRow := range errorRows {
-					errors = append(errors, map[string]any{"id": errorRow.ID, "code": errorRow.ErrorCode, "message": errorRow.Message, "document_path": errorRow.DocumentPath, "details": json.RawMessage(errorRow.Details)})
-				}
-				file["errors"] = errors
-			}
-			files = append(files, file)
+	if rowsErr != nil {
+		writeError(w, 500, "database_error", "Не удалось получить отчёт импорта")
+		return
+	}
+	for _, row := range rows {
+		file := map[string]any{"id": row.ID, "file_name": row.FileName, "file_size_bytes": row.FileSizeBytes, "sha256_hash": row.Sha256Hash, "status": row.Status, "research_card_id": row.ResearchCardID, "error_count": row.ErrorCount, "result": json.RawMessage(row.Result), "errors": []map[string]any{}}
+		errorRows, errorErr := s.store.ListImportErrors(r.Context(), row.ID)
+		if errorErr != nil {
+			writeError(w, 500, "database_error", "Не удалось получить отчёт импорта")
+			return
 		}
 		errors := make([]map[string]any, 0, len(errorRows))
 		for _, errorRow := range errorRows {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -227,17 +228,20 @@ type importPlan struct {
 }
 
 type importCard struct {
-	Title             string         `json:"title"`
-	CardNumber        string         `json:"card_number,omitempty"`
-	ResearchType      string         `json:"research_type,omitempty"`
-	WaterBody         string         `json:"water_body,omitempty"`
-	CatchPeriodText   string         `json:"catch_period_text,omitempty"`
-	CatchDateStart    string         `json:"catch_date_start,omitempty"`
-	CatchDateEnd      string         `json:"catch_date_end,omitempty"`
-	AnalysisDateStart string         `json:"analysis_date_start,omitempty"`
-	AnalysisDateEnd   string         `json:"analysis_date_end,omitempty"`
-	Conclusion        string         `json:"conclusion,omitempty"`
-	Samples           []importSample `json:"samples"`
+	Title             string                  `json:"title"`
+	CardNumber        string                  `json:"card_number,omitempty"`
+	ResearchType      string                  `json:"research_type,omitempty"`
+	WaterBody         string                  `json:"water_body,omitempty"`
+	CatchPeriodText   string                  `json:"catch_period_text,omitempty"`
+	CatchDateStart    string                  `json:"catch_date_start,omitempty"`
+	CatchDateEnd      string                  `json:"catch_date_end,omitempty"`
+	AnalysisDateStart string                  `json:"analysis_date_start,omitempty"`
+	AnalysisDateEnd   string                  `json:"analysis_date_end,omitempty"`
+	Sources           map[string]importSource `json:"sources,omitempty"`
+	DateSources       map[string]importSource `json:"date_sources,omitempty"`
+	Conclusion        string                  `json:"conclusion,omitempty"`
+	Methods           []importMethod          `json:"methods"`
+	Samples           []importSample          `json:"samples"`
 }
 type importMethod struct {
 	Name   string       `json:"name"`
@@ -346,6 +350,8 @@ func importAppendixField(header string) string {
 		return "parasites_in_muscles_absent"
 	case strings.Contains(normalized, "локал") || strings.Contains(normalized, "место обнаруж") || strings.Contains(normalized, "орган обнаруж"):
 		return "localization"
+	case strings.Contains(normalized, "вид водных биологических ресурсов"):
+		return "fish_species"
 	case normalized == "вид" || (strings.Contains(normalized, "вид") && strings.Contains(normalized, "рыб")):
 		return "fish_species"
 	case strings.Contains(normalized, "возраст"):
@@ -576,6 +582,303 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 	}
 	return plan
 }
+func hasImportLetters(value string) bool {
+	for _, char := range value {
+		if unicode.IsLetter(char) {
+			return true
+		}
+	}
+	return false
+}
+
+var importDatePattern = regexp.MustCompile(`(?:\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})`)
+
+func parseProtocolDate(value string) (time.Time, bool) {
+	for _, layout := range []string{
+		"02.01.2006", "2.1.2006", "02/01/2006", "2/1/2006",
+		"02-01-2006", "2-1-2006", "2006-01-02", "2006.01.02",
+		"2006/01/02", "02.01.06", "02/01/06", "02-01-06",
+	} {
+		if parsed, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func isProtocolDateValue(value string) bool {
+	_, ok := parseProtocolDate(value)
+	return ok
+}
+
+func parseProtocolDates(text string) (values map[string]string, sources map[string]importSource, issues []importIssue) {
+	values = make(map[string]string)
+	sources = make(map[string]importSource)
+	issues = make([]importIssue, 0)
+	for paragraph, line := range strings.Split(text, "\n") {
+		separator := strings.IndexAny(line, ":=\t")
+		if separator < 1 {
+			continue
+		}
+		key := normalizeImportField(line[:separator])
+		if !strings.Contains(key, "дата") {
+			continue
+		}
+		prefix := ""
+		switch {
+		case strings.Contains(key, "вылов"), strings.Contains(key, "отбор"), strings.Contains(key, "сбора"):
+			prefix = "catch_date"
+		case strings.Contains(key, "анализ"), strings.Contains(key, "исслед"):
+			prefix = "analysis_date"
+		}
+		raw := strings.TrimSpace(line[separator+1:])
+		field := "card.date"
+		if prefix == "" {
+			issues = append(issues, importIssue{
+				Code: "unmapped_protocol_date", Severity: "warning", Message: "Не определено назначение даты протокола",
+				Source: importSource{Paragraph: paragraph + 1, Field: field, Raw: raw},
+			})
+			continue
+		}
+		field = "card." + prefix + "_start"
+		dates := make([]string, 0, 2)
+		for _, token := range importDatePattern.FindAllString(raw, -1) {
+			parsed, ok := parseProtocolDate(token)
+			if !ok {
+				continue
+			}
+			normalized := parsed.Format("2006-01-02")
+			if len(dates) == 0 || dates[len(dates)-1] != normalized {
+				dates = append(dates, normalized)
+			}
+		}
+		source := importSource{Paragraph: paragraph + 1, Field: field, Raw: raw}
+		if len(dates) == 0 {
+			issues = append(issues, importIssue{
+				Code: "unparsed_protocol_date", Severity: "warning", Message: "Дата протокола не распознана",
+				Source: source,
+			})
+			continue
+		}
+		if len(dates) > 2 {
+			issues = append(issues, importIssue{
+				Code: "multiple_protocol_dates", Severity: "warning", Message: "В поле даты найдено больше двух значений",
+				Source: source,
+			})
+		}
+		start, end := dates[0], dates[len(dates)-1]
+		values[prefix+"_start"], values[prefix+"_end"] = start, end
+		startSource, endSource := source, source
+		endSource.Field = "card." + prefix + "_end"
+		sources[prefix+"_start"], sources[prefix+"_end"] = startSource, endSource
+	}
+	return values, sources, issues
+}
+
+func parseImportMethods(text string) ([]importMethod, []importIssue) {
+	methods := make([]importMethod, 0)
+	seen := make(map[string]struct{})
+	issues := make([]importIssue, 0)
+	for paragraph, line := range strings.Split(text, "\n") {
+		separator := strings.IndexAny(line, ":=\t")
+		if separator < 1 {
+			continue
+		}
+		key := normalizeImportField(line[:separator])
+		if !strings.Contains(key, "метод") && !strings.Contains(key, "method") {
+			continue
+		}
+		raw := strings.TrimSpace(line[separator+1:])
+		for _, candidate := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' }) {
+			name := strings.TrimSpace(candidate)
+			if name == "" || isProtocolDateValue(name) {
+				continue
+			}
+			if !hasImportLetters(name) {
+				issues = append(issues, importIssue{
+					Code: "unparsed_method_value", Severity: "warning", Message: "Значение поля метода сохранено для проверки",
+					Source: importSource{Paragraph: paragraph + 1, Field: "card.method", Raw: name},
+				})
+				continue
+			}
+			if _, duplicate := seen[name]; duplicate {
+				continue
+			}
+			seen[name] = struct{}{}
+			methods = append(methods, importMethod{
+				Name:   name,
+				Source: importSource{Paragraph: paragraph + 1, Field: "card.method", Raw: raw},
+			})
+		}
+	}
+	return methods, issues
+}
+
+func parseProtocolPlan(tables [][][]string, title string) importPlan {
+	plan := importPlan{
+		Profile:    "protocol",
+		Cards:      []importCard{{Title: title, Methods: make([]importMethod, 0), Samples: make([]importSample, 0)}},
+		Issues:     make([]importIssue, 0),
+		Candidates: make([]map[string]any, 0),
+	}
+	card := &plan.Cards[0]
+	for tableIndex, table := range tables {
+		headerRow, fishColumn, ageColumn, parasiteColumn := -1, -1, -1, -1
+		for rowIndex, row := range table {
+			hasFish, hasAge, hasParasite := false, false, false
+			for _, cell := range row {
+				normalized := strings.ToLower(strings.Join(strings.Fields(cell), " "))
+				hasFish = hasFish || strings.Contains(normalized, "вид") && strings.Contains(normalized, "рыб")
+				hasAge = hasAge || strings.Contains(normalized, "возраст")
+				hasParasite = hasParasite || strings.Contains(normalized, "паразит")
+			}
+			if hasFish && hasAge && hasParasite {
+				headerRow = rowIndex
+			} else if headerRow >= 0 {
+				break
+			}
+		}
+		if headerRow < 0 {
+			continue
+		}
+		headers := make([]string, 0)
+		headerStart := headerRow
+		if headerStart > 0 {
+			headerStart--
+		}
+		for rowIndex := headerStart; rowIndex <= headerRow; rowIndex++ {
+			if len(headers) < len(table[rowIndex]) {
+				headers = append(headers, make([]string, len(table[rowIndex])-len(headers))...)
+			}
+			for column, cell := range table[rowIndex] {
+				if strings.TrimSpace(cell) != "" && column < len(headers) {
+					headers[column] = strings.TrimSpace(headers[column] + " " + cell)
+				}
+			}
+		}
+		for column, header := range headers {
+			switch importAppendixField(header) {
+			case "fish_species":
+				fishColumn = column
+			case "fish_age":
+				ageColumn = column
+			case "parasite":
+				parasiteColumn = column
+			}
+		}
+		if fishColumn < 0 || ageColumn < 0 {
+			plan.Issues = append(plan.Issues, importIssue{
+				Code: "needs_review", Severity: "error", Message: "Не удалось определить столбцы вида рыбы и возраста",
+				Source: importSource{Table: tableIndex + 1, Row: headerRow + 1, Field: "sample"},
+			})
+			continue
+		}
+		dataStart := headerRow + 1
+		for rowIndex := dataStart; rowIndex < len(table); rowIndex++ {
+			if fishColumn >= len(table[rowIndex]) || ageColumn >= len(table[rowIndex]) {
+				continue
+			}
+			age := strings.TrimSpace(table[rowIndex][ageColumn])
+			if _, err := strconv.Atoi(age); err == nil {
+				dataStart = rowIndex
+				break
+			}
+		}
+		sampleIndexes := make(map[string]int)
+		findingIndexes := make(map[string]map[string]struct{})
+		for rowIndex := dataStart; rowIndex < len(table); rowIndex++ {
+			row := table[rowIndex]
+			if fishColumn >= len(row) || ageColumn >= len(row) {
+				continue
+			}
+			fishSpecies, fishAge := strings.TrimSpace(row[fishColumn]), strings.TrimSpace(row[ageColumn])
+			if fishSpecies == "" || fishAge == "" {
+				continue
+			}
+			key := fishSpecies + "\x00" + fishAge
+			sampleIndex, exists := sampleIndexes[key]
+			if !exists {
+				sampleIndex = len(card.Samples)
+				sampleIndexes[key] = sampleIndex
+				card.Samples = append(card.Samples, importSample{
+					Source:      importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: fishColumn + 1, Field: "sample.fish_species", Raw: fishSpecies},
+					OriginalRow: strconv.Itoa(rowIndex + 1), FishSpecies: fishSpecies, FishAge: fishAge,
+					Measurements: make([]importMeasurement, 0), Findings: make([]importFinding, 0),
+				})
+				findingIndexes[key] = make(map[string]struct{})
+			}
+			if parasiteColumn < 0 || parasiteColumn >= len(row) {
+				continue
+			}
+			parasite := strings.TrimSpace(row[parasiteColumn])
+			if parasite == "" || strings.EqualFold(parasite, "нет данных") || strings.EqualFold(parasite, "нет") ||
+				strings.EqualFold(parasite, "не обнаружено") || strings.EqualFold(parasite, "не выявлено") {
+				continue
+			}
+			if _, duplicate := findingIndexes[key][parasite]; duplicate {
+				continue
+			}
+			findingIndexes[key][parasite] = struct{}{}
+			card.Samples[sampleIndex].Findings = append(card.Samples[sampleIndex].Findings, importFinding{
+				Parasite: parasite, Source: importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: parasiteColumn + 1, Field: "finding.parasite", Raw: parasite}, Raw: parasite,
+			})
+		}
+	}
+	return plan
+}
+
+func importFieldSources(text string) map[string]importSource {
+	sources := make(map[string]importSource)
+	for paragraph, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		separator := strings.IndexAny(line, ":=\t")
+		if separator < 1 {
+			continue
+		}
+		key := normalizeImportField(line[:separator])
+		value := strings.TrimSpace(line[separator+1:])
+		if key != "" && value != "" {
+			sources[key] = importSource{Paragraph: paragraph + 1, Field: key, Raw: value}
+		}
+	}
+	return sources
+}
+
+func importTitleSource(text string) importSource {
+	for paragraph, line := range strings.Split(text, "\n") {
+		if title := strings.TrimSpace(line); title != "" {
+			return importSource{Paragraph: paragraph + 1, Field: "card.title", Raw: title}
+		}
+	}
+	return importSource{}
+}
+
+func importValueSource(key string, sources map[string]importSource, titleSource importSource, profile importProfile) (importSource, bool) {
+	key = normalizeImportField(key)
+	sourceKey := profile.mapping[key]
+	if sourceKey == "" {
+		sourceKey = key
+	}
+	sourceKey = normalizeImportField(sourceKey)
+	if sourceKey == "title" || sourceKey == "card_title" || sourceKey == "название" || sourceKey == "наименование" {
+		if titleSource.Raw != "" {
+			titleSource.Field = "card." + key
+			return titleSource, true
+		}
+		return importSource{}, false
+	}
+	source, ok := sources[sourceKey]
+	if !ok && strings.HasPrefix(sourceKey, "card_") {
+		source, ok = sources[strings.TrimPrefix(sourceKey, "card_")]
+	} else if !ok && strings.HasPrefix(sourceKey, "sample_") {
+		source, ok = sources[strings.TrimPrefix(sourceKey, "sample_")]
+	}
+	if ok {
+		source.Field = "card." + key
+	}
+	return source, ok
+}
+
 func importDocumentData(content []byte, profile importProfile) (importPlan, error) {
 	recognized, err := recognizedImportForm(content)
 	if err != nil {
@@ -679,6 +982,9 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 	card.Conclusion = resolveImportValue("conclusion", card.Title, fields, profile)
 	if mappedTitle := resolveImportValue("card.title", card.Title, fields, profile); mappedTitle != "" {
 		card.Title = mappedTitle
+	}
+	if utf8.RuneCountInString(card.Title) > maxImportTitleRunes {
+		card.Title = string([]rune(card.Title)[:maxImportTitleRunes])
 	}
 	sampleFields := map[string]string{
 		"fish_species":          resolveImportValue("sample.fish_species", card.Title, fields, profile),

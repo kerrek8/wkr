@@ -97,12 +97,28 @@ WHERE fs.research_card_id=$1 ORDER BY fs.id,pf.id;
 -- name: CreateImportBatch :one
 INSERT INTO import_batches (started_by,mode,status) VALUES ($1,$2,'running') RETURNING id;
 
+-- name: LockImportFileHash :exec
+SELECT pg_advisory_xact_lock(hashtextextended('vniro-import-file:' || $1, 0));
+
 -- name: ImportFileExists :one
-SELECT EXISTS (SELECT 1 FROM import_files WHERE import_batch_id=$1 AND sha256_hash=$2);
+SELECT EXISTS (
+    SELECT 1
+    FROM import_files
+    WHERE sha256_hash = $2
+      AND (sqlc.arg(exclude_file_id)::bigint = 0 OR id <> sqlc.arg(exclude_file_id))
+      AND (
+          import_batch_id = $1
+          OR (sqlc.arg(mode)::text = 'direct_write' AND status = 'created')
+      )
+);
 
 -- name: CreateSkippedImportFile :exec
 INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,sha256_hash,content,status,result)
 VALUES ($1,$2,$3,$4,$5,'skipped',$6);
+-- name: MarkSkippedImportFile :exec
+UPDATE import_files
+SET status = 'skipped', error_count = 0, result = $2, updated_at = CURRENT_TIMESTAMP
+WHERE id = $1;
 
 -- name: CreateProcessingImportFile :one
 INSERT INTO import_files (import_batch_id,file_name,file_size_bytes,sha256_hash,content,status)
@@ -124,7 +140,7 @@ INSERT INTO import_errors (import_file_id,error_code,message,document_path,detai
 VALUES ($1,$2,$3,'word/document.xml',$4);
 
 -- name: MarkValidatedImportFile :exec
-UPDATE import_files SET status='created',result=$2 WHERE id=$1;
+UPDATE import_files SET status='validated',result=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$1;
 
 -- name: CreateImportedCard :one
 INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,conclusion)

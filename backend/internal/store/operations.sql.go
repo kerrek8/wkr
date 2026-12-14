@@ -496,16 +496,32 @@ func (q *Queries) GetImportBatch(ctx context.Context, id int64) (GetImportBatchR
 }
 
 const importFileExists = `-- name: ImportFileExists :one
-SELECT EXISTS (SELECT 1 FROM import_files WHERE import_batch_id=$1 AND sha256_hash=$2)
+SELECT EXISTS (
+    SELECT 1
+    FROM import_files
+    WHERE sha256_hash = $2
+      AND ($3::bigint = 0 OR id <> $3)
+      AND (
+          import_batch_id = $1
+          OR ($4::text = 'direct_write' AND status = 'created')
+      )
+)
 `
 
 type ImportFileExistsParams struct {
 	ImportBatchID int64       `json:"import_batch_id"`
 	Sha256Hash    pgtype.Text `json:"sha256_hash"`
+	ExcludeFileID int64       `json:"exclude_file_id"`
+	Mode          string      `json:"mode"`
 }
 
 func (q *Queries) ImportFileExists(ctx context.Context, arg ImportFileExistsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, importFileExists, arg.ImportBatchID, arg.Sha256Hash)
+	row := q.db.QueryRow(ctx, importFileExists,
+		arg.ImportBatchID,
+		arg.Sha256Hash,
+		arg.ExcludeFileID,
+		arg.Mode,
+	)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -847,6 +863,15 @@ func (q *Queries) ListTemplates(ctx context.Context) ([]ListTemplatesRow, error)
 	return items, nil
 }
 
+const lockImportFileHash = `-- name: LockImportFileHash :exec
+SELECT pg_advisory_xact_lock(hashtextextended('vniro-import-file:' || $1, 0))
+`
+
+func (q *Queries) LockImportFileHash(ctx context.Context, dollar_1 pgtype.Text) error {
+	_, err := q.db.Exec(ctx, lockImportFileHash, dollar_1)
+	return err
+}
+
 const markCreatedImportFile = `-- name: MarkCreatedImportFile :exec
 UPDATE import_files SET status='created',research_card_id=$2,result=$3 WHERE id=$1
 `
@@ -876,8 +901,24 @@ func (q *Queries) MarkImportFileError(ctx context.Context, arg MarkImportFileErr
 	return err
 }
 
+const markSkippedImportFile = `-- name: MarkSkippedImportFile :exec
+UPDATE import_files
+SET status = 'skipped', error_count = 0, result = $2, updated_at = CURRENT_TIMESTAMP
+WHERE id = $1
+`
+
+type MarkSkippedImportFileParams struct {
+	ID     int64  `json:"id"`
+	Result []byte `json:"result"`
+}
+
+func (q *Queries) MarkSkippedImportFile(ctx context.Context, arg MarkSkippedImportFileParams) error {
+	_, err := q.db.Exec(ctx, markSkippedImportFile, arg.ID, arg.Result)
+	return err
+}
+
 const markValidatedImportFile = `-- name: MarkValidatedImportFile :exec
-UPDATE import_files SET status='created',result=$2 WHERE id=$1
+UPDATE import_files SET status='validated',result=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$1
 `
 
 type MarkValidatedImportFileParams struct {

@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
@@ -80,9 +81,11 @@ type Querier interface {
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	ListVisibleCardEmbeddingSources(ctx context.Context, arg ListVisibleCardEmbeddingSourcesParams) ([]ListVisibleCardEmbeddingSourcesRow, error)
 	ListWaterBodies(ctx context.Context) ([]ListWaterBodiesRow, error)
+	LockImportFileHash(ctx context.Context, dollar_1 pgtype.Text) error
 	LockUsersForAdministration(ctx context.Context) error
 	MarkCreatedImportFile(ctx context.Context, arg MarkCreatedImportFileParams) error
 	MarkImportFileError(ctx context.Context, arg MarkImportFileErrorParams) error
+	MarkSkippedImportFile(ctx context.Context, arg MarkSkippedImportFileParams) error
 	MarkValidatedImportFile(ctx context.Context, arg MarkValidatedImportFileParams) error
 	NextTemplateVersion(ctx context.Context, templateType string) (int32, error)
 	RetrieveVisibleEmbeddings(ctx context.Context, arg RetrieveVisibleEmbeddingsParams) ([]RetrieveVisibleEmbeddingsRow, error)

@@ -127,7 +127,7 @@ func TestDirectImportRejectsInvalidSampleWithoutPartialCard(t *testing.T) {
 		t.Fatalf("partial writes: %d cards, %d samples", cards, samples)
 	}
 }
-func TestDirectImportCreatesUnknownReferences(t *testing.T) {
+func TestImportModesShareValidationReport(t *testing.T) {
 	h := newIntegrationHarness(t)
 	server := httptest.NewServer(integrationHandler(h.pool))
 	defer server.Close()
@@ -138,20 +138,113 @@ func TestDirectImportCreatesUnknownReferences(t *testing.T) {
 	}
 
 	var doc bytes.Buffer
-	docWriter := zip.NewWriter(&doc)
-	part, err := docWriter.Create("word/document.xml")
+	zipper := zip.NewWriter(&doc)
+	part, err := zipper.Create("word/document.xml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Card title</w:t></w:r></w:p><w:p><w:r><w:t>Research type: Imported research</w:t></w:r></w:p><w:p><w:r><w:t>Water body: Unlisted lake</w:t></w:r></w:p><w:p><w:r><w:t>Fish species: Unlisted fish</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: 2</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Показатели</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	_, err = io.WriteString(part, `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Fish species: cod</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: many</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Вид (форма) рыбы</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Возраст</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Вид паразита</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = docWriter.Close(); err != nil {
+	if err = zipper.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	importDocument := func(name, mode string) map[string]any {
+	for _, mode := range []string{"validate_only", "direct_write"} {
+		var batch bytes.Buffer
+		writer := multipart.NewWriter(&batch)
+		if err := writer.WriteField("mode", mode); err != nil {
+			t.Fatal(err)
+		}
+		file, err := writer.CreateFormFile("files", "invalid.docx")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write(doc.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		resp, err := client.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s import: %d %s", mode, resp.StatusCode, body)
+		}
+		batchResult := decodeObject(t, body)
+		if batchResult["error"] != float64(1) {
+			t.Fatalf("%s summary: %s", mode, body)
+		}
+		status, _, body = client.request(t, http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", responseID(t, body)), nil)
+		if status != http.StatusOK {
+			t.Fatalf("%s report: %d %s", mode, status, body)
+		}
+		files := aiObjects(t, decodeObject(t, body), "files")
+		if len(files) != 1 || files[0]["status"] != "error" {
+			t.Fatalf("%s file report: %s", mode, body)
+		}
+		result, ok := files[0]["result"].(map[string]any)
+		if !ok || result["validated"] != false || result["cards"] == nil || result["issues"] == nil || result["candidates"] == nil {
+			t.Fatalf("%s structured result: %s", mode, mustJSON(files[0]))
+		}
+		errors := aiObjects(t, files[0], "errors")
+		if len(errors) != 1 || errors[0]["code"] != "validation_error" {
+			t.Fatalf("%s errors: %s", mode, mustJSON(files[0]))
+		}
+	}
+
+	var cards, samples int
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM research_cards`).Scan(&cards); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM fish_samples`).Scan(&samples); err != nil {
+		t.Fatal(err)
+	}
+	if cards != 0 || samples != 0 {
+		t.Fatalf("validation wrote partial data: %d cards, %d samples", cards, samples)
+	}
+}
+func TestDirectImportCreatesUnknownReferences(t *testing.T) {
+	h := newIntegrationHarness(t)
+	server := httptest.NewServer(integrationHandler(h.pool))
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
+
+	document := func(title string) []byte {
+		var doc bytes.Buffer
+		docWriter := zip.NewWriter(&doc)
+		part, err := docWriter.Create("word/document.xml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		xml := `<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>` + title + `</w:t></w:r></w:p><w:p><w:r><w:t>Research type: Imported research</w:t></w:r></w:p><w:p><w:r><w:t>Water body: Unlisted lake</w:t></w:r></w:p><w:p><w:r><w:t>Fish species: Unlisted fish</w:t></w:r></w:p><w:p><w:r><w:t>Examined count: 2</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Показатели</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`
+		if _, err := io.WriteString(part, xml); err != nil {
+			t.Fatal(err)
+		}
+		if err := docWriter.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Bytes()
+	}
+
+	importDocument := func(name, mode string, content []byte) map[string]any {
 		t.Helper()
 		var batch bytes.Buffer
 		writer := multipart.NewWriter(&batch)
@@ -162,7 +255,7 @@ func TestDirectImportCreatesUnknownReferences(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := file.Write(doc.Bytes()); err != nil {
+		if _, err = file.Write(content); err != nil {
 			t.Fatal(err)
 		}
 		if err := writer.Close(); err != nil {
@@ -190,7 +283,7 @@ func TestDirectImportCreatesUnknownReferences(t *testing.T) {
 		return decodeObject(t, body)
 	}
 
-	preview := importDocument("unknown-references-preview.docx", "validate_only")
+	preview := importDocument("unknown-references-preview.docx", "validate_only", document("Card title preview"))
 	if preview["validated"] != float64(1) || preview["created"] != float64(0) || preview["error"] != float64(0) {
 		t.Fatalf("validation-only summary: %s", mustJSON(preview))
 	}
@@ -201,8 +294,8 @@ func TestDirectImportCreatesUnknownReferences(t *testing.T) {
 	if previewReferences != 0 {
 		t.Fatalf("validate-only created %d references", previewReferences)
 	}
-	for _, name := range []string{"unknown-references-1.docx", "unknown-references-2.docx"} {
-		result := importDocument(name, "direct_write")
+	for index, name := range []string{"unknown-references-1.docx", "unknown-references-2.docx"} {
+		result := importDocument(name, "direct_write", document(fmt.Sprintf("Card title %d", index+1)))
 		if result["created"] != float64(1) || result["error"] != float64(0) {
 			t.Fatalf("import summary: %s", mustJSON(result))
 		}
@@ -318,8 +411,24 @@ func TestDirectImportCreatesCardFromLongDOCX(t *testing.T) {
 	if title != strings.Repeat("ё", 300) {
 		t.Fatalf("imported title has %d runes, want 300", len([]rune(title)))
 	}
-}
 
+	var sampleCount int
+	var musclesAbsent bool
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*), bool_or(parasites_in_muscles_absent) FROM fish_samples`).Scan(&sampleCount, &musclesAbsent); err != nil {
+		t.Fatal(err)
+	}
+	if sampleCount != 1 || !musclesAbsent {
+		t.Fatalf("imported sample count=%d, parasites_in_muscles_absent=%t", sampleCount, musclesAbsent)
+	}
+	var qualifier, raw string
+	var value float64
+	if err := h.pool.QueryRow(context.Background(), `SELECT value_qualifier, numeric_value::float8, raw_display_value FROM indicator_measurements`).Scan(&qualifier, &value, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if qualifier != "less_than" || value != 0.1 || raw != "<0,1" {
+		t.Fatalf("imported measurement qualifier=%q value=%v raw=%q", qualifier, value, raw)
+	}
+}
 
 func TestImportReportsRejectedFiles(t *testing.T) {
 	h := newIntegrationHarness(t)
@@ -641,5 +750,179 @@ func TestImportReportsIncludeNER(t *testing.T) {
 	invalidResult := report(invalidBatch, "invalid.docx")
 	if calls != callsBeforeInvalid || invalidResult["entity_extraction"] != nil {
 		t.Fatalf("NER was called for invalid local parse: calls before=%d after=%d, result=%s", callsBeforeInvalid, calls, mustJSON(invalidResult))
+	}
+}
+func TestDirectImportDeduplicatesAcrossBatchesButAllowsValidation(t *testing.T) {
+	h := newIntegrationHarness(t)
+	server := httptest.NewServer(integrationHandler(h.pool))
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
+
+	doc := integrationDOCX(t)
+	upload := func(mode string) map[string]any {
+		t.Helper()
+		var batch bytes.Buffer
+		writer := multipart.NewWriter(&batch)
+		if err := writer.WriteField("mode", mode); err != nil {
+			t.Fatal(err)
+		}
+		file, err := writer.CreateFormFile("files", "same.docx")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write(doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		resp, err := client.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("close import response: %v", closeErr)
+		}
+		if err != nil || resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s import: %v %d %s", mode, err, resp.StatusCode, body)
+		}
+		return decodeObject(t, body)
+	}
+
+	preview := upload("validate_only")
+	if preview["validated"] != float64(1) || preview["skipped"] != float64(0) {
+		t.Fatalf("validation-only upload was not retained for preview: %s", mustJSON(preview))
+	}
+	previewID, ok := preview["id"].(float64)
+	if !ok {
+		t.Fatalf("validation response omitted batch ID: %s", mustJSON(preview))
+	}
+	reportStatus, _, previewReport := client.request(t, http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", int(previewID)), nil)
+	if reportStatus != http.StatusOK {
+		t.Fatalf("validation report: %d %s", reportStatus, previewReport)
+	}
+	previewFiles := aiObjects(t, decodeObject(t, previewReport), "files")
+	if len(previewFiles) != 1 || previewFiles[0]["status"] != "validated" {
+		t.Fatalf("validation report has wrong file status: %s", previewReport)
+	}
+	firstWrite := upload("direct_write")
+	if firstWrite["created"] != float64(1) || firstWrite["skipped"] != float64(0) {
+		t.Fatalf("direct write after preview was blocked: %s", mustJSON(firstWrite))
+	}
+	repeatedWrite := upload("direct_write")
+	if repeatedWrite["created"] != float64(0) || repeatedWrite["skipped"] != float64(1) {
+		t.Fatalf("repeated direct write was not skipped: %s", mustJSON(repeatedWrite))
+	}
+	repeatedPreview := upload("validate_only")
+	if repeatedPreview["validated"] != float64(1) || repeatedPreview["skipped"] != float64(0) {
+		t.Fatalf("validation-only preview of an imported file was blocked: %s", mustJSON(repeatedPreview))
+	}
+
+	var cards int
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM research_cards`).Scan(&cards); err != nil {
+		t.Fatal(err)
+	}
+	if cards != 1 {
+		t.Fatalf("duplicate file created %d cards, want 1", cards)
+	}
+}
+
+func TestConcurrentDirectImportsCreateOnlyOneCard(t *testing.T) {
+	h := newIntegrationHarness(t)
+	server := httptest.NewServer(integrationHandler(h.pool))
+	defer server.Close()
+	client := newAPIClient(t, server.URL)
+	status, _, body := client.request(t, http.MethodPost, "/api/v1/auth/login", map[string]string{"login": "admin", "password": "ChangeMe123!"})
+	if status != http.StatusOK {
+		t.Fatalf("login: %d %s", status, body)
+	}
+
+	doc := integrationDOCX(t)
+	requests := make([]*http.Request, 2)
+	for index := range requests {
+		var batch bytes.Buffer
+		writer := multipart.NewWriter(&batch)
+		if err := writer.WriteField("mode", "direct_write"); err != nil {
+			t.Fatal(err)
+		}
+		file, err := writer.CreateFormFile("files", fmt.Sprintf("same-%d.docx", index))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write(doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		requests[index], err = http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requests[index].Header.Set("Content-Type", writer.FormDataContentType())
+	}
+
+	type response struct {
+		status int
+		body   []byte
+		err    error
+	}
+	start := make(chan struct{})
+	results := make(chan response, len(requests))
+	for _, req := range requests {
+		go func(req *http.Request) {
+			<-start
+			resp, err := client.client.Do(req)
+			if err != nil {
+				results <- response{err: err}
+				return
+			}
+			body, err := io.ReadAll(resp.Body)
+			if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
+				err = closeErr
+			}
+			results <- response{status: resp.StatusCode, body: body, err: err}
+		}(req)
+	}
+	close(start)
+
+	created, skipped := 0, 0
+	for range requests {
+		result := <-results
+		if result.err != nil || result.status != http.StatusAccepted {
+			t.Fatalf("concurrent import: %v %d %s", result.err, result.status, result.body)
+		}
+		summary := decodeObject(t, result.body)
+		createdValue, ok := summary["created"].(float64)
+		if !ok {
+			t.Fatalf("concurrent import summary omitted created: %s", result.body)
+		}
+		skippedValue, ok := summary["skipped"].(float64)
+		if !ok {
+			t.Fatalf("concurrent import summary omitted skipped: %s", result.body)
+		}
+		created += int(createdValue)
+		skipped += int(skippedValue)
+	}
+	if created != 1 || skipped != 1 {
+		t.Fatalf("concurrent duplicate summaries: created=%d skipped=%d, want 1 each", created, skipped)
+	}
+
+	var cards int
+	if err := h.pool.QueryRow(context.Background(), `SELECT count(*) FROM research_cards`).Scan(&cards); err != nil {
+		t.Fatal(err)
+	}
+	if cards != 1 {
+		t.Fatalf("concurrent duplicate file created %d cards, want 1", cards)
 	}
 }

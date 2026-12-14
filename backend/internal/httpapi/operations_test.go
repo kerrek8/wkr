@@ -111,6 +111,55 @@ func TestImportGoldenDOCX(t *testing.T) {
 			if len(tables) != fixture.tables {
 				t.Errorf("table count = %d, want %d", len(tables), fixture.tables)
 			}
+			provenancePlan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
+			if planErr != nil {
+				t.Fatal(planErr)
+			}
+			assertImportProvenance(t, tables, content, provenancePlan)
+			if fixture.name == "Протокол исследований.docx" {
+				plan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
+				if planErr != nil {
+					t.Fatal(planErr)
+				}
+				if plan.Profile != "protocol" || len(plan.Cards) != 1 || len(plan.Cards[0].Samples) != 5 {
+					samples := 0
+					if len(plan.Cards) > 0 {
+						samples = len(plan.Cards[0].Samples)
+					}
+					t.Errorf("protocol profile/cards/samples = %q/%d/%d, want protocol/1/5", plan.Profile, len(plan.Cards), samples)
+				}
+				methodCount := 0
+				if len(plan.Cards) > 0 {
+					methodCount = len(plan.Cards[0].Methods)
+				}
+				if methodCount != 2 {
+					t.Errorf("protocol methods = %d, want 2", methodCount)
+				}
+				unparsedMethodValue := false
+				for _, issue := range plan.Issues {
+					if issue.Code != "unparsed_method_value" {
+						continue
+					}
+					unparsedMethodValue = issue.Severity == "warning" && issue.Source.Paragraph > 0 &&
+						issue.Source.Field == "card.method" && issue.Source.Raw != ""
+				}
+				if !unparsedMethodValue {
+					t.Error("protocol's non-method value should remain visible as a source-linked warning")
+				}
+				unparsedProtocolDates := 0
+				for _, issue := range plan.Issues {
+					if issue.Code != "unparsed_protocol_date" {
+						continue
+					}
+					if issue.Severity == "warning" && issue.Source.Paragraph > 0 && issue.Source.Raw != "" &&
+						(issue.Source.Field == "card.catch_date_start" || issue.Source.Field == "card.analysis_date_start") {
+						unparsedProtocolDates++
+					}
+				}
+				if unparsedProtocolDates != 2 {
+					t.Errorf("source-linked unparsed protocol dates = %d, want 2", unparsedProtocolDates)
+				}
+			}
 			if fixture.sampleRows >= 0 {
 				plan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
 				if planErr != nil {
