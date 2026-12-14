@@ -16,7 +16,9 @@ func TestImportGoldenCoordinates(t *testing.T) {
 	fixtures := []struct {
 		name          string
 		profile       string
-		sampleCount   int
+		cardSamples   []int
+		year, quarter int
+		findingCount  int
 		fish          string
 		fishSource    [3]int
 		indicatorCode string
@@ -29,27 +31,27 @@ func TestImportGoldenCoordinates(t *testing.T) {
 		warnings      map[string]int
 	}{
 		{
-			name: "Протокол исследований.docx", profile: "protocol", sampleCount: 5,
+			name: "Протокол исследований.docx", profile: "protocol", year: 2022, findingCount: 3,
 			fish: "Тугун", fishSource: [3]int{2, 4, 1}, parasite: "Trichodina",
-			findingSource: [3]int{2, 4, 3}, warnings: map[string]int{"unparsed_method_value": 1, "unparsed_protocol_date": 2},
+			findingSource: [3]int{2, 4, 3}, warnings: map[string]int{},
 		},
 		{
-			name: "Приложение А  Форма 4  1 кв. 2022 г.docx", profile: "appendix_a", sampleCount: 10,
+			name: "Приложение А  Форма 4  1 кв. 2022 г.docx", profile: "appendix_a", year: 2022, quarter: 1, cardSamples: []int{1, 1, 5, 1, 1, 1}, findingCount: 19,
 			fish: "Ряпушка", fishSource: [3]int{1, 4, 7}, indicatorCode: "pb",
 			measureSource: [3]int{1, 4, 8}, measureRaw: "0,057+0,019", value: 0.057, uncertainty: 0.019,
 			parasite: "Triaenophorus", findingSource: [3]int{1, 4, 18}, warnings: map[string]int{},
 		},
 		{
-			name: "Приложение А.docx", profile: "appendix_a", sampleCount: 16,
+			name: "Приложение А.docx", profile: "appendix_a", year: 2022, quarter: 3, cardSamples: []int{1, 2, 5, 3, 5}, findingCount: 16,
 			fish: "окунь пресноводный", fishSource: [3]int{1, 4, 7}, indicatorCode: "pb",
 			measureSource: [3]int{1, 4, 8}, measureRaw: "0,066+0,022", value: 0.066, uncertainty: 0.022,
-			parasite: "Proteocephalus", findingSource: [3]int{1, 4, 18}, warnings: map[string]int{},
+			parasite: "Proteocephalus", findingSource: [3]int{1, 4, 18}, warnings: map[string]int{"inherited_organization": 3},
 		},
 		{
-			name: "Приложение 4 кв 2022.docx", profile: "appendix_a", sampleCount: 16,
+			name: "Приложение 4 кв 2022.docx", profile: "appendix_a", year: 2022, quarter: 4, cardSamples: []int{1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1}, findingCount: 26,
 			fish: "плотва", fishSource: [3]int{1, 4, 7}, indicatorCode: "pb",
 			measureSource: [3]int{1, 4, 8}, measureRaw: "0,13+\n0,04", value: 0.13, uncertainty: 0.04,
-			parasite: "", findingSource: [3]int{1, 4, 18}, warnings: map[string]int{},
+			parasite: "P. сyticola", findingSource: [3]int{1, 4, 18}, warnings: map[string]int{"inherited_organization": 3},
 		},
 		{name: "ПТП_ВНИРО.docx"},
 	}
@@ -71,16 +73,47 @@ func TestImportGoldenCoordinates(t *testing.T) {
 				if recognized {
 					t.Fatal("unsupported document was recognized as an import form")
 				}
+				if _, importErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}}); importErr == nil || !strings.Contains(importErr.Error(), "unsupported_form") {
+					t.Fatalf("unsupported document error = %v, want unsupported_form", importErr)
+				}
 				return
 			}
 			plan, err := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if plan.Profile != fixture.profile || len(plan.Cards) != 1 || len(plan.Cards[0].Samples) != fixture.sampleCount {
-				t.Fatalf("profile/cards/samples = %q/%d/%d, want %q/1/%d", plan.Profile, len(plan.Cards), len(plan.Cards[0].Samples), fixture.profile, fixture.sampleCount)
+			wantCardCount, wantSampleCount := len(fixture.cardSamples), 0
+			for _, count := range fixture.cardSamples {
+				wantSampleCount += count
 			}
-			sample := plan.Cards[0].Samples[0]
+			if fixture.profile == "protocol" {
+				wantCardCount, wantSampleCount = 1, 5
+			}
+			if plan.Profile != fixture.profile || len(plan.Cards) != wantCardCount {
+				t.Fatalf("profile/cards = %q/%d, want %q/%d", plan.Profile, len(plan.Cards), fixture.profile, wantCardCount)
+			}
+			foundCount, sampleCount := 0, 0
+			for cardIndex, card := range plan.Cards {
+				if len(fixture.cardSamples) > 0 && len(card.Samples) != fixture.cardSamples[cardIndex] {
+					t.Errorf("card %d sample count = %d, want %d", cardIndex+1, len(card.Samples), fixture.cardSamples[cardIndex])
+				}
+				sampleCount += len(card.Samples)
+				for _, plannedSample := range card.Samples {
+					foundCount += len(plannedSample.Findings)
+				}
+			}
+			if sampleCount != wantSampleCount || foundCount != fixture.findingCount {
+				t.Errorf("planned samples/findings = %d/%d, want %d/%d", sampleCount, foundCount, wantSampleCount, fixture.findingCount)
+			}
+			for index, card := range plan.Cards {
+				if card.Year != fixture.year || card.Quarter != fixture.quarter {
+					t.Errorf("card %d report year/quarter = %d/%d, want %d/%d", index+1, card.Year, card.Quarter, fixture.year, fixture.quarter)
+				}
+			}
+			sample, ok := goldenSampleAt(plan, fixture.fishSource)
+			if !ok {
+				t.Fatalf("no sample has source table/row %v", fixture.fishSource[:2])
+			}
 			assertGoldenCoordinate(t, tables, fixture.fishSource, fixture.fish)
 			if sample.FishSpecies != fixture.fish {
 				t.Errorf("preview fish species = %q, want %q", sample.FishSpecies, fixture.fish)
@@ -126,6 +159,19 @@ func TestImportGoldenCoordinates(t *testing.T) {
 					t.Errorf("finding = %#v, want coordinate %v and text containing %q", finding, fixture.findingSource, fixture.parasite)
 				}
 				assertGoldenCoordinate(t, tables, fixture.findingSource, finding.Raw)
+				if fixture.name == "Приложение 4 кв 2022.docx" {
+					if sample.ExaminedCount == nil || *sample.ExaminedCount != 6 ||
+						finding.Parasite != "P. сyticola" || finding.Localization != "Мышцы" ||
+						finding.ExtensityPercent == nil || math.Abs(*finding.ExtensityPercent-33.33) > 1e-12 ||
+						finding.IntensityMean == nil || math.Abs(*finding.IntensityMean-1) > 1e-12 ||
+						finding.AmplitudeMin == nil || *finding.AmplitudeMin != 1 ||
+						finding.AmplitudeMax == nil || *finding.AmplitudeMax != 1 || finding.AmplitudeSingle != nil ||
+						finding.AbundanceIndex == nil || math.Abs(*finding.AbundanceIndex-0.33) > 1e-12 ||
+						finding.AverageNumber == nil || math.Abs(*finding.AverageNumber-20) > 1e-12 {
+						t.Errorf("IV-quarter sample 1 parasite metrics = %#v, examined %v; want P. сyticola in muscles, 6, 33.33, 1, 1–1, 0.33, 20",
+							finding, sample.ExaminedCount)
+					}
+				}
 			}
 			gotWarnings := make(map[string]int)
 			for _, issue := range plan.Issues {
@@ -138,6 +184,16 @@ func TestImportGoldenCoordinates(t *testing.T) {
 			}
 		})
 	}
+}
+func goldenSampleAt(plan importPlan, coordinate [3]int) (importSample, bool) {
+	for _, card := range plan.Cards {
+		for _, sample := range card.Samples {
+			if sample.Source.Table == coordinate[0] && sample.Source.Row == coordinate[1] {
+				return sample, true
+			}
+		}
+	}
+	return importSample{}, false
 }
 
 func assertGoldenCoordinate(t *testing.T, tables [][][]string, coordinate [3]int, want string) {

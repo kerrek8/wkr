@@ -232,19 +232,20 @@ type importPlan struct {
 }
 
 type importCard struct {
-	ID int32 `json:"card_id,omitempty"`
-	Organization string `json:"organization,omitempty"`
-	Region string `json:"region,omitempty"`
-	Zone string `json:"zone,omitempty"`
-	Subzone string `json:"subzone,omitempty"`
-	Year int `json:"year,omitempty"`
-	Quarter int `json:"quarter,omitempty"`
-	ProtocolDate string `json:"protocol_date,omitempty"`
-	SamplingDates []string `json:"sampling_dates,omitempty"`
-	AnalysisDates []string `json:"analysis_dates,omitempty"`
-	ClinicalSummary string `json:"clinical_summary,omitempty"`
-	Material string `json:"material,omitempty"`
-	ExaminedText string `json:"examined_text,omitempty"`
+	ID                int32                   `json:"card_id,omitempty"`
+	OrganizationID    int32                   `json:"organization_id,omitempty"`
+	Organization      string                  `json:"organization,omitempty"`
+	Region            string                  `json:"region,omitempty"`
+	Zone              string                  `json:"zone,omitempty"`
+	Subzone           string                  `json:"subzone,omitempty"`
+	Year              int                     `json:"year,omitempty"`
+	Quarter           int                     `json:"quarter,omitempty"`
+	ProtocolDate      string                  `json:"protocol_date,omitempty"`
+	SamplingDates     []string                `json:"sampling_dates,omitempty"`
+	AnalysisDates     []string                `json:"analysis_dates,omitempty"`
+	ClinicalSummary   string                  `json:"clinical_summary,omitempty"`
+	Material          string                  `json:"material,omitempty"`
+	ExaminedText      string                  `json:"examined_text,omitempty"`
 	Title             string                  `json:"title"`
 	CardNumber        string                  `json:"card_number,omitempty"`
 	ResearchType      string                  `json:"research_type,omitempty"`
@@ -261,15 +262,15 @@ type importCard struct {
 	Samples           []importSample          `json:"samples"`
 }
 type importMethod struct {
-	Note string `json:"note,omitempty"`
+	Note   string       `json:"note,omitempty"`
 	Name   string       `json:"name"`
 	Source importSource `json:"source"`
 }
 
 type importSample struct {
-	ID int32 `json:"sample_id,omitempty"`
-	Date string `json:"date,omitempty"`
-	Parasites string `json:"parasites,omitempty"`
+	ID                       int32               `json:"sample_id,omitempty"`
+	Date                     string              `json:"date,omitempty"`
+	Parasites                string              `json:"parasites,omitempty"`
 	Source                   importSource        `json:"source"`
 	OriginalRow              string              `json:"original_row"`
 	FishSpecies              string              `json:"fish_species,omitempty"`
@@ -293,18 +294,18 @@ type importMeasurement struct {
 }
 
 type importFinding struct {
-	InfectedCount *int32 `json:"infected_count,omitempty"`
-	ExtensityPercent *float64 `json:"extensity_percent,omitempty"`
-	IntensityMean *float64 `json:"intensity_mean,omitempty"`
-	AmplitudeMin *int32 `json:"amplitude_min,omitempty"`
-	AmplitudeMax *int32 `json:"amplitude_max,omitempty"`
-	AmplitudeSingle *float64 `json:"amplitude_single,omitempty"`
-	AbundanceIndex *float64 `json:"abundance_index,omitempty"`
-	AverageNumber *float64 `json:"average_number,omitempty"`
-	Parasite     string       `json:"parasite"`
-	Localization string       `json:"localization,omitempty"`
-	Source       importSource `json:"source"`
-	Raw          string       `json:"raw"`
+	InfectedCount    *int32       `json:"infected_count,omitempty"`
+	ExtensityPercent *float64     `json:"extensity_percent,omitempty"`
+	IntensityMean    *float64     `json:"intensity_mean,omitempty"`
+	AmplitudeMin     *int32       `json:"amplitude_min,omitempty"`
+	AmplitudeMax     *int32       `json:"amplitude_max,omitempty"`
+	AmplitudeSingle  *float64     `json:"amplitude_single,omitempty"`
+	AbundanceIndex   *float64     `json:"abundance_index,omitempty"`
+	AverageNumber    *float64     `json:"average_number,omitempty"`
+	Parasite         string       `json:"parasite"`
+	Localization     string       `json:"localization,omitempty"`
+	Source           importSource `json:"source"`
+	Raw              string       `json:"raw"`
 }
 
 func importIndicator(header string) (code, unit string, ok bool) {
@@ -358,7 +359,7 @@ func parseImportMeasurement(raw, code, unit string, source importSource) importM
 		measurement.Qualifier = "not_detected"
 		return measurement
 	}
-	parts := strings.SplitN(strings.ReplaceAll(value,"±","+"), "+", 2)
+	parts := strings.SplitN(strings.ReplaceAll(value, "±", "+"), "+", 2)
 	parsed, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(parts[0]), ",", "."), 64)
 	if err != nil || !validMeasurementPrecision(parts[0]) {
 		return measurement
@@ -377,16 +378,23 @@ func parseImportMeasurement(raw, code, unit string, source importSource) importM
 
 var validMeasurementNumber = regexp.MustCompile(`^-?[0-9]{1,12}(?:[.,][0-9]{1,6})?$`)
 
-func validMeasurementPrecision(s string) bool {return validMeasurementNumber.MatchString(strings.TrimSpace(s))}
+func validMeasurementPrecision(s string) bool {
+	return validMeasurementNumber.MatchString(strings.TrimSpace(s))
+}
 
 func importAppendixField(header string) string {
 	normalized := strings.ToLower(strings.Join(strings.Fields(header), " "))
 	switch {
-	case strings.Contains(normalized,"организац"):return "organization"
-	case strings.Contains(normalized,"подзон"):return "subzone"
-	case strings.Contains(normalized,"зоны"):return "zone"
-	case strings.Contains(normalized,"район вылова"):return "water_body"
-	case strings.Contains(normalized,"период вылова"):return "period"
+	case strings.Contains(normalized, "организац"):
+		return "organization"
+	case strings.Contains(normalized, "подзон"):
+		return "subzone"
+	case strings.Contains(normalized, "зоны"):
+		return "zone"
+	case strings.Contains(normalized, "район вылова"):
+		return "water_body"
+	case strings.Contains(normalized, "период вылова"):
+		return "period"
 	case strings.Contains(normalized, "паразит") && strings.Contains(normalized, "мышц"):
 		return "parasites_in_muscles_absent"
 	case strings.Contains(normalized, "локал") || strings.Contains(normalized, "место обнаруж") || strings.Contains(normalized, "орган обнаруж"):
@@ -457,8 +465,8 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 		Issues:     make([]importIssue, 0),
 		Candidates: make([]map[string]any, 0),
 	}
-	groups:=make(map[appendixGroup]int)
-	region:=""
+	groups := make(map[appendixGroup]int)
+	region := ""
 	for tableIndex, table := range tables {
 		headerRow := -1
 		numberColumn := -1
@@ -515,9 +523,13 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 		}
 		sort.Strings(indicatorCodes)
 		var organizations appendixTable
-		if columns:=sampleColumns["organization"];len(columns)>0 {organizations=appendixOrganizations(table[headerRow+1:],columns[0],numberColumn)}
-		fieldNames:=make([]string,0,len(sampleColumns))
-		for field:=range sampleColumns{fieldNames=append(fieldNames,field)}
+		if columns := sampleColumns["organization"]; len(columns) > 0 {
+			organizations = appendixOrganizations(table[headerRow+1:], columns[0], numberColumn)
+		}
+		fieldNames := make([]string, 0, len(sampleColumns))
+		for field := range sampleColumns {
+			fieldNames = append(fieldNames, field)
+		}
 		sort.Strings(fieldNames)
 		for rowIndex := headerRow + 1; rowIndex < len(table); rowIndex++ {
 			row := table[rowIndex]
@@ -526,7 +538,9 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 			}
 			number := strings.TrimSpace(row[numberColumn])
 			if _, err := strconv.Atoi(number); err != nil {
-				if number!="" && len(row)>1 && row[len(row)-1]==number && !strings.HasPrefix(number,"*") && !strings.Contains(number,"№") {region=number}
+				if number != "" && len(row) > 1 && row[len(row)-1] == number && !strings.HasPrefix(number, "*") && !strings.Contains(number, "№") {
+					region = number
+				}
 				continue
 			}
 			sample := importSample{
@@ -535,7 +549,7 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 				Measurements: make([]importMeasurement, 0, len(indicatorCodes)),
 				Findings:     make([]importFinding, 0),
 			}
-			card:=importCard{Title:title,Region:region,Methods:[]importMethod{},Sources:make(map[string]importSource)}
+			card := importCard{Title: title, Region: region, Methods: []importMethod{}, Sources: make(map[string]importSource)}
 			for _, field := range fieldNames {
 				selectedColumn, raw := -1, ""
 				ambiguous := false
@@ -560,11 +574,11 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 					})
 					continue
 				}
-				if field=="organization" {
-					column:=sampleColumns[field][0]
-					source:=importSource{Table:tableIndex+1,Row:rowIndex+1,Column:column+1,Field:"card.organization",Raw:raw}
-					card.Organization=organizations.resolveOrganization(&plan,source)
-					card.Sources[field]=source
+				if field == "organization" {
+					column := sampleColumns[field][0]
+					source := importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: column + 1, Field: "card.organization", Raw: raw}
+					card.Organization = organizations.resolveOrganization(&plan, source)
+					card.Sources[field] = source
 					continue
 				}
 				if selectedColumn < 0 {
@@ -572,10 +586,19 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 				}
 				source := importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: selectedColumn + 1, Field: "sample." + field, Raw: raw}
 				switch field {
-				case "zone","subzone","water_body","period":
-					source.Field="card."+field
-					card.Sources[field]=source
-					switch field {case "zone":card.Zone=raw;case "subzone":card.Subzone=raw;case "water_body":card.WaterBody=raw;case "period":card.CatchPeriodText=raw}
+				case "zone", "subzone", "water_body", "period":
+					source.Field = "card." + field
+					card.Sources[field] = source
+					switch field {
+					case "zone":
+						card.Zone = raw
+					case "subzone":
+						card.Subzone = raw
+					case "water_body":
+						card.WaterBody = raw
+					case "period":
+						card.CatchPeriodText = raw
+					}
 				case "fish_species":
 					sample.FishSpecies = raw
 				case "fish_age":
@@ -606,8 +629,10 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 						sample.ParasitesInMusclesAbsent = value
 					}
 				case "parasite":
-					sample.Parasites=raw
-					if parseAppendixNarrative(&plan,&sample,source){continue}
+					sample.Parasites = raw
+					if parseAppendixNarrative(&plan, &sample, source) {
+						continue
+					}
 					localization := ""
 					if columns := sampleColumns["localization"]; len(columns) > 0 && columns[0] < len(row) {
 						localization = strings.TrimSpace(row[columns[0]])
@@ -656,7 +681,7 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 			}
 			for _, code := range indicatorCodes {
 				selectedColumn, raw := -1, ""
-				ambiguous := false
+				ambiguousColumn, ambiguousRaw := 0, ""
 				for _, column := range indicatorCandidates[code] {
 					if column >= len(row) {
 						continue
@@ -668,13 +693,13 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 					if selectedColumn < 0 {
 						selectedColumn, raw = column, candidate
 					} else if candidate != raw {
-						ambiguous = true
+						ambiguousColumn, ambiguousRaw = column, candidate
 					}
 				}
-				if ambiguous {
+				if ambiguousColumn > 0 {
 					plan.Issues = append(plan.Issues, importIssue{
 						Code: "needs_review", Severity: "error", Message: "Неоднозначные значения одного показателя",
-						Source: importSource{Table: tableIndex + 1, Row: rowIndex + 1, Field: "measurement." + code},
+						Source: importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: ambiguousColumn + 1, Field: "measurement." + code, Raw: ambiguousRaw},
 					})
 					continue
 				}
@@ -683,8 +708,10 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 					source := importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: selectedColumn + 1, Field: "measurement." + code, Raw: raw}
 					measurement := parseImportMeasurement(raw, code, indicator.unit, source)
 					if measurement.NumericValue == nil && measurement.Qualifier != "not_detected" && !strings.EqualFold(raw, "нет данных") {
-						severity:="warning"
-						if strings.ContainsAny(raw,"0123456789±+") {severity="error"}
+						severity := "warning"
+						if strings.ContainsAny(raw, "0123456789±+") {
+							severity = "error"
+						}
 						plan.Issues = append(plan.Issues, importIssue{
 							Code: "unparsed_measurement", Severity: severity, Message: "Значение показателя сохранено без числовой интерпретации",
 							Source: source,
@@ -693,10 +720,14 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 					sample.Measurements = append(sample.Measurements, measurement)
 				}
 			}
-			key:=card.group()
-			index,ok:=groups[key]
-			if !ok {index=len(plan.Cards);groups[key]=index;plan.Cards=append(plan.Cards,card)}
-			plan.Cards[index].Samples=append(plan.Cards[index].Samples,sample)
+			key := card.group()
+			index, ok := groups[key]
+			if !ok {
+				index = len(plan.Cards)
+				groups[key] = index
+				plan.Cards = append(plan.Cards, card)
+			}
+			plan.Cards[index].Samples = append(plan.Cards[index].Samples, sample)
 		}
 	}
 	return plan
@@ -772,8 +803,12 @@ func parseProtocolDates(text string, card *importCard) (values map[string]string
 			}
 		}
 		source := importSource{Paragraph: paragraph + 1, Field: field, Raw: raw}
-		if len(dates)==0 {
-			if prefix=="catch_date"{dates=card.SamplingDates}else{dates=card.AnalysisDates}
+		if len(dates) == 0 {
+			if prefix == "catch_date" {
+				dates = card.SamplingDates
+			} else {
+				dates = card.AnalysisDates
+			}
 		}
 		if len(dates) == 0 {
 			issues = append(issues, importIssue{
@@ -782,7 +817,7 @@ func parseProtocolDates(text string, card *importCard) (values map[string]string
 			})
 			continue
 		}
-		if len(dates) > 2 && len(importDatePattern.FindAllString(raw,3))>2 {
+		if len(dates) > 2 && len(importDatePattern.FindAllString(raw, 3)) > 2 {
 			issues = append(issues, importIssue{
 				Code: "multiple_protocol_dates", Severity: "warning", Message: "В поле даты найдено больше двух значений",
 				Source: source,
@@ -811,7 +846,11 @@ func parseImportMethods(text string) ([]importMethod, []importIssue) {
 			continue
 		}
 		raw := strings.TrimSpace(line[separator+1:])
-		methodsText,note,_:=strings.Cut(raw," согласно ")
+		methodsText, note := raw, ""
+		if index := strings.Index(strings.ToLower(raw), " согласно "); index >= 0 {
+			methodsText = raw[:index]
+			note = strings.TrimSpace(raw[index+len(" согласно "):])
+		}
 		for _, candidate := range strings.FieldsFunc(methodsText, func(r rune) bool { return r == ',' || r == ';' }) {
 			name := strings.TrimSpace(candidate)
 			if name == "" || isProtocolDateValue(name) {
@@ -829,7 +868,7 @@ func parseImportMethods(text string) ([]importMethod, []importIssue) {
 			}
 			seen[name] = struct{}{}
 			methods = append(methods, importMethod{
-				Note:note,
+				Note:   note,
 				Name:   name,
 				Source: importSource{Paragraph: paragraph + 1, Field: "card.method", Raw: raw},
 			})
@@ -838,7 +877,7 @@ func parseImportMethods(text string) ([]importMethod, []importIssue) {
 	return methods, issues
 }
 
-func parseProtocolPlan(tables [][][]string, title,text string) importPlan {
+func parseProtocolPlan(tables [][][]string, title, text string) importPlan {
 	plan := importPlan{
 		Profile:    "protocol",
 		Cards:      []importCard{{Title: title, Methods: make([]importMethod, 0), Samples: make([]importSample, 0)}},
@@ -846,7 +885,7 @@ func parseProtocolPlan(tables [][][]string, title,text string) importPlan {
 		Candidates: make([]map[string]any, 0),
 	}
 	card := &plan.Cards[0]
-	protocolDetails(card,text)
+	protocolDetails(card, text)
 	for tableIndex, table := range tables {
 		headerRow, fishColumn, ageColumn, parasiteColumn := -1, -1, -1, -1
 		for rowIndex, row := range table {
@@ -898,27 +937,30 @@ func parseProtocolPlan(tables [][][]string, title,text string) importPlan {
 			})
 			continue
 		}
-		date:=""
+		date := ""
 		sampleIndexes := make(map[string]int)
 		findingIndexes := make(map[string]map[string]struct{})
-		for rowIndex := headerRow+1; rowIndex < len(table); rowIndex++ {
+		for rowIndex := headerRow + 1; rowIndex < len(table); rowIndex++ {
 			row := table[rowIndex]
 			if fishColumn >= len(row) || ageColumn >= len(row) {
 				continue
 			}
 			fishSpecies, fishAge := strings.TrimSpace(row[fishColumn]), strings.TrimSpace(row[ageColumn])
-			if days:=namedDates(fishSpecies,card.Year);len(days)==1 && fishAge==fishSpecies {date=days[0];continue}
+			if days := namedDates(fishSpecies, card.Year); len(days) == 1 && fishAge == fishSpecies {
+				date = days[0]
+				continue
+			}
 			if fishSpecies == "" || fishAge == "" {
 				continue
 			}
-			key := date+"\x00"+fishSpecies + "\x00" + fishAge
+			key := date + "\x00" + fishSpecies + "\x00" + fishAge
 			sampleIndex, exists := sampleIndexes[key]
 			if !exists {
 				sampleIndex = len(card.Samples)
 				sampleIndexes[key] = sampleIndex
 				card.Samples = append(card.Samples, importSample{
 					Source:      importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: fishColumn + 1, Field: "sample.fish_species", Raw: fishSpecies},
-					Date:date,
+					Date:        date,
 					OriginalRow: strconv.Itoa(rowIndex + 1), FishSpecies: fishSpecies, FishAge: fishAge,
 					Measurements: make([]importMeasurement, 0), Findings: make([]importFinding, 0),
 				})
@@ -928,7 +970,7 @@ func parseProtocolPlan(tables [][][]string, title,text string) importPlan {
 				continue
 			}
 			parasite := strings.TrimSpace(row[parasiteColumn])
-			if parasite == "" || parasite=="-" || parasite=="–" || parasite=="—" || strings.EqualFold(parasite, "нет данных") || strings.EqualFold(parasite, "нет") ||
+			if parasite == "" || parasite == "-" || parasite == "–" || parasite == "—" || strings.EqualFold(parasite, "нет данных") || strings.EqualFold(parasite, "нет") ||
 				strings.EqualFold(parasite, "не обнаружено") || strings.EqualFold(parasite, "не выявлено") {
 				continue
 			}
@@ -936,15 +978,15 @@ func parseProtocolPlan(tables [][][]string, title,text string) importPlan {
 				continue
 			}
 			findingIndexes[key][parasite] = struct{}{}
-			finding:=importFinding{
+			finding := importFinding{
 				Parasite: parasite, Source: importSource{Table: tableIndex + 1, Row: rowIndex + 1, Column: parasiteColumn + 1, Field: "finding.parasite", Raw: parasite}, Raw: parasite,
 			}
-			sample:=&card.Samples[sampleIndex]
-			if !protocolStats(sample,&finding,row[parasiteColumn+1:]) {
-				plan.Issues=append(plan.Issues,importIssue{Code:"needs_review",Severity:"error",Source:finding.Source,Message:"Некорректные показатели заражённости"})
+			sample := &card.Samples[sampleIndex]
+			if !protocolStats(sample, &finding, row[parasiteColumn+1:]) {
+				plan.Issues = append(plan.Issues, importIssue{Code: "needs_review", Severity: "error", Source: finding.Source, Message: "Некорректные показатели заражённости"})
 				continue
 			}
-			sample.Findings=append(sample.Findings,finding)
+			sample.Findings = append(sample.Findings, finding)
 		}
 	}
 	return plan
@@ -1038,90 +1080,17 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 	if isAppendix {
 		plan = parseAppendixPlan(tables, title)
 	} else {
-		plan = parseProtocolPlan(tables, title,text)
-	}
-	if len(plan.Cards)==0{return importPlan{},fmt.Errorf("в документе нет строк проб")}
-	if isAppendix {
-		year,quarter:=0,0
-		if v:=reportYear.FindString(text);v!=""{year,_=strconv.Atoi(v)}
-		if m:=reportQuarter.FindStringSubmatch(text);m!=nil{quarter,_=strconv.Atoi(m[1])}
-		for i:=range plan.Cards {plan.Cards[i].Year=year;plan.Cards[i].Quarter=quarter}
-	}
-	card := &plan.Cards[0]
-	if plan.Profile == "protocol" && utf8.RuneCountInString(card.Title) > maxImportTitleRunes {
-		card.Title = string([]rune(card.Title)[:maxImportTitleRunes])
-	}
-	if plan.Profile == "protocol" {
-		var methodIssues []importIssue
-		card.Methods, methodIssues = parseImportMethods(text)
-		plan.Issues = append(plan.Issues, methodIssues...)
+		plan = parseProtocolPlan(tables, title, text)
 	}
 	fields := extractImportFields(text)
 	fieldSources := importFieldSources(text)
 	titleSource := importTitleSource(text)
-	if card.Sources==nil {card.Sources = make(map[string]importSource)}
-	for _, field := range []string{"card_number", "research_type", "water_body", "catch_period_text", "catch_date_start", "catch_date_end", "analysis_date_start", "analysis_date_end", "conclusion"} {
-		if source, ok := importValueSource(field, fieldSources, titleSource, profile); ok {
-			card.Sources[field] = source
-		}
-	}
-	if source, ok := importValueSource("card.title", fieldSources, titleSource, profile); ok {
-		card.Sources["title"] = source
-	}
-	card.CardNumber = resolveImportValue("card_number", card.Title, fields, profile)
-	card.ResearchType = resolveImportValue("research_type", card.Title, fields, profile)
-	if card.WaterBody=="" {card.WaterBody = resolveImportValue("water_body", card.Title, fields, profile)}
-	if card.CatchPeriodText=="" {card.CatchPeriodText = resolveImportValue("catch_period_text", card.Title, fields, profile)}
-	card.CatchDateStart = resolveImportValue("catch_date_start", card.Title, fields, profile)
-	card.CatchDateEnd = resolveImportValue("catch_date_end", card.Title, fields, profile)
-	card.AnalysisDateStart = resolveImportValue("analysis_date_start", card.Title, fields, profile)
-	card.AnalysisDateEnd = resolveImportValue("analysis_date_end", card.Title, fields, profile)
-	if plan.Profile == "protocol" {
-		dateValues, dateSources, dateIssues := parseProtocolDates(text,card)
-		plan.Issues = append(plan.Issues, dateIssues...)
-		card.DateSources = make(map[string]importSource, len(dateSources))
-		if card.CatchDateStart == "" {
-			card.CatchDateStart = dateValues["catch_date_start"]
-			if source, ok := dateSources["catch_date_start"]; ok {
-				card.DateSources["catch_date_start"] = source
-				card.Sources["catch_date_start"] = source
-			}
-		}
-		if card.CatchDateEnd == "" {
-			card.CatchDateEnd = dateValues["catch_date_end"]
-			if source, ok := dateSources["catch_date_end"]; ok {
-				card.DateSources["catch_date_end"] = source
-				card.Sources["catch_date_end"] = source
-			}
-		}
-		if card.AnalysisDateStart == "" {
-			card.AnalysisDateStart = dateValues["analysis_date_start"]
-			if source, ok := dateSources["analysis_date_start"]; ok {
-				card.DateSources["analysis_date_start"] = source
-				card.Sources["analysis_date_start"] = source
-			}
-		}
-		if card.AnalysisDateEnd == "" {
-			card.AnalysisDateEnd = dateValues["analysis_date_end"]
-			if source, ok := dateSources["analysis_date_end"]; ok {
-				card.DateSources["analysis_date_end"] = source
-				card.Sources["analysis_date_end"] = source
-			}
-		}
-	}
-	if card.Conclusion=="" {card.Conclusion = resolveImportValue("conclusion", card.Title, fields, profile)}
-	if mappedTitle := resolveImportValue("card.title", card.Title, fields, profile); mappedTitle != "" {
-		card.Title = mappedTitle
-	}
-	if utf8.RuneCountInString(card.Title) > maxImportTitleRunes {
-		card.Title = string([]rune(card.Title)[:maxImportTitleRunes])
-	}
 	sampleFields := map[string]string{
-		"fish_species":          resolveImportValue("sample.fish_species", card.Title, fields, profile),
-		"fish_age":              resolveImportValue("sample.fish_age", card.Title, fields, profile),
-		"examined_count":        resolveImportValue("sample.examined_count", card.Title, fields, profile),
-		"sample_weight_or_size": resolveImportValue("sample.sample_weight_or_size", card.Title, fields, profile),
-		"note":                  resolveImportValue("sample.note", card.Title, fields, profile),
+		"fish_species":          resolveImportValue("sample.fish_species", title, fields, profile),
+		"fish_age":              resolveImportValue("sample.fish_age", title, fields, profile),
+		"examined_count":        resolveImportValue("sample.examined_count", title, fields, profile),
+		"sample_weight_or_size": resolveImportValue("sample.sample_weight_or_size", title, fields, profile),
+		"note":                  resolveImportValue("sample.note", title, fields, profile),
 	}
 	hasSampleFields := false
 	for _, value := range sampleFields {
@@ -1130,36 +1099,166 @@ func importDocumentData(content []byte, profile importProfile) (importPlan, erro
 			break
 		}
 	}
-	if len(card.Samples) == 0 && hasSampleFields {
-		card.Samples = append(card.Samples, importSample{
-			Source:       importSource{Paragraph: 1, Field: "sample", Raw: sampleFields["fish_species"]},
-			Measurements: make([]importMeasurement, 0),
-			Findings:     make([]importFinding, 0),
+	if len(plan.Cards) == 0 && isAppendix && sampleFields["fish_species"] != "" {
+		plan.Cards = append(plan.Cards, importCard{
+			Title: title, Methods: make([]importMethod, 0), Samples: make([]importSample, 0),
+			Sources: make(map[string]importSource),
 		})
 	}
-	if len(card.Samples) > 0 {
-		sample := &card.Samples[0]
-		if sampleFields["fish_species"] != "" {
-			sample.FishSpecies = sampleFields["fish_species"]
+	if len(plan.Cards) == 0 {
+		return importPlan{}, fmt.Errorf("в документе нет строк проб")
+	}
+	if isAppendix {
+		if value := reportYear.FindString(text); value != "" {
+			year, parseErr := strconv.Atoi(value)
+			if parseErr != nil {
+				return importPlan{}, fmt.Errorf("некорректный год отчёта: %w", parseErr)
+			}
+			for i := range plan.Cards {
+				plan.Cards[i].Year = year
+			}
 		}
-		if sampleFields["fish_age"] != "" {
-			sample.FishAge = sampleFields["fish_age"]
+		if match := reportQuarter.FindStringSubmatch(text); match != nil {
+			quarter, parseErr := strconv.Atoi(match[1])
+			if parseErr != nil {
+				return importPlan{}, fmt.Errorf("некорректный квартал отчёта: %w", parseErr)
+			}
+			for i := range plan.Cards {
+				plan.Cards[i].Quarter = quarter
+			}
 		}
-		if sampleFields["sample_weight_or_size"] != "" {
-			sample.SampleWeightOrSize = sampleFields["sample_weight_or_size"]
+	}
+	var methods []importMethod
+	if plan.Profile == "protocol" {
+		var methodIssues []importIssue
+		methods, methodIssues = parseImportMethods(text)
+		plan.Issues = append(plan.Issues, methodIssues...)
+	}
+	cardNumber := resolveImportValue("card_number", title, fields, profile)
+	if len(plan.Cards) > 1 && cardNumber != "" {
+		source, ok := importValueSource("card_number", fieldSources, titleSource, profile)
+		if !ok {
+			source = importSource{Field: "card.card_number", Raw: cardNumber}
 		}
-		if sampleFields["note"] != "" {
-			sample.Note = sampleFields["note"]
+		plan.Issues = append(plan.Issues, importIssue{
+			Code: "needs_review", Severity: "error", Message: "Один номер карточки указан для нескольких групп",
+			Source: source,
+		})
+		cardNumber = ""
+	}
+	for cardIndex := range plan.Cards {
+		card := &plan.Cards[cardIndex]
+		if utf8.RuneCountInString(card.Title) > maxImportTitleRunes {
+			card.Title = string([]rune(card.Title)[:maxImportTitleRunes])
 		}
-		if raw := sampleFields["examined_count"]; raw != "" {
-			if count, parseErr := strconv.ParseInt(raw, 10, 32); parseErr == nil {
-				parsed := int32(count)
-				sample.ExaminedCount = &parsed
-			} else {
-				plan.Issues = append(plan.Issues, importIssue{
-					Code: "invalid_examined_count", Severity: "error", Message: "Некорректное количество исследованных экземпляров",
-					Source: importSource{Paragraph: 1, Field: "sample.examined_count", Raw: raw},
-				})
+		if plan.Profile == "protocol" {
+			card.Methods = methods
+		}
+		if card.Sources == nil {
+			card.Sources = make(map[string]importSource)
+		}
+		for _, field := range []string{"card_number", "research_type", "water_body", "catch_period_text", "catch_date_start", "catch_date_end", "analysis_date_start", "analysis_date_end", "conclusion"} {
+			if source, ok := importValueSource(field, fieldSources, titleSource, profile); ok && card.Sources[field] == (importSource{}) {
+				card.Sources[field] = source
+			}
+		}
+		if source, ok := importValueSource("card.title", fieldSources, titleSource, profile); ok && card.Sources["title"] == (importSource{}) {
+			card.Sources["title"] = source
+		}
+		if card.CardNumber == "" {
+			card.CardNumber = cardNumber
+		}
+		if card.ResearchType == "" {
+			card.ResearchType = resolveImportValue("research_type", card.Title, fields, profile)
+		}
+		if card.WaterBody == "" {
+			card.WaterBody = resolveImportValue("water_body", card.Title, fields, profile)
+		}
+		if card.CatchPeriodText == "" {
+			card.CatchPeriodText = resolveImportValue("catch_period_text", card.Title, fields, profile)
+		}
+		if card.CatchDateStart == "" {
+			card.CatchDateStart = resolveImportValue("catch_date_start", card.Title, fields, profile)
+		}
+		if card.CatchDateEnd == "" {
+			card.CatchDateEnd = resolveImportValue("catch_date_end", card.Title, fields, profile)
+		}
+		if card.AnalysisDateStart == "" {
+			card.AnalysisDateStart = resolveImportValue("analysis_date_start", card.Title, fields, profile)
+		}
+		if card.AnalysisDateEnd == "" {
+			card.AnalysisDateEnd = resolveImportValue("analysis_date_end", card.Title, fields, profile)
+		}
+		if card.Conclusion == "" {
+			card.Conclusion = resolveImportValue("conclusion", card.Title, fields, profile)
+		}
+		if plan.Profile == "protocol" {
+			dateValues, dateSources, dateIssues := parseProtocolDates(text, card)
+			plan.Issues = append(plan.Issues, dateIssues...)
+			card.DateSources = make(map[string]importSource, len(dateSources))
+			for _, field := range []string{"catch_date_start", "catch_date_end", "analysis_date_start", "analysis_date_end"} {
+				value := dateValues[field]
+				switch field {
+				case "catch_date_start":
+					if card.CatchDateStart == "" {
+						card.CatchDateStart = value
+					}
+				case "catch_date_end":
+					if card.CatchDateEnd == "" {
+						card.CatchDateEnd = value
+					}
+				case "analysis_date_start":
+					if card.AnalysisDateStart == "" {
+						card.AnalysisDateStart = value
+					}
+				case "analysis_date_end":
+					if card.AnalysisDateEnd == "" {
+						card.AnalysisDateEnd = value
+					}
+				}
+				if source, ok := dateSources[field]; ok && value != "" {
+					card.DateSources[field] = source
+					card.Sources[field] = source
+				}
+			}
+		}
+		if mappedTitle := resolveImportValue("card.title", card.Title, fields, profile); mappedTitle != "" {
+			card.Title = mappedTitle
+		}
+		if utf8.RuneCountInString(card.Title) > maxImportTitleRunes {
+			card.Title = string([]rune(card.Title)[:maxImportTitleRunes])
+		}
+		if len(card.Samples) == 0 && hasSampleFields {
+			card.Samples = append(card.Samples, importSample{
+				Source:       importSource{Paragraph: 1, Field: "sample", Raw: sampleFields["fish_species"]},
+				Measurements: make([]importMeasurement, 0), Findings: make([]importFinding, 0),
+			})
+		}
+		if len(plan.Cards) == 1 && len(card.Samples) == 1 {
+			sample := &card.Samples[0]
+			if sample.FishSpecies == "" {
+				sample.FishSpecies = sampleFields["fish_species"]
+			}
+			if sample.FishAge == "" {
+				sample.FishAge = sampleFields["fish_age"]
+			}
+			if sample.SampleWeightOrSize == "" {
+				sample.SampleWeightOrSize = sampleFields["sample_weight_or_size"]
+			}
+			if sample.Note == "" {
+				sample.Note = sampleFields["note"]
+			}
+			if sample.ExaminedCount == nil && sampleFields["examined_count"] != "" {
+				count, parseErr := strconv.ParseInt(sampleFields["examined_count"], 10, 32)
+				if parseErr != nil {
+					plan.Issues = append(plan.Issues, importIssue{
+						Code: "invalid_examined_count", Severity: "error", Message: "Некорректное количество исследованных экземпляров",
+						Source: importSource{Paragraph: 1, Field: "sample.examined_count", Raw: sampleFields["examined_count"]},
+					})
+				} else {
+					parsed := int32(count)
+					sample.ExaminedCount = &parsed
+				}
 			}
 		}
 	}

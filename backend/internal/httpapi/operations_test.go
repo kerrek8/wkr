@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -79,15 +78,17 @@ func TestImportGoldenDOCX(t *testing.T) {
 		name             string
 		want             bool
 		tables           int
-		sampleRows       int
+		cardSamples      []int
 		measurementCells int
 		noDataValues     int
+		year             int
+		quarter          int
 	}{
-		{"Протокол исследований.docx", true, 2, -1, -1, 0},
-		{"Приложение А  Форма 4  1 кв. 2022 г.docx", true, 4, 10, 100, 40},
-		{"Приложение А.docx", true, 13, 16, 160, 64},
-		{"Приложение 4 кв 2022.docx", true, 10, 16, 160, 64},
-		{"ПТП_ВНИРО.docx", false, -1, -1, -1, -1},
+		{"Протокол исследований.docx", true, 2, nil, -1, 0, 0, 0},
+		{"Приложение А  Форма 4  1 кв. 2022 г.docx", true, 4, []int{1, 1, 5, 1, 1, 1}, 100, 40, 2022, 1},
+		{"Приложение А.docx", true, 13, []int{1, 2, 5, 3, 5}, 160, 64, 2022, 3},
+		{"Приложение 4 кв 2022.docx", true, 10, []int{1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1}, 160, 64, 2022, 4},
+		{"ПТП_ВНИРО.docx", false, -1, nil, -1, -1, 0, 0},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			content, err := os.ReadFile(filepath.Join(dir, fixture.name))
@@ -111,79 +112,59 @@ func TestImportGoldenDOCX(t *testing.T) {
 			if len(tables) != fixture.tables {
 				t.Errorf("table count = %d, want %d", len(tables), fixture.tables)
 			}
-			provenancePlan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
+			plan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
 			if planErr != nil {
 				t.Fatal(planErr)
 			}
-			assertImportProvenance(t, tables, content, provenancePlan)
+			assertImportProvenance(t, tables, content, plan)
 			if fixture.name == "Протокол исследований.docx" {
-				plan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
-				if planErr != nil {
-					t.Fatal(planErr)
-				}
 				if plan.Profile != "protocol" || len(plan.Cards) != 1 || len(plan.Cards[0].Samples) != 5 {
-					samples := 0
-					if len(plan.Cards) > 0 {
-						samples = len(plan.Cards[0].Samples)
+					t.Errorf("protocol profile/cards/samples = %q/%d/%d, want protocol/1/5", plan.Profile, len(plan.Cards), len(plan.Cards[0].Samples))
+				} else {
+					card := plan.Cards[0]
+					if len(card.Methods) != 2 || card.Methods[0].Name != "паразитологический" || card.Methods[1].Name != "клинический" {
+						t.Errorf("protocol methods = %#v, want the two named methods in source order", card.Methods)
 					}
-					t.Errorf("protocol profile/cards/samples = %q/%d/%d, want protocol/1/5", plan.Profile, len(plan.Cards), samples)
-				}
-				methodCount := 0
-				if len(plan.Cards) > 0 {
-					methodCount = len(plan.Cards[0].Methods)
-				}
-				if methodCount != 2 {
-					t.Errorf("protocol methods = %d, want 2", methodCount)
-				}
-				unparsedMethodValue := false
-				for _, issue := range plan.Issues {
-					if issue.Code != "unparsed_method_value" {
-						continue
+					const methodSource = "паразитологический, клинический согласно изданию «Паразиты рыб. Руководство по изучению» (Быховская-Павловская, 1985) [1]."
+					for _, method := range card.Methods {
+						if method.Note != "изданию «Паразиты рыб. Руководство по изучению» (Быховская-Павловская, 1985) [1]." ||
+							method.Source.Raw != methodSource {
+							t.Errorf("method provenance = %#v, want source after согласно", method)
+						}
 					}
-					unparsedMethodValue = issue.Severity == "warning" && issue.Source.Paragraph > 0 &&
-						issue.Source.Field == "card.method" && issue.Source.Raw != ""
-				}
-				if !unparsedMethodValue {
-					t.Error("protocol's non-method value should remain visible as a source-linked warning")
-				}
-				unparsedProtocolDates := 0
-				for _, issue := range plan.Issues {
-					if issue.Code != "unparsed_protocol_date" {
-						continue
+					wantDates := "2022-05-17,2022-05-18,2022-05-24,2022-05-26"
+					if strings.Join(card.SamplingDates, ",") != wantDates || strings.Join(card.AnalysisDates, ",") != wantDates ||
+						card.CatchDateStart != "2022-05-17" || card.CatchDateEnd != "2022-05-26" ||
+						card.AnalysisDateStart != "2022-05-17" || card.AnalysisDateEnd != "2022-05-26" {
+						t.Errorf("protocol dates = sampling %v analysis %v bounds %s–%s / %s–%s", card.SamplingDates, card.AnalysisDates, card.CatchDateStart, card.CatchDateEnd, card.AnalysisDateStart, card.AnalysisDateEnd)
 					}
-					if issue.Severity == "warning" && issue.Source.Paragraph > 0 && issue.Source.Raw != "" &&
-						(issue.Source.Field == "card.catch_date_start" || issue.Source.Field == "card.analysis_date_start") {
-						unparsedProtocolDates++
-					}
-				}
-				if unparsedProtocolDates != 2 {
-					t.Errorf("source-linked unparsed protocol dates = %d, want 2", unparsedProtocolDates)
 				}
 			}
-			if fixture.sampleRows >= 0 {
-				plan, planErr := importDocumentData(content, importProfile{name: "vniro-default", mapping: map[string]string{}})
-				if planErr != nil {
-					t.Fatal(planErr)
-				}
-				if plan.Profile != "appendix_a" || len(plan.Cards) != 1 {
-					t.Fatalf("profile/cards = %q/%d", plan.Profile, len(plan.Cards))
-				}
-				if len(plan.Cards[0].Samples) != fixture.sampleRows {
-					t.Errorf("planned samples = %d, want %d", len(plan.Cards[0].Samples), fixture.sampleRows)
+			if fixture.cardSamples != nil {
+				if plan.Profile != "appendix_a" || len(plan.Cards) != len(fixture.cardSamples) {
+					t.Fatalf("profile/cards = %q/%d, want appendix_a/%d", plan.Profile, len(plan.Cards), len(fixture.cardSamples))
 				}
 				plannedMeasurements, plannedNoData := 0, 0
 				measurementColumns := make(map[int]int)
 				indicatorCodes := make(map[int]string)
-				for _, sample := range plan.Cards[0].Samples {
-					for _, measurement := range sample.Measurements {
-						plannedMeasurements++
-						measurementColumns[measurement.Source.Column]++
-						indicatorCodes[measurement.Source.Column] = measurement.IndicatorCode
-						if measurement.Source.Table < 1 || measurement.Source.Row < 1 || measurement.Source.Column < 1 || measurement.RawDisplayValue == "" {
-							t.Errorf("measurement missing source/raw data: %#v", measurement.Source)
-						}
-						if measurement.RawDisplayValue == "Нет данных" {
-							plannedNoData++
+				for cardIndex, card := range plan.Cards {
+					if len(card.Samples) != fixture.cardSamples[cardIndex] {
+						t.Errorf("card %d sample count = %d, want %d", cardIndex+1, len(card.Samples), fixture.cardSamples[cardIndex])
+					}
+					if card.Year != fixture.year || card.Quarter != fixture.quarter {
+						t.Errorf("card %d report year/quarter = %d/%d, want %d/%d", cardIndex+1, card.Year, card.Quarter, fixture.year, fixture.quarter)
+					}
+					for _, sample := range card.Samples {
+						for _, measurement := range sample.Measurements {
+							plannedMeasurements++
+							measurementColumns[measurement.Source.Column]++
+							indicatorCodes[measurement.Source.Column] = measurement.IndicatorCode
+							if measurement.Source.Table < 1 || measurement.Source.Row < 1 || measurement.Source.Column < 1 || measurement.RawDisplayValue == "" {
+								t.Errorf("measurement missing source/raw data: %#v", measurement.Source)
+							}
+							if measurement.RawDisplayValue == "Нет данных" {
+								plannedNoData++
+							}
 						}
 					}
 				}
@@ -193,35 +174,6 @@ func TestImportGoldenDOCX(t *testing.T) {
 				if plannedNoData != fixture.noDataValues {
 					t.Errorf("planned no-data measurements = %d, want %d; columns=%v", plannedNoData, fixture.noDataValues, measurementColumns)
 				}
-			}
-			sampleRows, measurementCells, noDataValues := 0, 0, 0
-			for _, table := range tables {
-				for _, row := range table {
-					isSampleRow := false
-					if len(row) >= 18 {
-						if _, err := strconv.Atoi(strings.TrimSpace(row[0])); err == nil {
-							sampleRows++
-							measurementCells += 10
-							isSampleRow = true
-						}
-					}
-					if isSampleRow {
-						for column := 7; column < 17; column++ {
-							if strings.EqualFold(strings.TrimSpace(row[column]), "Нет данных") {
-								noDataValues++
-							}
-						}
-					}
-				}
-			}
-			if fixture.sampleRows >= 0 && sampleRows != fixture.sampleRows {
-				t.Errorf("numbered sample rows = %d, want %d", sampleRows, fixture.sampleRows)
-			}
-			if fixture.measurementCells >= 0 && measurementCells != fixture.measurementCells {
-				t.Errorf("measurement cells = %d, want %d", measurementCells, fixture.measurementCells)
-			}
-			if noDataValues != fixture.noDataValues {
-				t.Errorf("no-data measurement cells = %d, want %d", noDataValues, fixture.noDataValues)
 			}
 		})
 	}
@@ -275,6 +227,12 @@ func assertImportProvenance(t *testing.T, tables [][][]string, content []byte, p
 	for issueIndex := range plan.Issues {
 		issue := &plan.Issues[issueIndex]
 		source := issue.Source
+		if issue.Code == "inherited_organization" && source.Table > 0 {
+			if raw := assertCell(source); raw != "" {
+				t.Errorf("inherited organization source should be an empty cell, got %q", raw)
+			}
+			continue
+		}
 		if source.Raw == "" {
 			t.Error("import issue lost its source value")
 			continue
