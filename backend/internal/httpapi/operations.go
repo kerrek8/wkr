@@ -172,12 +172,12 @@ func (s *server) generateDocument(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "template_missing", "Нет активного шаблона для типа документа")
 		return
 	}
-	values, err := s.documentValues(r.Context(), cardID)
+	projection, err := s.documentProjection(r.Context(), cardID)
 	if err != nil {
 		writeError(w, 500, "document_error", "Не удалось получить данные карточки")
 		return
 	}
-	content, err := renderDocx(template.Content, values)
+	content, err := renderDocx(template.Content, projection.values())
 	if err != nil {
 		writeError(w, 500, "document_error", "Не удалось обработать DOCX-шаблон")
 		return
@@ -227,17 +227,6 @@ func (s *server) downloadGeneratedDocument(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-type documentSample struct {
-	id          int
-	fishSpecies string
-	fishCode    string
-	fishAge     string
-	examined    string
-	weight      string
-	note        string
-	sanitary    string
-}
-
 func documentExaminedCount(value pgtype.Int4) string {
 	if !value.Valid {
 		return ""
@@ -253,69 +242,232 @@ func setDocumentValue(values map[string]string, prefix, key, value string) {
 	}
 }
 
-func (s *server) documentValues(ctx context.Context, cardID int) (map[string]string, error) {
-	values := make(map[string]string)
+type documentProjection struct {
+	Card    documentCardProjection
+	Samples []documentSampleProjection
+}
+
+type documentCardProjection struct {
+	CardNumber        string
+	Title             string
+	CatchPeriodText   string
+	CatchDateStart    string
+	CatchDateEnd      string
+	AnalysisDateStart string
+	AnalysisDateEnd   string
+	Conclusion        string
+	ResearchType      string
+	WaterBody         string
+	Status            string
+}
+
+type documentSampleProjection struct {
+	ID            int32
+	FishSpecies   string
+	FishCode      string
+	FishAge       string
+	ExaminedCount string
+	Weight        string
+	Note          string
+	Sanitary      string
+	Measurements  []documentMeasurementProjection
+	Findings      []documentFindingProjection
+}
+
+type documentMeasurementProjection struct {
+	ID              int32
+	Code            string
+	Name            string
+	Qualifier       string
+	NumericValue    string
+	TextValue       string
+	BooleanValue    string
+	RawDisplayValue string
+}
+
+type documentFindingProjection struct {
+	ID               int32
+	Code             string
+	Name             string
+	LocalizationID   string
+	Localization     string
+	InfectedCount    string
+	ExtensityPercent string
+	IntensityMean    string
+	AmplitudeMin     string
+	AmplitudeMax     string
+	AbundanceIndex   string
+	AverageNumber    string
+}
+
+func documentProjectionFromRows(
+	card store.GetDocumentCardRow,
+	samples []store.ListDocumentSamplesRow,
+	measurements []store.ListDocumentMeasurementsForCardRow,
+	findings []store.ListDocumentFindingsForCardRow,
+) (documentProjection, error) {
+	projection := documentProjection{
+		Card: documentCardProjection{
+			CardNumber: card.CardNumber, Title: card.Title, CatchPeriodText: card.CatchPeriodText,
+			CatchDateStart: card.CatchDateStart, CatchDateEnd: card.CatchDateEnd,
+			AnalysisDateStart: card.AnalysisDateStart, AnalysisDateEnd: card.AnalysisDateEnd,
+			Conclusion: card.Conclusion, ResearchType: card.ResearchType, WaterBody: card.WaterBody, Status: card.Status,
+		},
+		Samples: make([]documentSampleProjection, len(samples)),
+	}
+	sampleIndexes := make(map[int32]int, len(samples))
+	for index, row := range samples {
+		projection.Samples[index] = documentSampleProjection{
+			ID: row.ID, FishSpecies: row.FishSpecies, FishCode: row.FishCode, FishAge: row.FishAge,
+			ExaminedCount: documentExaminedCount(row.ExaminedCount), Weight: row.Weight, Note: row.Note, Sanitary: row.Sanitary,
+		}
+		sampleIndexes[row.ID] = index
+	}
+	for _, row := range measurements {
+		index, ok := sampleIndexes[row.FishSampleID]
+		if !ok {
+			return documentProjection{}, fmt.Errorf("document measurement %d references unknown sample %d", row.ID, row.FishSampleID)
+		}
+		projection.Samples[index].Measurements = append(projection.Samples[index].Measurements, documentMeasurementProjection{
+			ID: row.ID, Code: row.Code, Name: row.Name, Qualifier: row.Qualifier,
+			NumericValue: row.NumericValue, TextValue: row.TextValue, BooleanValue: row.BooleanValue, RawDisplayValue: row.RawDisplayValue,
+		})
+	}
+	for _, row := range findings {
+		index, ok := sampleIndexes[row.FishSampleID]
+		if !ok {
+			return documentProjection{}, fmt.Errorf("document finding %d references unknown sample %d", row.ID, row.FishSampleID)
+		}
+		projection.Samples[index].Findings = append(projection.Samples[index].Findings, documentFindingProjection{
+			ID: row.ID, Code: row.Code, Name: row.Name, LocalizationID: row.LocalizationID, Localization: row.Localization,
+			InfectedCount: row.InfectedCount, ExtensityPercent: row.ExtensityPercent, IntensityMean: row.IntensityMean,
+			AmplitudeMin: row.AmplitudeMin, AmplitudeMax: row.AmplitudeMax, AbundanceIndex: row.AbundanceIndex, AverageNumber: row.AverageNumber,
+		})
+	}
+	return projection, nil
+}
+
+func (s *server) documentProjection(ctx context.Context, cardID int) (documentProjection, error) {
 	card, err := s.store.GetDocumentCard(ctx, int32(cardID)) //nolint:gosec // cardID is validated by pathID.
 	if err != nil {
-		return nil, err
-	}
-	cardValues := map[string]string{
-		"card_number": card.CardNumber, "title": card.Title, "catch_period_text": card.CatchPeriodText,
-		"catch_date_start": card.CatchDateStart, "catch_date_end": card.CatchDateEnd,
-		"analysis_date_start": card.AnalysisDateStart, "analysis_date_end": card.AnalysisDateEnd,
-		"conclusion": card.Conclusion, "research_type": card.ResearchType, "water_body": card.WaterBody, "status": card.Status,
-	}
-	for key, value := range cardValues {
-		setDocumentValue(values, "card", key, value)
+		return documentProjection{}, err
 	}
 	samples, err := s.store.ListDocumentSamples(ctx, int32(cardID)) //nolint:gosec // cardID is validated by pathID.
 	if err != nil {
-		return nil, err
+		return documentProjection{}, err
 	}
-	for sampleIndex, row := range samples {
-		sample := documentSample{id: int(row.ID), fishSpecies: row.FishSpecies, fishCode: row.FishCode, fishAge: row.FishAge, examined: documentExaminedCount(row.ExaminedCount), weight: row.Weight, note: row.Note, sanitary: row.Sanitary}
-		prefix := fmt.Sprintf("samples.%d", sampleIndex)
-		fields := map[string]string{"id": strconv.Itoa(sample.id), "fish_species": sample.fishSpecies, "fish_species_code": sample.fishCode, "fish_age": sample.fishAge, "examined_count": sample.examined, "sample_weight_or_size": sample.weight, "note": sample.note, "sanitary_status": sample.sanitary}
-		for key, value := range fields {
-			setDocumentValue(values, prefix, key, value)
+	measurements, err := s.store.ListDocumentMeasurementsForCard(ctx, int32(cardID)) //nolint:gosec // cardID is validated by pathID.
+	if err != nil {
+		return documentProjection{}, err
+	}
+	findings, err := s.store.ListDocumentFindingsForCard(ctx, int32(cardID)) //nolint:gosec // cardID is validated by pathID.
+	if err != nil {
+		return documentProjection{}, err
+	}
+	return documentProjectionFromRows(card, samples, measurements, findings)
+}
+
+func (projection documentProjection) values() map[string]string {
+	values := make(map[string]string, 16+len(projection.Samples)*10)
+	cardFields := map[string]string{
+		"card_number": projection.Card.CardNumber, "title": projection.Card.Title, "report_title": projection.Card.Title, "catch_period_text": projection.Card.CatchPeriodText,
+		"catch_date_start": projection.Card.CatchDateStart, "catch_date_end": projection.Card.CatchDateEnd,
+		"analysis_date_start": projection.Card.AnalysisDateStart, "analysis_date_end": projection.Card.AnalysisDateEnd,
+		"conclusion": projection.Card.Conclusion, "research_type": projection.Card.ResearchType, "water_body": projection.Card.WaterBody, "status": projection.Card.Status,
+	}
+	for key, value := range cardFields {
+		setDocumentValue(values, "card", key, value)
+	}
+	for sampleIndex, sample := range projection.Samples {
+		samplePrefix := fmt.Sprintf("samples.%d", sampleIndex)
+		sampleFields := map[string]string{
+			"id": strconv.Itoa(int(sample.ID)), "fish_species": sample.FishSpecies, "fish_species_code": sample.FishCode,
+			"fish_age": sample.FishAge, "examined_count": sample.ExaminedCount, "sample_weight_or_size": sample.Weight,
+			"note": sample.Note, "sanitary_status": sample.Sanitary,
 		}
-		if sampleIndex == 0 {
-			for key, value := range fields {
+		for key, value := range sampleFields {
+			setDocumentValue(values, samplePrefix, key, value)
+			if sampleIndex == 0 {
 				setDocumentValue(values, "sample", key, value)
+				setDocumentValue(values, "samples", key, value)
 			}
 		}
-		measurements, err := s.store.ListDocumentMeasurements(ctx, row.ID)
-		if err != nil {
-			return nil, err
-		}
-		for measurementIndex, row := range measurements {
-			value := row.RawDisplayValue
-			if value == "" {
-				value = row.NumericValue
+		parasites := make([]string, 0, len(sample.Findings))
+		for findingIndex, finding := range sample.Findings {
+			if finding.Name != "" {
+				parasites = append(parasites, finding.Name)
 			}
-			if value == "" {
-				value = row.TextValue
+			findingFields := map[string]string{
+				"id": strconv.Itoa(int(finding.ID)), "code": finding.Code, "parasite": finding.Name,
+				"localization_id": finding.LocalizationID, "localization": finding.Localization, "infected_count": finding.InfectedCount,
+				"extensity_percent": finding.ExtensityPercent, "intensity_mean": finding.IntensityMean,
+				"amplitude_min": finding.AmplitudeMin, "amplitude_max": finding.AmplitudeMax,
+				"abundance_index": finding.AbundanceIndex, "average_number": finding.AverageNumber,
 			}
-			if value == "" {
-				value = row.BooleanValue
-			}
-			measurement := map[string]string{"id": strconv.Itoa(int(row.ID)), "indicator_code": row.Code, "indicator": row.Name, "value_qualifier": row.Qualifier, "numeric_value": row.NumericValue, "text_value": row.TextValue, "boolean_value": row.BooleanValue, "raw_display_value": row.RawDisplayValue, "value": value}
-			measurementPrefix := fmt.Sprintf("measurements.%d", measurementIndex)
-			for key, item := range measurement {
-				setDocumentValue(values, measurementPrefix, key, item)
-			}
-			if measurementIndex == 0 {
-				for key, item := range measurement {
-					setDocumentValue(values, "measurement", key, item)
+			findingPrefix := fmt.Sprintf("%s.findings.%d", samplePrefix, findingIndex)
+			for key, value := range findingFields {
+				setDocumentValue(values, findingPrefix, key, value)
+				if sampleIndex == 0 {
+					setDocumentValue(values, fmt.Sprintf("sample.findings.%d", findingIndex), key, value)
 				}
 			}
-			if row.Code != "" {
-				setDocumentValue(values, "measurement", row.Code, value)
-				setDocumentValue(values, "measurements.0", row.Code, value)
+			if findingIndex == 0 {
+				for key, value := range map[string]string{
+					"parasite": finding.Name, "prevalence": finding.ExtensityPercent,
+					"intensity": finding.IntensityMean, "abundance": finding.AbundanceIndex,
+				} {
+					setDocumentValue(values, samplePrefix+".finding", key, value)
+					if sampleIndex == 0 {
+						setDocumentValue(values, "sample.finding", key, value)
+						setDocumentValue(values, "samples.finding", key, value)
+					}
+				}
+			}
+		}
+		parasitology := strings.Join(parasites, ", ")
+		setDocumentValue(values, samplePrefix, "parasitology", parasitology)
+		if sampleIndex == 0 {
+			setDocumentValue(values, "sample", "parasitology", parasitology)
+			setDocumentValue(values, "samples", "parasitology", parasitology)
+			setDocumentValue(values, "samples", "parasitology_summary", parasitology)
+		}
+		for measurementIndex, measurement := range sample.Measurements {
+			value := measurement.RawDisplayValue
+			if value == "" {
+				value = measurement.NumericValue
+			}
+			if value == "" {
+				value = measurement.TextValue
+			}
+			if value == "" {
+				value = measurement.BooleanValue
+			}
+			measurementFields := map[string]string{
+				"id": strconv.Itoa(int(measurement.ID)), "indicator_code": measurement.Code, "indicator": measurement.Name,
+				"value_qualifier": measurement.Qualifier, "numeric_value": measurement.NumericValue,
+				"text_value": measurement.TextValue, "boolean_value": measurement.BooleanValue,
+				"raw_display_value": measurement.RawDisplayValue, "value": value,
+			}
+			measurementPrefix := fmt.Sprintf("%s.measurements.%d", samplePrefix, measurementIndex)
+			for key, item := range measurementFields {
+				setDocumentValue(values, measurementPrefix, key, item)
+				if sampleIndex == 0 {
+					setDocumentValue(values, fmt.Sprintf("measurements.%d", measurementIndex), key, item)
+					if measurementIndex == 0 {
+						setDocumentValue(values, "measurement", key, item)
+					}
+				}
+			}
+			if measurement.Code != "" {
+				setDocumentValue(values, samplePrefix+".measurements", measurement.Code, value)
+				if sampleIndex == 0 {
+					setDocumentValue(values, "sample.measurements", measurement.Code, value)
+					setDocumentValue(values, "measurement", measurement.Code, value)
+				}
 			}
 		}
 	}
-	return values, nil
+	return values
 }
 
 func renderDocx(content []byte, values map[string]string) ([]byte, error) {

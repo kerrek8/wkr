@@ -42,11 +42,20 @@ JOIN fish_species f ON f.id=fs.fish_species_id
 LEFT JOIN sanitary_statuses ss ON ss.id=fs.sanitary_status_id
 WHERE fs.research_card_id=$1 ORDER BY fs.id;
 
--- name: ListDocumentMeasurements :many
-SELECT im.id AS id,COALESCE(i.code,'') AS code,COALESCE(i.name,'') AS name,im.value_qualifier AS qualifier,COALESCE(im.numeric_value::text,'')::varchar AS numeric_value,COALESCE(im.text_value,'') AS text_value,COALESCE(im.boolean_value::text,'')::varchar AS boolean_value,COALESCE(im.raw_display_value,'') AS raw_display_value
-FROM indicator_measurements im
+-- name: ListDocumentMeasurementsForCard :many
+SELECT fs.id AS fish_sample_id,im.id AS id,COALESCE(i.code,'') AS code,COALESCE(i.name,'') AS name,im.value_qualifier AS qualifier,COALESCE(im.numeric_value::text,'')::varchar AS numeric_value,COALESCE(im.text_value,'') AS text_value,COALESCE(im.boolean_value::text,'')::varchar AS boolean_value,COALESCE(im.raw_display_value,'') AS raw_display_value
+FROM fish_samples fs
+JOIN indicator_measurements im ON im.fish_sample_id=fs.id
 JOIN indicator_definitions i ON i.id=im.indicator_id
-WHERE im.fish_sample_id=$1 ORDER BY im.id;
+WHERE fs.research_card_id=$1 ORDER BY fs.id,im.id;
+
+-- name: ListDocumentFindingsForCard :many
+SELECT fs.id AS fish_sample_id,pf.id AS id,COALESCE(p.code,'') AS code,COALESCE(p.name,'') AS name,COALESCE(ol.id::text,'')::varchar AS localization_id,COALESCE(ol.name,'') AS localization,COALESCE(pf.infected_count::text,'')::varchar AS infected_count,COALESCE(pf.extensity_percent::text,'')::varchar AS extensity_percent,COALESCE(pf.intensity_mean::text,'')::varchar AS intensity_mean,COALESCE(pf.amplitude_min::text,'')::varchar AS amplitude_min,COALESCE(pf.amplitude_max::text,'')::varchar AS amplitude_max,COALESCE(pf.abundance_index::text,'')::varchar AS abundance_index,COALESCE(pf.average_number::text,'')::varchar AS average_number
+FROM fish_samples fs
+JOIN parasitology_findings pf ON pf.fish_sample_id=fs.id
+JOIN parasites p ON p.id=pf.parasite_id
+LEFT JOIN organ_localizations ol ON ol.id=pf.localization_id
+WHERE fs.research_card_id=$1 ORDER BY fs.id,pf.id;
 
 -- name: CreateImportBatch :one
 INSERT INTO import_batches (started_by,mode,status) VALUES ($1,$2,'running') RETURNING id;

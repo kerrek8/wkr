@@ -526,14 +526,75 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 	return items, nil
 }
 
-const listDocumentMeasurements = `-- name: ListDocumentMeasurements :many
-SELECT im.id AS id,COALESCE(i.code,'') AS code,COALESCE(i.name,'') AS name,im.value_qualifier AS qualifier,COALESCE(im.numeric_value::text,'')::varchar AS numeric_value,COALESCE(im.text_value,'') AS text_value,COALESCE(im.boolean_value::text,'')::varchar AS boolean_value,COALESCE(im.raw_display_value,'') AS raw_display_value
-FROM indicator_measurements im
-JOIN indicator_definitions i ON i.id=im.indicator_id
-WHERE im.fish_sample_id=$1 ORDER BY im.id
+const listDocumentFindingsForCard = `-- name: ListDocumentFindingsForCard :many
+SELECT fs.id AS fish_sample_id,pf.id AS id,COALESCE(p.code,'') AS code,COALESCE(p.name,'') AS name,COALESCE(ol.id::text,'')::varchar AS localization_id,COALESCE(ol.name,'') AS localization,COALESCE(pf.infected_count::text,'')::varchar AS infected_count,COALESCE(pf.extensity_percent::text,'')::varchar AS extensity_percent,COALESCE(pf.intensity_mean::text,'')::varchar AS intensity_mean,COALESCE(pf.amplitude_min::text,'')::varchar AS amplitude_min,COALESCE(pf.amplitude_max::text,'')::varchar AS amplitude_max,COALESCE(pf.abundance_index::text,'')::varchar AS abundance_index,COALESCE(pf.average_number::text,'')::varchar AS average_number
+FROM fish_samples fs
+JOIN parasitology_findings pf ON pf.fish_sample_id=fs.id
+JOIN parasites p ON p.id=pf.parasite_id
+LEFT JOIN organ_localizations ol ON ol.id=pf.localization_id
+WHERE fs.research_card_id=$1 ORDER BY fs.id,pf.id
 `
 
-type ListDocumentMeasurementsRow struct {
+type ListDocumentFindingsForCardRow struct {
+	FishSampleID     int32  `json:"fish_sample_id"`
+	ID               int32  `json:"id"`
+	Code             string `json:"code"`
+	Name             string `json:"name"`
+	LocalizationID   string `json:"localization_id"`
+	Localization     string `json:"localization"`
+	InfectedCount    string `json:"infected_count"`
+	ExtensityPercent string `json:"extensity_percent"`
+	IntensityMean    string `json:"intensity_mean"`
+	AmplitudeMin     string `json:"amplitude_min"`
+	AmplitudeMax     string `json:"amplitude_max"`
+	AbundanceIndex   string `json:"abundance_index"`
+	AverageNumber    string `json:"average_number"`
+}
+
+func (q *Queries) ListDocumentFindingsForCard(ctx context.Context, researchCardID int32) ([]ListDocumentFindingsForCardRow, error) {
+	rows, err := q.db.Query(ctx, listDocumentFindingsForCard, researchCardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDocumentFindingsForCardRow
+	for rows.Next() {
+		var i ListDocumentFindingsForCardRow
+		if err := rows.Scan(
+			&i.FishSampleID,
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.LocalizationID,
+			&i.Localization,
+			&i.InfectedCount,
+			&i.ExtensityPercent,
+			&i.IntensityMean,
+			&i.AmplitudeMin,
+			&i.AmplitudeMax,
+			&i.AbundanceIndex,
+			&i.AverageNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDocumentMeasurementsForCard = `-- name: ListDocumentMeasurementsForCard :many
+SELECT fs.id AS fish_sample_id,im.id AS id,COALESCE(i.code,'') AS code,COALESCE(i.name,'') AS name,im.value_qualifier AS qualifier,COALESCE(im.numeric_value::text,'')::varchar AS numeric_value,COALESCE(im.text_value,'') AS text_value,COALESCE(im.boolean_value::text,'')::varchar AS boolean_value,COALESCE(im.raw_display_value,'') AS raw_display_value
+FROM fish_samples fs
+JOIN indicator_measurements im ON im.fish_sample_id=fs.id
+JOIN indicator_definitions i ON i.id=im.indicator_id
+WHERE fs.research_card_id=$1 ORDER BY fs.id,im.id
+`
+
+type ListDocumentMeasurementsForCardRow struct {
+	FishSampleID    int32  `json:"fish_sample_id"`
 	ID              int32  `json:"id"`
 	Code            string `json:"code"`
 	Name            string `json:"name"`
@@ -544,16 +605,17 @@ type ListDocumentMeasurementsRow struct {
 	RawDisplayValue string `json:"raw_display_value"`
 }
 
-func (q *Queries) ListDocumentMeasurements(ctx context.Context, fishSampleID int32) ([]ListDocumentMeasurementsRow, error) {
-	rows, err := q.db.Query(ctx, listDocumentMeasurements, fishSampleID)
+func (q *Queries) ListDocumentMeasurementsForCard(ctx context.Context, researchCardID int32) ([]ListDocumentMeasurementsForCardRow, error) {
+	rows, err := q.db.Query(ctx, listDocumentMeasurementsForCard, researchCardID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListDocumentMeasurementsRow
+	var items []ListDocumentMeasurementsForCardRow
 	for rows.Next() {
-		var i ListDocumentMeasurementsRow
+		var i ListDocumentMeasurementsForCardRow
 		if err := rows.Scan(
+			&i.FishSampleID,
 			&i.ID,
 			&i.Code,
 			&i.Name,
