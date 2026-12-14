@@ -29,6 +29,14 @@ import (
 )
 
 const docxContentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+const (
+	templateTypeProtocol  = "protocol"
+	templateTypeAppendixA = "appendix_a"
+)
+
+func isSupportedDocumentTemplateType(templateType string) bool {
+	return templateType == templateTypeProtocol || templateType == templateTypeAppendixA
+}
 
 const (
 	maxImportFiles          = 10
@@ -75,9 +83,13 @@ func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_type", "Шаблон должен быть DOCX")
 		return
 	}
-	templateType := r.FormValue("template_type")
-	if strings.TrimSpace(templateType) == "" {
-		templateType = "protocol"
+	templateType := strings.TrimSpace(r.FormValue("template_type"))
+	if templateType == "" {
+		templateType = templateTypeProtocol
+	}
+	if !isSupportedDocumentTemplateType(templateType) {
+		writeError(w, 400, "unsupported_template_type", "Поддерживаются только шаблоны «Протокол» и «Приложение А»")
+		return
 	}
 	sum := sha256.Sum256(content)
 	hash := hex.EncodeToString(sum[:])
@@ -128,6 +140,9 @@ func (s *server) listTemplates(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
+		if !isSupportedDocumentTemplateType(row.TemplateType) {
+			continue
+		}
 		items = append(items, map[string]any{"id": row.ID, "template_type": row.TemplateType, "version_number": row.VersionNumber, "file_name": row.FileName, "sha256_hash": row.Sha256Hash, "is_active": row.IsActive, "created_at": row.CreatedAt})
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
@@ -139,14 +154,18 @@ func (s *server) generateDocument(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_id", "Некорректный идентификатор")
 		return
 	}
+	templateType := strings.TrimSpace(r.URL.Query().Get("template_type"))
+	if templateType == "" {
+		templateType = templateTypeProtocol
+	}
+	if !isSupportedDocumentTemplateType(templateType) {
+		writeError(w, 400, "unsupported_template_type", "Поддерживаются только шаблоны «Протокол» и «Приложение А»")
+		return
+	}
 	user := userFromContext(r)
 	if !s.cardVisible(r.Context(), cardID, user) {
 		writeError(w, 404, "not_found", "Карточка не найдена")
 		return
-	}
-	templateType := r.URL.Query().Get("template_type")
-	if templateType == "" {
-		templateType = "protocol"
 	}
 	template, err := s.store.GetActiveTemplate(r.Context(), templateType)
 	if err != nil {
