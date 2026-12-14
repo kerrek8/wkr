@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func TestReadAIRetrievalInputBounds(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest("POST", "/", strings.NewReader(test.body))
+			request := httptest.NewRequestWithContext(context.Background(), "POST", "/", strings.NewReader(test.body))
 			input, ok := readAIRetrievalInput(recorder, request)
 			if ok != test.wantOK {
 				t.Fatalf("valid=%v, want %v; status=%d", ok, test.wantOK, recorder.Code)
