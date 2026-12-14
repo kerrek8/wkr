@@ -434,7 +434,7 @@ func TestMultiCardDocumentCombinesSamplesAndReportsMissingPrintFields(t *testing
 	}
 	printFields := map[string]string{
 		"card.year": "2025", "card.quarter": "1", "organization.name": "Lab", "organization.city": "City",
-		"region.name": "Region", "sample.zone": "Zone",
+		"region.name": "Region", "sample.zone": "—", "sample.subzone": "—",
 	}
 	values, rows, rowCardIDs := multiCardDocumentData(projections, []int{11, 22}, printFields)
 	if len(rows["samples"]) != 2 || rows["samples"][0]["card.title"] != "Card one" || rows["samples"][1]["card.title"] != "Card two" {
@@ -445,9 +445,9 @@ func TestMultiCardDocumentCombinesSamplesAndReportsMissingPrintFields(t *testing
 	}
 	fields := map[string]struct{}{
 		"card.year": {}, "card.quarter": {}, "organization.name": {}, "organization.city": {}, "region.name": {},
-		"sample.fish_species": {}, "sample.zone": {},
+		"sample.fish_species": {}, "sample.zone": {}, "sample.subzone": {},
 	}
-	missing := missingAppendixAPrintFields(fields, values, rows["samples"], rowCardIDs, []int{11, 22})
+	missing := missingAppendixAPrintFields(fields, values, rows["samples"], rowCardIDs, []int{11, 22}, printFields)
 	if len(missing) != 1 || missing[0].Field != "sample.fish_species" || missing[0].CardID != 22 {
 		t.Fatalf("missing fields = %#v", missing)
 	}

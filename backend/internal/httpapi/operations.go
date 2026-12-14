@@ -310,7 +310,7 @@ func (s *server) generateMultiCardDocument(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	values, rows, rowCardIDs := multiCardDocumentData(projections, input.CardIDs, printFields)
-	missing := missingAppendixAPrintFields(templateFields, values, rows["samples"], rowCardIDs, input.CardIDs)
+	missing := missingAppendixAPrintFields(templateFields, values, rows["samples"], rowCardIDs, input.CardIDs, printFields)
 	if len(missing) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"code": "missing_print_fields", "message": "Заполните отсутствующие поля печатной формы", "missing_fields": missing,
@@ -382,7 +382,7 @@ func multiCardDocumentData(projections []documentProjection, cardIDs []int, prin
 	return values, rows, rowCardIDs
 }
 
-func missingAppendixAPrintFields(templateFields map[string]struct{}, values map[string]string, rows []map[string]string, rowCardIDs, cardIDs []int) []missingDocumentPrintField {
+func missingAppendixAPrintFields(templateFields map[string]struct{}, values map[string]string, rows []map[string]string, rowCardIDs, cardIDs []int, printFields map[string]string) []missingDocumentPrintField {
 	var missing []missingDocumentPrintField
 	seen := make(map[string]struct{})
 	add := func(field string, cardID int) {
@@ -405,7 +405,11 @@ func missingAppendixAPrintFields(templateFields map[string]struct{}, values map[
 				continue
 			}
 			for index, row := range rows {
-				if isMissingDocumentPrintField(row[field]) {
+				missingValue := isMissingDocumentPrintField(row[field])
+				if (field == "sample.zone" || field == "sample.subzone") && printFields[field] == "—" {
+					missingValue = false
+				}
+				if missingValue {
 					add(field, rowCardIDs[index])
 				}
 			}
