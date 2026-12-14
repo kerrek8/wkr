@@ -45,7 +45,7 @@ var referenceSQLTables = map[string]string{
 	"organ_localizations": "organ_localizations", "sanitary_statuses": "sanitary_statuses",
 }
 
-func (s *server) adminReferences(w http.ResponseWriter, r *http.Request) {
+func (s *server) adminReferences(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{"tables": referenceTables})
 }
 func (s *server) listAdminReferences(w http.ResponseWriter, r *http.Request) {

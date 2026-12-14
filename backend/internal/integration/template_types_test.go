@@ -53,15 +53,15 @@ func TestTemplateAPIRestrictsTypesToProtocolAndAppendixA(t *testing.T) {
 		header := make(textproto.MIMEHeader)
 		header.Set("Content-Disposition", `form-data; name="file"; filename="template.docx"`)
 		header.Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-		file, err := writer.CreatePart(header)
-		if err != nil {
-			t.Fatal(err)
+		file, createErr := writer.CreatePart(header)
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
-		if _, err := file.Write(payload); err != nil {
-			t.Fatal(err)
+		if _, writeErr := file.Write(payload); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := writer.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := writer.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/templates", &form)
 		if err != nil {

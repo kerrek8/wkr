@@ -157,15 +157,15 @@ func TestImportModesShareValidationReport(t *testing.T) {
 		if err := writer.WriteField("mode", mode); err != nil {
 			t.Fatal(err)
 		}
-		file, err := writer.CreateFormFile("files", "invalid.docx")
-		if err != nil {
-			t.Fatal(err)
+		file, createErr := writer.CreateFormFile("files", "invalid.docx")
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
-		if _, err := file.Write(doc.Bytes()); err != nil {
-			t.Fatal(err)
+		if _, writeErr := file.Write(doc.Bytes()); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := writer.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := writer.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
 		if err != nil {
@@ -197,7 +197,8 @@ func TestImportModesShareValidationReport(t *testing.T) {
 			t.Fatalf("%s file report: %s", mode, body)
 		}
 		result, ok := files[0]["result"].(map[string]any)
-		if !ok || result["validated"] != false || result["cards"] == nil || result["issues"] == nil || result["candidates"] == nil {
+		validated, validatedOK := result["validated"].(bool)
+		if !ok || !validatedOK || validated || result["cards"] == nil || result["issues"] == nil || result["candidates"] == nil {
 			t.Fatalf("%s structured result: %s", mode, mustJSON(files[0]))
 		}
 		errors := aiObjects(t, files[0], "errors")
@@ -251,15 +252,15 @@ func TestDirectImportCreatesUnknownReferences(t *testing.T) {
 		if err := writer.WriteField("mode", mode); err != nil {
 			t.Fatal(err)
 		}
-		file, err := writer.CreateFormFile("files", name)
-		if err != nil {
-			t.Fatal(err)
+		file, createErr := writer.CreateFormFile("files", name)
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
-		if _, err = file.Write(content); err != nil {
-			t.Fatal(err)
+		if _, writeErr := file.Write(content); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := writer.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := writer.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
 		if err != nil {
@@ -770,15 +771,15 @@ func TestDirectImportDeduplicatesAcrossBatchesButAllowsValidation(t *testing.T) 
 		if err := writer.WriteField("mode", mode); err != nil {
 			t.Fatal(err)
 		}
-		file, err := writer.CreateFormFile("files", "same.docx")
-		if err != nil {
-			t.Fatal(err)
+		file, createErr := writer.CreateFormFile("files", "same.docx")
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
-		if _, err := file.Write(doc); err != nil {
-			t.Fatal(err)
+		if _, writeErr := file.Write(doc); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := writer.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := writer.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
 		if err != nil {
@@ -850,24 +851,25 @@ func TestConcurrentDirectImportsCreateOnlyOneCard(t *testing.T) {
 	doc := integrationDOCX(t)
 	requests := make([]*http.Request, 2)
 	for index := range requests {
+		var requestErr error
 		var batch bytes.Buffer
 		writer := multipart.NewWriter(&batch)
 		if err := writer.WriteField("mode", "direct_write"); err != nil {
 			t.Fatal(err)
 		}
-		file, err := writer.CreateFormFile("files", fmt.Sprintf("same-%d.docx", index))
-		if err != nil {
-			t.Fatal(err)
+		file, createErr := writer.CreateFormFile("files", fmt.Sprintf("same-%d.docx", index))
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
-		if _, err := file.Write(doc); err != nil {
-			t.Fatal(err)
+		if _, writeErr := file.Write(doc); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		if err := writer.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := writer.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
-		requests[index], err = http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
-		if err != nil {
-			t.Fatal(err)
+		requests[index], requestErr = http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/v1/imports", &batch)
+		if requestErr != nil {
+			t.Fatal(requestErr)
 		}
 		requests[index].Header.Set("Content-Type", writer.FormDataContentType())
 	}
@@ -966,8 +968,8 @@ func TestImportSkipsDuplicateContentWithinBatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() {
-			if err := response.Body.Close(); err != nil {
-				t.Errorf("close import response: %v", err)
+			if closeErr := response.Body.Close(); closeErr != nil {
+				t.Errorf("close import response: %v", closeErr)
 			}
 		}()
 		body, err := io.ReadAll(response.Body)

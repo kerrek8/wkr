@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -161,7 +162,7 @@ func TestRenderDocxEnforcesOutputAndExpandedSizeLimits(t *testing.T) {
 	for _, limits := range limits {
 		t.Run(limits.name, func(t *testing.T) {
 			_, err := renderDocxWithLimits(input, map[string]string{"card.title": "Report"}, nil, limits.archiveSize, limits.partSize, limits.inputSize)
-			if err != errDocumentTooLarge {
+			if !errors.Is(err, errDocumentTooLarge) {
 				t.Fatalf("renderDocxWithLimits() error = %v, want %v", err, errDocumentTooLarge)
 			}
 		})

@@ -11,7 +11,7 @@ var (
 	protocolStamp = regexp.MustCompile(`(?i)протокол\s+от\s+(\d{1,2}\.\d{1,2}\.\d{4})`)
 	protocolDays  = regexp.MustCompile(`(?i)^(\d{1,2}(?:\s*,\s*\d{1,2})*)\s+([а-я]+)(?:\s+(\d{4}))?\s*(?:г\.)?\.?$`)
 	protocolRatio = regexp.MustCompile(`^(\d+)\s+из\s+(\d+)$`)
-	reportQuarter = regexp.MustCompile(`(?i)\b([1-4])\s*(?:квартал(?:а)?|кв\.?)`)
+	reportQuarter = regexp.MustCompile(`(?i)\b([1-4])\s*(?:квартала?|кв\.?)`)
 	reportYear    = regexp.MustCompile(`\b(?:19|20)\d\d\b`)
 )
 
@@ -85,7 +85,6 @@ func protocolDetails(card *importCard, text string) {
 		case strings.HasPrefix(lower, "заключение."):
 			section = "conclusion"
 		case strings.HasPrefix(lower, "литература"), strings.HasPrefix(lower, "список литературы"):
-			section = ""
 			return
 		}
 		switch section {

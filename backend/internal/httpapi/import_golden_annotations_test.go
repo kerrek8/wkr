@@ -186,8 +186,9 @@ func TestImportGoldenCoordinates(t *testing.T) {
 	}
 }
 func goldenSampleAt(plan importPlan, coordinate [3]int) (importSample, bool) {
-	for _, card := range plan.Cards {
-		for _, sample := range card.Samples {
+	for cardIndex := range plan.Cards {
+		for sampleIndex := range plan.Cards[cardIndex].Samples {
+			sample := plan.Cards[cardIndex].Samples[sampleIndex]
 			if sample.Source.Table == coordinate[0] && sample.Source.Row == coordinate[1] {
 				return sample, true
 			}

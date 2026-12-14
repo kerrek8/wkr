@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -141,8 +142,8 @@ func (s *server) retrieveAIContext(r *http.Request, input aiRetrievalInput, user
 		return nil, flags, err
 	}
 	model := s.embeddingModelName()
-	if err = validateEmbeddingResult(embedding, model); err != nil {
-		return nil, flags, err
+	if validationErr := validateEmbeddingResult(embedding, model); validationErr != nil {
+		return nil, flags, validationErr
 	}
 	queryVector, err := vectorLiteral(embedding["embedding"])
 	if err != nil {
@@ -160,7 +161,7 @@ func (s *server) retrieveAIContext(r *http.Request, input aiRetrievalInput, user
 	checked := make(map[int32]bool)
 	totalBytes := 0
 	ctx := r.Context()
-	err = s.readIndexSnapshot(ctx, func(q *store.Queries) error {
+	err = s.readIndexSnapshot(ctx, func(ctx context.Context, q *store.Queries) error {
 		for {
 			rows, queryErr := q.RetrieveVisibleEmbeddings(ctx, params)
 			if queryErr != nil {
@@ -270,9 +271,9 @@ func (s *server) aiConclusionDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var index cardIndex
-	err = s.readIndexSnapshot(r.Context(), func(q *store.Queries) error {
+	err = s.readIndexSnapshot(r.Context(), func(snapshotCtx context.Context, q *store.Queries) error {
 		var loadErr error
-		index, loadErr = s.loadCardIndex(r.Context(), q, input.ResearchCardID, user)
+		index, loadErr = s.loadCardIndex(snapshotCtx, q, input.ResearchCardID, user)
 		if indexContentError(loadErr) {
 			return nil
 		}

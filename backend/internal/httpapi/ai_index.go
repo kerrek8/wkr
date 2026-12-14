@@ -66,16 +66,16 @@ func (s *server) loadCardIndex(ctx context.Context, q *store.Queries, id int32, 
 		return index, err
 	}
 	var card indexCard
-	if err = json.Unmarshal(index.card, &card); err != nil {
-		return index, err
+	if unmarshalErr := json.Unmarshal(index.card, &card); unmarshalErr != nil {
+		return index, unmarshalErr
 	}
 	if len(card.Samples) > 0 {
 		labels, labelErr := q.GetCardIndexLabels(ctx, id)
 		if labelErr != nil {
 			return index, labelErr
 		}
-		if err = json.Unmarshal(labels, &card.labels); err != nil {
-			return index, err
+		if unmarshalErr := json.Unmarshal(labels, &card.labels); unmarshalErr != nil {
+			return index, unmarshalErr
 		}
 	}
 	text, err := cardIndexText(&card)
@@ -86,9 +86,9 @@ func (s *server) loadCardIndex(ctx context.Context, q *store.Queries, id int32, 
 	return index, err
 }
 
-func (s *server) readIndexSnapshot(ctx context.Context, read func(*store.Queries) error) error {
+func (s *server) readIndexSnapshot(ctx context.Context, read func(context.Context, *store.Queries) error) error {
 	return pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		return read(s.store.WithTx(tx))
+		return read(ctx, s.store.WithTx(tx))
 	})
 }
 
@@ -110,9 +110,9 @@ func (s *server) indexResearchCard(w http.ResponseWriter, r *http.Request) {
 	}
 	id := int32Value(cardID)
 	var index cardIndex
-	err = s.readIndexSnapshot(r.Context(), func(q *store.Queries) error {
+	err = s.readIndexSnapshot(r.Context(), func(ctx context.Context, q *store.Queries) error {
 		var loadErr error
-		index, loadErr = s.loadCardIndex(r.Context(), q, id, user)
+		index, loadErr = s.loadCardIndex(ctx, q, id, user)
 		return loadErr
 	})
 	var vectors []string

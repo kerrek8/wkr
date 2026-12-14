@@ -91,15 +91,15 @@ func uploadGoldenImport(t *testing.T, client *apiClient, serverURL, name string,
 	if err := writer.WriteField("mode", mode); err != nil {
 		t.Fatal(err)
 	}
-	file, err := writer.CreateFormFile("files", name)
-	if err != nil {
-		t.Fatal(err)
+	file, createErr := writer.CreateFormFile("files", name)
+	if createErr != nil {
+		t.Fatal(createErr)
 	}
-	if _, err := file.Write(content); err != nil {
-		t.Fatal(err)
+	if _, writeErr := file.Write(content); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := writer.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost, serverURL+"/api/v1/imports", &requestBody)
 	if err != nil {
@@ -111,8 +111,8 @@ func uploadGoldenImport(t *testing.T, client *apiClient, serverURL, name string,
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := response.Body.Close(); err != nil {
-			t.Errorf("close import response: %v", err)
+		if closeErr := response.Body.Close(); closeErr != nil {
+			t.Errorf("close import response: %v", closeErr)
 		}
 	}()
 	responseBody, err := io.ReadAll(response.Body)
@@ -163,34 +163,34 @@ func assertGoldenReport(t *testing.T, files []map[string]any, fixture struct {
 	if file["file_name"] != fixture.name || file["status"] != wantStatus {
 		t.Fatalf("file report name/status = %v/%v, want %s/%s", file["file_name"], file["status"], fixture.name, wantStatus)
 	}
-	result, ok := file["result"].(map[string]any)
-	if !ok {
+	result, resultOK := file["result"].(map[string]any)
+	if !resultOK {
 		t.Fatalf("file report lacks result object: %s", mustJSON(file))
 	}
-	cards, ok := result["cards"].([]any)
-	if !ok || len(cards) == 0 {
+	cards, cardsOK := result["cards"].([]any)
+	if !cardsOK || len(cards) == 0 {
 		t.Fatalf("report lacks parsed cards: %s", mustJSON(result))
 	}
 	sampleCount, findingCount, measurementCount := 0, 0, 0
 	for _, rawCard := range cards {
-		card, ok := rawCard.(map[string]any)
-		if !ok {
+		card, cardOK := rawCard.(map[string]any)
+		if !cardOK {
 			t.Fatalf("invalid card report: %s", mustJSON(rawCard))
 		}
-		samples, ok := card["samples"].([]any)
-		if !ok {
+		samples, samplesOK := card["samples"].([]any)
+		if !samplesOK {
 			t.Fatalf("card report lacks samples: %s", mustJSON(card))
 		}
 		sampleCount += len(samples)
 		for _, rawSample := range samples {
-			sample, ok := rawSample.(map[string]any)
-			if !ok {
+			sample, sampleOK := rawSample.(map[string]any)
+			if !sampleOK {
 				t.Fatalf("invalid sample report: %s", mustJSON(rawSample))
 			}
-			if findings, ok := sample["findings"].([]any); ok {
+			if findings, findingsOK := sample["findings"].([]any); findingsOK {
 				findingCount += len(findings)
 			}
-			if measurements, ok := sample["measurements"].([]any); ok {
+			if measurements, measurementsOK := sample["measurements"].([]any); measurementsOK {
 				measurementCount += len(measurements)
 			}
 		}
@@ -198,8 +198,18 @@ func assertGoldenReport(t *testing.T, files []map[string]any, fixture struct {
 	if sampleCount != fixture.samples || findingCount != fixture.findings || measurementCount != fixture.measurements {
 		t.Fatalf("reported counts: samples=%d findings=%d measurements=%d; want %d/%d/%d", sampleCount, findingCount, measurementCount, fixture.samples, fixture.findings, fixture.measurements)
 	}
-	firstCard := cards[0].(map[string]any)
-	firstSample := firstCard["samples"].([]any)[0].(map[string]any)
+	firstCard, firstCardOK := cards[0].(map[string]any)
+	if !firstCardOK {
+		t.Fatalf("invalid first card report: %s", mustJSON(cards[0]))
+	}
+	firstSamples, firstSamplesOK := firstCard["samples"].([]any)
+	if !firstSamplesOK || len(firstSamples) == 0 {
+		t.Fatalf("first card report lacks samples: %s", mustJSON(firstCard))
+	}
+	firstSample, firstSampleOK := firstSamples[0].(map[string]any)
+	if !firstSampleOK {
+		t.Fatalf("invalid first sample report: %s", mustJSON(firstSamples[0]))
+	}
 	if fish, _ := firstSample["fish_species"].(string); !strings.EqualFold(strings.TrimSpace(fish), strings.TrimSpace(fixture.firstFish)) {
 		t.Errorf("reported first fish = %q, want %q", fish, fixture.firstFish)
 	}
@@ -316,7 +326,10 @@ func assertGoldenAppendixReferences(t *testing.T, h *integrationHarness, fileID 
 		}
 	}
 	for _, value := range cards {
-		card := value.(map[string]any)
+		card, ok := value.(map[string]any)
+		if !ok {
+			t.Fatalf("invalid appendix card: %s", mustJSON(value))
+		}
 		cardID, ok := card["card_id"].(float64)
 		if !ok || cardID <= 0 {
 			t.Fatalf("appendix card lacks persisted id: %s", mustJSON(card))
@@ -392,8 +405,8 @@ WHERE file_card.import_file_id = $1`, fileID).Scan(&species, &waterBodies, &basi
 			t.Errorf("invalid created-reference report: %s", mustJSON(value))
 			continue
 		}
-		if reference["is_active"] != true {
-			t.Errorf("created reference is inactive: %s", mustJSON(reference))
+		if active, ok := reference["is_active"].(bool); !ok || !active {
+			t.Errorf("created reference is inactive or lacks active status: %s", mustJSON(reference))
 		}
 		if reference["table"] == "indicator_definitions" {
 			id, idOK := reference["id"].(float64)
@@ -481,8 +494,8 @@ func TestDirectImportRollsBackFailedFileAndContinuesPackage(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() {
-			if err := response.Body.Close(); err != nil {
-				t.Errorf("close import response: %v", err)
+			if closeErr := response.Body.Close(); closeErr != nil {
+				t.Errorf("close import response: %v", closeErr)
 			}
 		}()
 		result, err := io.ReadAll(response.Body)

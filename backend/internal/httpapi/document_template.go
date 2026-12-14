@@ -67,19 +67,20 @@ func fieldSet(fields string) map[string]struct{} {
 
 func (projection documentProjection) templateRows() docxTemplateRows {
 	rows := make(docxTemplateRows, 2)
-	for sampleIndex, sample := range projection.Samples {
+	for sampleIndex := range projection.Samples {
+		sample := &projection.Samples[sampleIndex]
 		sampleValues := sample.templateValues(sampleIndex + 1)
 		rows["samples"] = append(rows["samples"], sampleValues)
-		for _, finding := range sample.Findings {
+		for findingIndex := range sample.Findings {
 			findingValues := sample.templateValues(sampleIndex + 1)
-			setFindingTemplateValues(findingValues, finding, sample.ExaminedCount)
+			setFindingTemplateValues(findingValues, sample.Findings[findingIndex], sample.ExaminedCount)
 			rows["findings"] = append(rows["findings"], findingValues)
 		}
 	}
 	return rows
 }
 
-func (sample documentSampleProjection) templateValues(rowNumber int) map[string]string {
+func (sample *documentSampleProjection) templateValues(rowNumber int) map[string]string {
 	values := make(map[string]string, 20+len(sample.Measurements))
 	for field := range documentTemplateFields[templateTypeProtocol] {
 		if strings.HasPrefix(field, "sample.") || strings.HasPrefix(field, "finding.") {
@@ -100,9 +101,9 @@ func (sample documentSampleProjection) templateValues(rowNumber int) map[string]
 	setDocumentValue(values, "row", "number", strconv.Itoa(rowNumber))
 
 	parasites := make([]string, 0, len(sample.Findings))
-	for _, finding := range sample.Findings {
-		if finding.Name != "" {
-			parasites = append(parasites, finding.Name)
+	for findingIndex := range sample.Findings {
+		if sample.Findings[findingIndex].Name != "" {
+			parasites = append(parasites, sample.Findings[findingIndex].Name)
 		}
 	}
 	if len(parasites) > 0 {
@@ -165,7 +166,8 @@ func validateDocumentTemplate(content []byte, templateType string) error {
 	foundDocument := false
 	var totalXMLBytes int64
 	placeholderCount := 0
-	for _, file := range archive.File {
+	for fileIndex := range archive.File {
+		file := archive.File[fileIndex]
 		if !strings.HasPrefix(file.Name, "word/") || !strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
 			continue
 		}
@@ -175,31 +177,32 @@ func validateDocumentTemplate(content []byte, templateType string) error {
 			}
 			foundDocument = true
 		}
-		if int64(file.UncompressedSize64) > maxDocumentTemplateXMLBytes || totalXMLBytes+int64(file.UncompressedSize64) > 2*maxDocumentTemplateXMLBytes {
+		if file.UncompressedSize64 > uint64(maxDocumentTemplateXMLBytes) ||
+			file.UncompressedSize64 > uint64(2*maxDocumentTemplateXMLBytes)-uint64(totalXMLBytes) {
 			return fmt.Errorf("DOCX template XML exceeds the validation limit")
 		}
-		stream, err := file.Open()
-		if err != nil {
-			return fmt.Errorf("open DOCX part %q: %w", file.Name, err)
+		stream, openErr := file.Open()
+		if openErr != nil {
+			return fmt.Errorf("open DOCX part %q: %w", file.Name, openErr)
 		}
 		data, readErr := io.ReadAll(io.LimitReader(stream, maxDocumentTemplateXMLBytes+1))
-		closeErr := stream.Close()
+		partCloseErr := stream.Close()
 		if readErr != nil {
 			return fmt.Errorf("read DOCX part %q: %w", file.Name, readErr)
 		}
-		if closeErr != nil {
-			return fmt.Errorf("close DOCX part %q: %w", file.Name, closeErr)
+		if partCloseErr != nil {
+			return fmt.Errorf("close DOCX part %q: %w", file.Name, partCloseErr)
 		}
 		if len(data) > maxDocumentTemplateXMLBytes {
 			return fmt.Errorf("DOCX template XML exceeds the validation limit")
 		}
 		totalXMLBytes += int64(len(data))
-		if err := validateXML(data); err != nil {
-			return fmt.Errorf("invalid XML in DOCX part %q: %w", file.Name, err)
+		if xmlErr := validateXML(data); xmlErr != nil {
+			return fmt.Errorf("invalid XML in DOCX part %q: %w", file.Name, xmlErr)
 		}
-		tokens, err := scanDocxTemplateTokensInXML(string(data))
-		if err != nil {
-			return fmt.Errorf("invalid placeholder in DOCX part %q: %w", file.Name, err)
+		tokens, tokenErr := scanDocxTemplateTokensInXML(string(data))
+		if tokenErr != nil {
+			return fmt.Errorf("invalid placeholder in DOCX part %q: %w", file.Name, tokenErr)
 		}
 		placeholderCount += len(tokens)
 		for _, token := range tokens {
@@ -214,8 +217,8 @@ func validateDocumentTemplate(content []byte, templateType string) error {
 			}
 		}
 		if file.Name == "word/document.xml" {
-			if err := validateDocumentRepeatRows(string(data), tokens); err != nil {
-				return err
+			if repeatErr := validateDocumentRepeatRows(string(data), tokens); repeatErr != nil {
+				return repeatErr
 			}
 		}
 	}
@@ -228,44 +231,46 @@ func validateDocumentTemplate(content []byte, templateType string) error {
 	return nil
 }
 
-func documentTemplateContract(content []byte) (map[string]struct{}, map[string]struct{}, error) {
+func documentTemplateContract(content []byte) (fields, sections map[string]struct{}, err error) {
 	archive, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid DOCX archive: %w", err)
 	}
-	fields := make(map[string]struct{})
-	sections := make(map[string]struct{})
+	fields = make(map[string]struct{})
+	sections = make(map[string]struct{})
 	var totalXMLBytes int64
 	foundDocument := false
-	for _, file := range archive.File {
+	for fileIndex := range archive.File {
+		file := archive.File[fileIndex]
 		if !strings.HasPrefix(file.Name, "word/") || !strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
 			continue
 		}
 		if file.Name == "word/document.xml" {
 			foundDocument = true
 		}
-		if int64(file.UncompressedSize64) > maxDocumentTemplateXMLBytes || totalXMLBytes+int64(file.UncompressedSize64) > 2*maxDocumentTemplateXMLBytes {
+		if file.UncompressedSize64 > uint64(maxDocumentTemplateXMLBytes) ||
+			file.UncompressedSize64 > uint64(2*maxDocumentTemplateXMLBytes)-uint64(totalXMLBytes) {
 			return nil, nil, fmt.Errorf("DOCX template XML exceeds the validation limit")
 		}
-		stream, err := file.Open()
-		if err != nil {
-			return nil, nil, fmt.Errorf("open DOCX part %q: %w", file.Name, err)
+		stream, openErr := file.Open()
+		if openErr != nil {
+			return nil, nil, fmt.Errorf("open DOCX part %q: %w", file.Name, openErr)
 		}
 		data, readErr := io.ReadAll(io.LimitReader(stream, maxDocumentTemplateXMLBytes+1))
-		closeErr := stream.Close()
+		partCloseErr := stream.Close()
 		if readErr != nil {
 			return nil, nil, fmt.Errorf("read DOCX part %q: %w", file.Name, readErr)
 		}
-		if closeErr != nil {
-			return nil, nil, fmt.Errorf("close DOCX part %q: %w", file.Name, closeErr)
+		if partCloseErr != nil {
+			return nil, nil, fmt.Errorf("close DOCX part %q: %w", file.Name, partCloseErr)
 		}
 		if len(data) > maxDocumentTemplateXMLBytes {
 			return nil, nil, fmt.Errorf("DOCX template XML exceeds the validation limit")
 		}
 		totalXMLBytes += int64(len(data))
-		tokens, err := scanDocxTemplateTokensInXML(string(data))
-		if err != nil {
-			return nil, nil, fmt.Errorf("invalid placeholder in DOCX part %q: %w", file.Name, err)
+		tokens, tokenErr := scanDocxTemplateTokensInXML(string(data))
+		if tokenErr != nil {
+			return nil, nil, fmt.Errorf("invalid placeholder in DOCX part %q: %w", file.Name, tokenErr)
 		}
 		for _, token := range tokens {
 			if token.isSection {
@@ -287,7 +292,7 @@ func validateXML(data []byte) error {
 	for {
 		token, err := decoder.Token()
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				if roots != 1 || depth != 0 {
 					return fmt.Errorf("XML must contain exactly one complete root element")
 				}
@@ -534,8 +539,8 @@ func isInsideWordText(text string, start, end int) bool {
 	if openEndOffset < 0 || open+openEndOffset >= start {
 		return false
 	}
-	close := strings.Index(text[start:], "</w:t>")
-	return close >= 0 && start+close >= end
+	closeOffset := strings.Index(text[start:], "</w:t>")
+	return closeOffset >= 0 && start+closeOffset >= end
 }
 
 func isDocumentPlaceholderKey(key string) bool {
@@ -658,22 +663,23 @@ func renderDocxWithLimits(content []byte, values map[string]string, repeatedRows
 	output := &boundedBuffer{limit: archiveLimit}
 	writer := zip.NewWriter(output)
 	var expandedBytes int64
-	for _, file := range archive.File {
+	for fileIndex := range archive.File {
+		file := archive.File[fileIndex]
 		remaining := expandedLimit - expandedBytes
 		if remaining < 0 || file.UncompressedSize64 > uint64(remaining) {
 			return nil, errDocumentTooLarge
 		}
-		stream, err := file.Open()
-		if err != nil {
-			return nil, err
+		stream, openErr := file.Open()
+		if openErr != nil {
+			return nil, openErr
 		}
 		data, readErr := io.ReadAll(io.LimitReader(stream, remaining+1))
-		closeErr := stream.Close()
+		partCloseErr := stream.Close()
 		if readErr != nil {
 			return nil, readErr
 		}
-		if closeErr != nil {
-			return nil, closeErr
+		if partCloseErr != nil {
+			return nil, partCloseErr
 		}
 		if int64(len(data)) > remaining {
 			return nil, errDocumentTooLarge
@@ -681,30 +687,34 @@ func renderDocxWithLimits(content []byte, values map[string]string, repeatedRows
 		expandedBytes += int64(len(data))
 
 		if strings.HasPrefix(file.Name, "word/") && strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
+			var rendered []byte
+			var renderErr error
 			if file.Name == "word/document.xml" {
-				data, err = renderDocxTableRowsWithLimit(data, values, repeatedRows, partLimit)
+				rendered, renderErr = renderDocxTableRowsWithLimit(data, values, repeatedRows, partLimit)
 			} else {
-				data, err = replaceDocxPlaceholdersXML(data, values, nil, partLimit)
+				rendered, renderErr = replaceDocxPlaceholdersXML(data, values, nil, partLimit)
 			}
-			if err != nil {
-				return nil, err
+			if renderErr != nil {
+				return nil, renderErr
 			}
+			data = rendered
+
 		}
 
 		header := file.FileHeader
 		header.CRC32 = 0
 		header.CompressedSize64 = 0
 		header.UncompressedSize64 = 0
-		part, err := writer.CreateHeader(&header)
-		if err != nil {
-			return nil, err
+		part, createErr := writer.CreateHeader(&header)
+		if createErr != nil {
+			return nil, createErr
 		}
-		if _, err := part.Write(data); err != nil {
-			return nil, err
+		if _, writeErr := part.Write(data); writeErr != nil {
+			return nil, writeErr
 		}
 	}
-	if err := writer.Close(); err != nil {
-		return nil, err
+	if zipCloseErr := writer.Close(); zipCloseErr != nil {
+		return nil, zipCloseErr
 	}
 	return output.Bytes(), nil
 }
@@ -723,11 +733,12 @@ func (buffer *boundedBuffer) Write(data []byte) (int, error) {
 	return buffer.buffer.Write(data)
 }
 
-func (buffer *boundedBuffer) WriteString(data string) (int, error) {
+func (buffer *boundedBuffer) WriteString(data string) error {
 	if int64(len(data)) > buffer.limit-int64(buffer.buffer.Len()) {
-		return 0, errDocumentTooLarge
+		return errDocumentTooLarge
 	}
-	return buffer.buffer.WriteString(data)
+	_, err := buffer.buffer.WriteString(data)
+	return err
 }
 
 func (buffer *boundedBuffer) Bytes() []byte {
@@ -769,9 +780,10 @@ func renderDocxTableRowsWithLimit(data []byte, values map[string]string, repeate
 				ordinary = append(ordinary, token)
 			}
 		}
-		if len(markers) == 0 && len(ordinary) == 1 && ordinary[0].key == "sample.date" {
+		switch {
+		case len(markers) == 0 && len(ordinary) == 1 && ordinary[0].key == "sample.date":
 			dateHeader = rowText
-		} else if len(markers) == 0 {
+		case len(markers) == 0:
 			if dateHeader != "" {
 				if err := writeDocxXMLFragment(dateHeader, values, nil, output); err != nil {
 					return nil, err
@@ -781,7 +793,7 @@ func renderDocxTableRowsWithLimit(data []byte, values map[string]string, repeate
 			if err := writeDocxXMLFragment(rowText, values, nil, output); err != nil {
 				return nil, err
 			}
-		} else {
+		default:
 			if len(markers) != 2 || !markers[0].open || markers[1].open || markers[0].section != markers[1].section {
 				return nil, fmt.Errorf("each repeated-row section must have one matching open/close pair in the same table row")
 			}
@@ -852,8 +864,7 @@ func writeDocxTextNodes(document string, start, end int, joinRuns bool, values, 
 		return err
 	}
 	if len(nodes) == 0 {
-		_, err := output.WriteString(document[start:end])
-		return err
+		return output.WriteString(document[start:end])
 	}
 	position := start
 	for first := 0; first < len(nodes); {
@@ -868,13 +879,13 @@ func writeDocxTextNodes(document string, start, end int, joinRuns bool, values, 
 			nodes[i].logicalEnd = combined.Len()
 		}
 		text := combined.String()
-		tokens, err := scanDocxTemplateText(text)
-		if err != nil {
-			return err
+		tokens, scanErr := scanDocxTemplateText(text)
+		if scanErr != nil {
+			return scanErr
 		}
 		for i := first; i < last; i++ {
-			if _, err := output.WriteString(document[position:nodes[i].contentStart]); err != nil {
-				return err
+			if writeErr := output.WriteString(document[position:nodes[i].contentStart]); writeErr != nil {
+				return writeErr
 			}
 			if err := writeDocxTextNodeContent(output, text, nodes[i], tokens, values, contextValues, stripSections); err != nil {
 				return err
@@ -883,8 +894,7 @@ func writeDocxTextNodes(document string, start, end int, joinRuns bool, values, 
 		}
 		first = last
 	}
-	_, err = output.WriteString(document[position:end])
-	return err
+	return output.WriteString(document[position:end])
 }
 
 func writeDocxTextNodeContent(output *boundedBuffer, text string, node docxTextNodeSpan, tokens []docxTemplateToken, values, contextValues map[string]string, stripSections bool) error {
@@ -906,8 +916,8 @@ func writeDocxTextNodeContent(output *boundedBuffer, text string, node docxTextN
 			continue
 		}
 		if start > position {
-			if _, err := output.WriteString(text[position:start]); err != nil {
-				return err
+			if writeErr := output.WriteString(text[position:start]); writeErr != nil {
+				return writeErr
 			}
 		}
 		if token.start >= node.logicalStart && token.start < node.logicalEnd {
@@ -918,8 +928,7 @@ func writeDocxTextNodeContent(output *boundedBuffer, text string, node docxTextN
 		position = end
 	}
 	if position < node.logicalEnd {
-		_, err := output.WriteString(text[position:node.logicalEnd])
-		return err
+		return output.WriteString(text[position:node.logicalEnd])
 	}
 	return nil
 }

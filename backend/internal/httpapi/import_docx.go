@@ -376,7 +376,7 @@ func parseImportMeasurement(raw, code, unit string, source importSource) importM
 	return measurement
 }
 
-var validMeasurementNumber = regexp.MustCompile(`^-?[0-9]{1,12}(?:[.,][0-9]{1,6})?$`)
+var validMeasurementNumber = regexp.MustCompile(`^-?\d{1,12}(?:[.,]\d{1,6})?$`)
 
 func validMeasurementPrecision(s string) bool {
 	return validMeasurementNumber.MatchString(strings.TrimSpace(s))
@@ -741,7 +741,7 @@ func hasImportLetters(value string) bool {
 	return false
 }
 
-var importDatePattern = regexp.MustCompile(`(?:\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})`)
+var importDatePattern = regexp.MustCompile(`(\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})`)
 
 func parseProtocolDate(value string) (time.Time, bool) {
 	for _, layout := range []string{
