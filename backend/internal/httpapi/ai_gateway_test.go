@@ -144,21 +144,28 @@ func TestAIVectorRejectsInvalidCoordinates(t *testing.T) {
 }
 
 func TestAIRAGSourcesAreDatabaseOwned(t *testing.T) {
-	allowed := []aiSource{{ID: "chunk:7", Text: "verified source", ResearchCardID: 2, Provenance: json.RawMessage(`{"attachment_id":3}`)}}
-	spoofed := map[string]any{"sources": []any{map[string]any{"id": "chunk:8", "text": "invented"}}}
+	allowed := []aiSource{
+		{ID: "chunk:7", Text: "verified card source", ResearchCardID: 2, Provenance: json.RawMessage(`{"research_card_id":2}`)},
+		{ID: "chunk:8", Text: "verified document source", ResearchCardID: 2, GeneratedDocumentID: 4, Provenance: json.RawMessage(`{"generated_document_id":4}`)},
+	}
+	spoofed := map[string]any{"sources": []any{map[string]any{"id": "chunk:10", "text": "invented"}}}
 	if constrainAISources(spoofed, allowed) == nil {
 		t.Fatal("spoofed source accepted")
 	}
-	result := map[string]any{"sources": []any{map[string]any{"id": "chunk:7", "text": "tampered", "provenance": "forged"}}}
+	result := map[string]any{"sources": []any{
+		map[string]any{"id": "chunk:7", "text": "tampered", "provenance": "forged"},
+		map[string]any{"id": "chunk:8", "generated_document_id": float64(99)},
+	}}
 	if err := constrainAISources(result, allowed); err != nil {
 		t.Fatal(err)
 	}
 	selected, ok := result["sources"].([]aiSource)
-	if !ok || len(selected) == 0 {
+	if !ok || len(selected) != 2 {
 		t.Fatal("missing selected sources")
 	}
-	if selected[0].Text != "verified source" || string(selected[0].Provenance) != `{"attachment_id":3}` {
-		t.Fatal("provider source content escaped")
+	if selected[0].Text != "verified card source" || selected[1].GeneratedDocumentID != 4 ||
+		string(selected[1].Provenance) != `{"generated_document_id":4}` {
+		t.Fatalf("provider source content escaped: %#v", selected)
 	}
 }
 
@@ -176,8 +183,6 @@ func TestAIWhitelistRejectsSQLAndInvalidFilters(t *testing.T) {
 		t.Fatalf("valid filters rejected: %v %v", filters, err)
 	}
 }
-
-
 
 func TestAINLResultRedactsQueryWithoutChangingResponse(t *testing.T) {
 	filters := map[string]string{"q": "private fallback query", "status": "approved"}
@@ -203,4 +208,3 @@ func TestAINLResultRedactsQueryWithoutChangingResponse(t *testing.T) {
 		t.Fatal("missing query fingerprint")
 	}
 }
-
