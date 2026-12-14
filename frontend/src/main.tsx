@@ -18,7 +18,7 @@ type ImportSource = { field?: string; table?: number; row?: number; column?: num
 type ImportIssue = { code: string; severity: string; message: string; source?: ImportSource; candidates?: Array<Record<string, unknown>> };
 type ImportPreviewSample = { fish_species?: string; fish_age?: string; examined_count?: number; sample_weight_or_size?: string; findings?: Array<{ parasite?: string; localization?: string }>; measurements?: Array<{ indicator_code?: string; raw_display_value?: string }> };
 type ImportPreviewCard = { title?: string; card_number?: string; research_type?: string; water_body?: string; catch_period_text?: string; catch_date_start?: string; catch_date_end?: string; analysis_date_start?: string; analysis_date_end?: string; conclusion?: string; samples?: ImportPreviewSample[]; methods?: Array<{ name?: string }> };
-type ImportResolution = { kind: string; name: string; id: number; created: boolean };
+type ImportResolution = { table: string; name: string; id: number; is_active: boolean };
 type ImportFileReport = { id: number; file_name: string; status: string; result?: { title?: string; profile?: string; validated?: boolean; cards?: ImportPreviewCard[]; issues?: ImportIssue[]; candidates?: Array<Record<string, unknown>>; references_created?: ImportResolution[]; entity_extraction?: { status?: string; warning?: string; warnings?: string[]; entities?: unknown[] } }; errors?: Array<{ code?: string; message: string }> };
 type ImportResult = { id: number; status: string; mode?: string; created?: number; validated?: number; skipped?: number; error?: number; summary?: ImportSummary; files?: ImportFileReport[] };
 type MissingDocumentPrintField = { field: string; card_id?: number };
@@ -70,7 +70,9 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
 
 function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   const emptyDict: Dictionaries = { research_types: [], water_bodies: [], zones: [], departments: [], users: [], fishing_gears: [], fish_species: [], indicators: [], parasites: [], organ_localizations: [], research_methods: [], sanitary_statuses: [] };
-  const [cards, setCards] = useState<Card[]>([]); const [total, setTotal] = useState(0); const [selected, setSelected] = useState<CardDetails | null>(null); const [showCreate, setShowCreate] = useState(false); const [showImport, setShowImport] = useState(false); const [showTemplates, setShowTemplates] = useState(false); const [showBackups, setShowBackups] = useState(false); const [showUsers, setShowUsers] = useState(false); const [showReferences, setShowReferences] = useState(false); const [showAudit, setShowAudit] = useState(false); const [query, setQuery] = useState(''); const [error, setError] = useState(''); const [dict, setDict] = useState<Dictionaries>(emptyDict); const [aiQuery, setAiQuery] = useState(''); const [aiBusy, setAiBusy] = useState(false);
+  const [cards, setCards] = useState<Card[]>([]); const [total, setTotal] = useState(0); const [selected, setSelected] = useState<CardDetails | null>(null); const [showCreate, setShowCreate] = useState(false); const [showImport, setShowImport] = useState(false); const [showTemplates, setShowTemplates] = useState(false); const [showBackups, setShowBackups] = useState(false); const [showUsers, setShowUsers] = useState(false); const [showAudit, setShowAudit] = useState(false); const [query, setQuery] = useState(''); const [error, setError] = useState(''); const [importResult, setImportResult] = useState<ImportResult | null>(null); const [registryNotice, setRegistryNotice] = useState(''); const [dict, setDict] = useState<Dictionaries>(emptyDict); const [aiQuery, setAiQuery] = useState(''); const [aiBusy, setAiBusy] = useState(false);
+  const [referencesView, setReferencesView] = useState(() => new URLSearchParams(window.location.search).get('view') === 'references');
+  const [referenceTable, setReferenceTable] = useState(() => new URLSearchParams(window.location.search).get('table') || 'fish_species');
   const [showPassword, setShowPassword] = useState(false);
   const [appliedFilters, setAppliedFilters] = useState('');
   const [page, setPage] = useState(1); const [pageSize, setPageSize] = useState(20); const [loadingCards, setLoadingCards] = useState(false);
@@ -87,7 +89,7 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
       if (showPassword) { setShowPassword(false); }
       else if (selected) setSelected(null);
       else if (showAudit) setShowAudit(false);
-      else if (showReferences) setShowReferences(false);
+      else if (referencesView) { const params = new URLSearchParams(window.location.search); params.delete('view'); params.delete('table'); window.history.pushState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`); setReferencesView(false); }
       else if (showUsers) setShowUsers(false);
       else if (showBackups) setShowBackups(false);
       else if (showTemplates) setShowTemplates(false);
@@ -98,9 +100,9 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
     window.addEventListener('keydown', closeTopmost);
     return () => window.removeEventListener('keydown', closeTopmost);
-  }, [selected, showAudit, showReferences, showUsers, showBackups, showTemplates, showImport, showCreate, showPassword]);
-  const load = async (filters = appliedFilters, requestedPage = page, updateHistory = true) => { const request = ++requestID.current; setLoadingCards(true); try { const params = new URLSearchParams(filters); params.set('page', String(requestedPage)); const [result, totals] = await Promise.all([api<{ items: Card[]; total: number; page: number; page_size: number }>(`/research-cards/?${params}`), api<{ cards_by_status: Array<{ status: string; status_name: string; count: number }> }>(`/summaries?${filters}`).catch(() => null)]); if (request !== requestID.current) return; const lastPage = Math.max(1, Math.ceil(result.total / result.page_size)); if (result.page > lastPage) { if (!updateHistory) { if (lastPage === 1) params.delete('page'); else params.set('page', String(lastPage)); const search = params.toString(); window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`); } await load(filters, lastPage, updateHistory); return; } setCards(result.items); setTotal(result.total); setSummary(totals?.cards_by_status ?? null); setPage(result.page); setPageSize(result.page_size); setAppliedFilters(filters); setQuery(params.get('q') || ''); setStatus(params.get('status') || ''); setDateFrom(params.get('date_from') || ''); setDateTo(params.get('date_to') || ''); if (updateHistory) { if (result.page === 1) params.delete('page'); const search = params.toString(); const target = `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`; if (target !== `${window.location.pathname}${window.location.search}${window.location.hash}`) window.history.pushState(null, '', target); } } catch (e) { if (request === requestID.current) setError((e as Error).message); } finally { if (request === requestID.current) setLoadingCards(false); } };
-  useEffect(() => { const fromURL = () => { const params = new URLSearchParams(window.location.search); const number = Number(params.get('page')); const requestedPage = Number.isSafeInteger(number) && number > 0 && number <= 107374182 ? number : 1; const filters = new URLSearchParams(); for (const key of ['q', 'status', 'date_from', 'date_to', 'water_body_id', 'zone_id', 'fish_species_id', 'filter_department_id', 'executor_id']) { const value = params.get(key); if (value) filters.set(key, value); } setStructuredFilters({ water_body_id: filters.get('water_body_id') || '', zone_id: filters.get('zone_id') || '', fish_species_id: filters.get('fish_species_id') || '', filter_department_id: filters.get('filter_department_id') || '', executor_id: filters.get('executor_id') || '' }); void load(filters.toString(), requestedPage, false); }; fromURL(); window.addEventListener('popstate', fromURL); api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setError(e.message)); return () => window.removeEventListener('popstate', fromURL); }, []);
+  }, [selected, showAudit, referencesView, showUsers, showBackups, showTemplates, showImport, showCreate, showPassword]);
+  const load = async (filters = appliedFilters, requestedPage = page, updateHistory = true) => { const request = ++requestID.current; setLoadingCards(true); try { const params = new URLSearchParams(filters); params.set('page', String(requestedPage)); const [result, totals] = await Promise.all([api<{ items: Card[]; total: number; page: number; page_size: number }>(`/research-cards/?${params}`), api<{ cards_by_status: Array<{ status: string; status_name: string; count: number }> }>(`/summaries?${filters}`).catch(() => null)]); if (request !== requestID.current) return; const lastPage = Math.max(1, Math.ceil(result.total / result.page_size)); if (result.page > lastPage) { if (!updateHistory) { if (lastPage === 1) params.delete('page'); else params.set('page', String(lastPage)); const search = params.toString(); window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`); } await load(filters, lastPage, updateHistory); return; } setCards(result.items); setTotal(result.total); setSummary(totals?.cards_by_status ?? null); setPage(result.page); setPageSize(result.page_size); setAppliedFilters(filters); setQuery(params.get('q') || ''); setStatus(params.get('status') || ''); setDateFrom(params.get('date_from') || ''); setDateTo(params.get('date_to') || ''); if (updateHistory && new URLSearchParams(window.location.search).get('view') !== 'references') { if (result.page === 1) params.delete('page'); const current = new URLSearchParams(window.location.search); current.delete('view'); current.delete('table'); const search = params.toString(); const target = `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`; if (target !== `${window.location.pathname}${current.toString() ? `?${current}` : ''}${window.location.hash}`) window.history.pushState(null, '', target); } } catch (e) { if (request === requestID.current) setError((e as Error).message); } finally { if (request === requestID.current) setLoadingCards(false); } };
+  useEffect(() => { const fromURL = () => { const params = new URLSearchParams(window.location.search); const inReferences = params.get('view') === 'references'; setReferencesView(inReferences); if (inReferences) { setReferenceTable(params.get('table') || 'fish_species'); return; } const number = Number(params.get('page')); const requestedPage = Number.isSafeInteger(number) && number > 0 && number <= 107374182 ? number : 1; const filters = new URLSearchParams(); for (const key of ['q', 'status', 'date_from', 'date_to', 'water_body_id', 'zone_id', 'fish_species_id', 'filter_department_id', 'executor_id']) { const value = params.get(key); if (value) filters.set(key, value); } setStructuredFilters({ water_body_id: filters.get('water_body_id') || '', zone_id: filters.get('zone_id') || '', fish_species_id: filters.get('fish_species_id') || '', filter_department_id: filters.get('filter_department_id') || '', executor_id: filters.get('executor_id') || '' }); void load(filters.toString(), requestedPage, false); }; fromURL(); window.addEventListener('popstate', fromURL); api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setError(e.message)); return () => window.removeEventListener('popstate', fromURL); }, []);
   function applyFilters() { if (dateFrom && dateTo && dateFrom > dateTo) { setError('Дата начала не может быть позже даты окончания'); return; } setError(''); const filters = new URLSearchParams(); if (query.trim()) filters.set('q', query.trim()); if (status) filters.set('status', status); if (dateFrom) filters.set('date_from', dateFrom); if (dateTo) filters.set('date_to', dateTo); for (const [key, value] of Object.entries(structuredFilters)) if (value) filters.set(key, value); void load(filters.toString(), 1); }
   function setRegistryFilter(key: keyof RegistryFilterValues, value: string) { setStructuredFilters(previous => ({ ...previous, [key]: value })); }
   function persistSavedFilters(filters: SavedRegistryFilter[]) { try { window.localStorage.setItem(`vniro.registry-filters.${user.id}`, JSON.stringify(filters)); setSavedFilters(filters); setError(''); return true; } catch { setError('Не удалось сохранить фильтр в этом браузере'); return false; } }
@@ -149,8 +151,11 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
     } catch (e) { setError((e as Error).message); }
     finally { setAiBusy(false); }
   }
+  function openReferences() { const params = new URLSearchParams(window.location.search); params.set('view', 'references'); if (!params.has('table')) params.set('table', 'fish_species'); window.history.pushState(null, '', `${window.location.pathname}?${params}${window.location.hash}`); setReferenceTable(params.get('table') || 'fish_species'); setReferencesView(true); }
+  function closeReferences() { const params = new URLSearchParams(window.location.search); params.delete('view'); params.delete('table'); window.history.pushState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`); setReferencesView(false); }
   async function logout() { await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' }); onLogout(); }
   if (showPassword) return <PasswordChange onCancel={() => setShowPassword(false)} onDone={onLogout} onChangePassword={async (currentPassword, newPassword) => { await api('/auth/password', { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) }); }} />;
+  if (referencesView) return <div className="app"><header className="topbar"><div><img src="/favicon.svg" width="36" height="36" alt="" style={{ verticalAlign: "middle", marginRight: 8 }} /><strong>ВНИРО</strong><span>Карточки НИР</span></div><div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={() => setShowPassword(true)}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div></header><main className="content"><ReferenceAdmin api={api} tableKey={referenceTable} onTableChange={key => { setReferenceTable(key); const params = new URLSearchParams(window.location.search); params.set('view', 'references'); params.set('table', key); window.history.pushState(null, '', `${window.location.pathname}?${params}${window.location.hash}`); }} onClose={closeReferences} onChanged={() => { void api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setRegistryNotice(`Не удалось обновить справочники реестра: ${e.message}`)); }} canManage={user.role === 'admin'} /></main></div>;
   return (
     <div className="app">
       <header className="topbar">
@@ -163,12 +168,13 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
           <div className="actions">
             {(user.role === 'admin' || user.role === 'lab_manager') && <>{user.role === 'admin' && <button className="secondary" onClick={() => setShowAudit(true)}>Журнал действий</button>}<button className="secondary" onClick={() => setShowTemplates(true)}>Шаблоны</button></>}
             {user.role === 'admin' && <button className="secondary" onClick={() => setShowBackups(true)}>Резервные копии</button>}
-            <button className="secondary" onClick={() => setShowReferences(true)}>Справочники</button>
+            <button className="secondary" onClick={openReferences}>Справочники</button>
             {user.role === 'admin' && <button className="secondary" onClick={() => setShowUsers(true)}>Пользователи</button>}
-            <button className="secondary" onClick={() => setShowImport(true)}>Импорт DOCX</button>
+            <button className="secondary" onClick={() => { setImportResult(null); setRegistryNotice(''); setShowImport(true); }}>Импорт DOCX</button>
             <button className="primary-action" onClick={() => setShowCreate(true)}>Новая карточка</button>
           </div>
         </section>
+        {importResult && <ImportOutcome result={importResult} />}
         {error && <p className="error banner" role="alert">{error}</p>}
         <section className="panel">
           <div className="search">
@@ -218,8 +224,7 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
         </section>
       </main>
       {showCreate && <CreateForm dict={dict} onClose={() => setShowCreate(false)} onCreated={async id => { setShowCreate(false); await load(); await open(id); }} />}
-      {showImport && <ImportDialog isAdmin={user.role === adminRole} onClose={() => setShowImport(false)} onDone={async result => { setShowImport(false); const errors = result.files?.flatMap(item => item.errors?.map(itemError => `${item.file_name}: ${itemError.message}`) || []) || []; setError(errors.join('; ') || `Импорт ${result.status}: создано ${result.created}, проверено ${result.validated}`); await load(); }} />}
-      {(showBackups || showUsers || showReferences || showAudit) ? <>{showAudit && <AuditDialog onClose={() => setShowAudit(false)} />}{showBackups && <BackupsDialog onClose={() => setShowBackups(false)} />}{(showUsers || showReferences) ? <>{showUsers && <UsersDialog currentUserID={user.id} onClose={() => setShowUsers(false)} />}{showReferences && <ReferenceAdmin api={api} onClose={() => setShowReferences(false)} onChanged={() => { void api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setError(e.message)); }} canManage={user.role === 'admin'} />}</> : null}</> : null}
+      {showImport && <ImportDialog isAdmin={user.role === adminRole} onClose={() => setShowImport(false)} onDone={async result => { setShowImport(false); setImportResult(result); setError(''); if ((result.created || 0) > 0) { await load(); try { const updated = await api<Dictionaries>('/dictionaries'); setDict({ ...emptyDict, ...updated }); setRegistryNotice(''); } catch (e) { setRegistryNotice(`Импорт записан, но справочники реестра не обновлены: ${(e as Error).message}`); } } }} />}
       {showTemplates && <TemplatesDialog user={user} onClose={() => setShowTemplates(false)} />}
       {selected && <CardDialog card={selected} user={user} onClose={() => setSelected(null)} onAction={action} onRefresh={() => open(selected.id)} dict={dict} />}
     </div>
@@ -258,11 +263,11 @@ function ImportPreview({ report }: { report: ImportResult }) {
   const summary = report.summary;
   return <section className="import-preview" aria-live="polite">
     <div className="import-preview-summary">
-      <div><h3>Предпросмотр импорта</h3><p className="muted">Пакет #{report.id} · {report.status}</p></div>
-      {summary && <p>{summary.validated} проверено · {summary.error} с ошибками · {summary.skipped} пропущено</p>}
+      <div><h3>{report.mode === 'direct_write' ? 'Результат записи' : 'Предпросмотр импорта'}</h3><p className="muted">Пакет #{report.id} · {report.status}</p></div>
+      {summary && <p>{summary.created} создано · {summary.validated} проверено · {summary.error} с ошибками · {summary.skipped} пропущено</p>}
     </div>
     {report.files?.map(file => <article className="import-file-preview" key={file.id}>
-      <div className="import-file-head"><strong>{file.file_name}</strong><span className={`badge ${file.status === 'error' ? 'import-error' : 'import-ok'}`}>{file.status}</span></div>
+      <div className="import-file-head"><strong>{file.file_name}</strong><span className={`badge ${file.status === 'error' ? 'import-error' : file.status === 'skipped' ? '' : 'import-ok'}`}>{file.status === 'created' ? 'Создан' : file.status === 'validated' ? 'Проверен' : file.status === 'skipped' ? 'Пропущен' : file.status === 'error' ? 'Ошибка' : file.status}</span></div>
       {file.errors?.map((item, index) => <p className="error" role="alert" key={`${item.code || 'error'}-${index}`}>{item.message}</p>)}
       {file.result?.cards?.map((card, cardIndex) => <section className="import-card-preview" key={`${card.card_number || card.title || 'card'}-${cardIndex}`}>
         <h4>{card.title || 'Название не определено'}</h4>
@@ -291,8 +296,27 @@ function ImportPreview({ report }: { report: ImportResult }) {
       </li>)}</ul></section> : null}
       {file.result?.candidates?.length ? <section className="import-issues"><h4>Варианты сопоставления</h4><ul>{file.result.candidates.map((candidate, index) => <li key={index}>{importCandidateLabel(candidate)}</li>)}</ul></section> : null}
       {file.result?.entity_extraction && <p className="muted">NER: {file.result.entity_extraction.status || 'неизвестно'}{file.result.entity_extraction.entities ? ` · сущностей: ${file.result.entity_extraction.entities.length}` : ''}{file.result.entity_extraction.warning ? ` · ${file.result.entity_extraction.warning}` : ''}{file.result.entity_extraction.warnings?.length ? ` · ${file.result.entity_extraction.warnings.join('; ')}` : ''}</p>}
-      {file.result?.references_created?.length ? <section className="import-issues"><h4>Разрешённые справочники</h4><ul>{file.result.references_created.map((reference, index) => <li key={`${reference.kind}-${reference.id}-${index}`}>{reference.name}: {reference.created ? 'создан новый элемент' : 'найден существующий'}</li>)}</ul></section> : null}
+      {file.result?.references_created?.length ? <section className="import-issues"><h4>Созданные записи справочников</h4><ul>{file.result.references_created.map((reference, index) => <li key={`${reference.table}-${reference.id}-${index}`}>{reference.name} · {reference.table} · ID {reference.id} · {reference.is_active ? 'активна' : 'неактивна'}</li>)}</ul></section> : null}
     </article>)}
+  </section>;
+}
+
+function ImportOutcome({ result }: { result: ImportResult }) {
+  const files = result.files || [];
+  const createdFiles = files.filter(file => file.status === 'created');
+  const failures = files.filter(file => file.status === 'error');
+  const skipped = files.filter(file => file.status === 'skipped');
+  const allCreated = result.status === 'completed' && (result.created || 0) > 0 && (result.error || 0) === 0 && (result.skipped || 0) === 0 && files.length > 0 && createdFiles.length === files.length;
+  const totals = createdFiles.reduce((sum, file) => ({ cards: sum.cards + (file.result?.cards?.length || 0), samples: sum.samples + (file.result?.cards || []).reduce((count, card) => count + (card.samples?.length || 0), 0) }), { cards: 0, samples: 0 });
+  const errors = failures.flatMap(file => (file.errors || []).map(item => `${file.file_name}: ${item.message}`));
+  const failed = failures.length > 0 || result.status === 'completed_with_errors';
+  const className = allCreated ? 'import-ok' : failed ? 'import-error' : '';
+  const label = allCreated ? `Импорт завершён. Файлов: ${createdFiles.length}, карточек: ${totals.cards}, проб: ${totals.samples}` : failed ? `Импорт завершён с ошибками. Создано файлов: ${createdFiles.length}, пропущено: ${skipped.length}, ошибок: ${failures.length}.` : `Импорт завершён. Создано файлов: ${createdFiles.length}, пропущено: ${skipped.length}.`;
+  return <section className={`import-outcome banner ${className}`} role={allCreated ? 'status' : failed ? 'alert' : 'status'}>
+    <p>{label}</p>
+    {errors.length > 0 && <ul>{errors.map((message, index) => <li key={index}>{message}</li>)}</ul>}
+    {skipped.map(file => <p key={file.id}>{file.file_name}: пропущен.</p>)}
+    <details><summary>Подробности</summary><ImportPreview report={result} /></details>
   </section>;
 }
 
@@ -307,11 +331,14 @@ function ImportDialog({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose:
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const readyToWrite = Boolean(isAdmin && preview?.files?.length && preview.files.length === files?.length && preview.files.every(file => file.status === 'validated'));
+  const completedWrite = useRef(false);
 
   async function runImport(mode: 'validate_only' | 'direct_write') {
     if (!files?.length) { setError('Выберите DOCX-файл'); return; }
-    setError('');
-    setBusy(true);
+    if (busy) return;
+    if (mode === 'direct_write' && completedWrite.current) return;
+    setError(''); setBusy(true);
+    if (mode === 'direct_write') completedWrite.current = true;
     try {
       const form = new FormData();
       form.set('mode', mode);
@@ -327,7 +354,7 @@ function ImportDialog({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose:
       } else {
         await onDone(result);
       }
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { if (mode === 'direct_write') completedWrite.current = false; setError((e as Error).message); }
     finally { setBusy(false); }
   }
 
@@ -335,11 +362,12 @@ function ImportDialog({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose:
     setMapping(previous => ({ ...previous, [key]: value }));
     setPreview(null);
     setConfirmWrite(false);
+    completedWrite.current = false;
   }
 
   return <div className="overlay"><form className="panel dialog import-dialog" onSubmit={event => { event.preventDefault(); void runImport('validate_only'); }}>
     <div className="dialog-head"><h2>Импорт DOCX</h2><button type="button" className="link" disabled={busy} onClick={onClose}>Закрыть</button></div>
-    <label>Файлы DOCX<input type="file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={event => { setFiles(event.target.files); setPreview(null); setConfirmWrite(false); }} /></label>
+    <label>Файлы DOCX<input type="file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={event => { setFiles(event.target.files); setPreview(null); setConfirmWrite(false); completedWrite.current = false; }} /></label>
     <p className="muted">Сначала проверьте распознанные карточки. Ошибка одного файла не отменяет остальные.</p>
     <details className="import-mapping"><summary>Сопоставить подписи полей документа</summary>
       <p className="muted">Если подпись в DOCX отличается, укажите её текст до двоеточия. Пустые поля используют стандартное распознавание.</p>
