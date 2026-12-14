@@ -77,3 +77,21 @@ WHERE operation_type = sqlc.arg('operation_type')::varchar AND is_active;
 INSERT INTO audit_logs (actor_user_id, action, entity_name, entity_id, request_correlation_id, metadata)
 VALUES (sqlc.arg('actor_user_id')::integer, 'ai_operation', 'ai_requests', sqlc.arg('ai_request_id')::bigint::text,
     sqlc.arg('request_correlation_id')::varchar, sqlc.arg('metadata')::jsonb);
+
+-- name: DeleteResearchCardEmbeddings :exec
+DELETE FROM document_embeddings
+WHERE research_card_id = sqlc.arg('research_card_id')::integer;
+
+-- name: CreateResearchCardEmbedding :exec
+INSERT INTO document_embeddings (
+    research_card_id, chunk_number, content_hash, source_text, embedding, model_name, pipeline_version
+)
+VALUES (
+    sqlc.arg('research_card_id')::integer,
+    sqlc.arg('chunk_number')::integer,
+    sqlc.arg('content_hash')::varchar,
+    sqlc.arg('source_text')::text,
+    sqlc.arg('embedding')::text::vector(384),
+    sqlc.arg('model_name')::varchar,
+    sqlc.arg('pipeline_version')::varchar
+);

@@ -91,6 +91,54 @@ func (q *Queries) CreateAIResult(ctx context.Context, arg CreateAIResultParams) 
 	return err
 }
 
+const createResearchCardEmbedding = `-- name: CreateResearchCardEmbedding :exec
+INSERT INTO document_embeddings (
+    research_card_id, chunk_number, content_hash, source_text, embedding, model_name, pipeline_version
+)
+VALUES (
+    $1::integer,
+    $2::integer,
+    $3::varchar,
+    $4::text,
+    $5::text::vector(384),
+    $6::varchar,
+    $7::varchar
+)
+`
+
+type CreateResearchCardEmbeddingParams struct {
+	ResearchCardID  int32  `json:"research_card_id"`
+	ChunkNumber     int32  `json:"chunk_number"`
+	ContentHash     string `json:"content_hash"`
+	SourceText      string `json:"source_text"`
+	Embedding       string `json:"embedding"`
+	ModelName       string `json:"model_name"`
+	PipelineVersion string `json:"pipeline_version"`
+}
+
+func (q *Queries) CreateResearchCardEmbedding(ctx context.Context, arg CreateResearchCardEmbeddingParams) error {
+	_, err := q.db.Exec(ctx, createResearchCardEmbedding,
+		arg.ResearchCardID,
+		arg.ChunkNumber,
+		arg.ContentHash,
+		arg.SourceText,
+		arg.Embedding,
+		arg.ModelName,
+		arg.PipelineVersion,
+	)
+	return err
+}
+
+const deleteResearchCardEmbeddings = `-- name: DeleteResearchCardEmbeddings :exec
+DELETE FROM document_embeddings
+WHERE research_card_id = $1::integer
+`
+
+func (q *Queries) DeleteResearchCardEmbeddings(ctx context.Context, researchCardID int32) error {
+	_, err := q.db.Exec(ctx, deleteResearchCardEmbeddings, researchCardID)
+	return err
+}
+
 const failAIRequest = `-- name: FailAIRequest :exec
 UPDATE ai_requests
 SET status = 'failed', finished_at = CURRENT_TIMESTAMP, failure_code = $1::varchar, failure_message = $2::text

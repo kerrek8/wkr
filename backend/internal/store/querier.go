@@ -31,6 +31,7 @@ type Querier interface {
 	CreateParasitologyFinding(ctx context.Context, arg CreateParasitologyFindingParams) (int32, error)
 	CreateProcessingImportFile(ctx context.Context, arg CreateProcessingImportFileParams) (int64, error)
 	CreateRejectedImportFile(ctx context.Context, arg CreateRejectedImportFileParams) (int64, error)
+	CreateResearchCardEmbedding(ctx context.Context, arg CreateResearchCardEmbeddingParams) error
 	CreateRevisionCard(ctx context.Context, arg CreateRevisionCardParams) (int32, error)
 	CreateSample(ctx context.Context, arg CreateSampleParams) (int32, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (int64, error)
@@ -39,6 +40,7 @@ type Querier interface {
 	CreateUser(ctx context.Context, arg CreateUserParams) (int32, error)
 	DeactivateTemplates(ctx context.Context, templateType string) error
 	DeactivateUser(ctx context.Context, id int32) error
+	DeleteResearchCardEmbeddings(ctx context.Context, researchCardID int32) error
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteUserSessions(ctx context.Context, userID int32) error
 	FailAIRequest(ctx context.Context, arg FailAIRequestParams) error

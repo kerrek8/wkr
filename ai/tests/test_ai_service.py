@@ -143,6 +143,24 @@ def test_provider_completion_validation(monkeypatch):
 
 
 
+def test_embedding_batch_uses_local_batch(monkeypatch):
+    vectors = [[1.0] + [0.0] * 383, [0.0, 1.0] + [0.0] * 382]
+    received = []
+
+    def embed_texts(texts):
+        received.append(texts)
+        return vectors
+
+    monkeypatch.setenv("EMBEDDING_MODEL", "local/test-embedding")
+    monkeypatch.setattr(local_models, "embed_texts", embed_texts)
+    response = client.post("/v1/embeddings/batch", json={"texts": ["first chunk", "second chunk"]})
+    assert response.status_code == 200
+    assert response.json()["model"] == "local/test-embedding"
+    assert response.json()["embeddings"] == vectors
+    assert received == [["first chunk", "second chunk"]]
+    assert client.post("/v1/embeddings/batch", json={"texts": []}).status_code == 422
+
+
 def test_source_sanitization():
     assert source_references(
         [{"source_id": 12, "title": "Report", "secret": "drop"}, {"text": "not a source"}, "bad"]

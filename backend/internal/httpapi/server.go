@@ -91,6 +91,7 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 					r.Post("/samples/{sampleID}/parasitology", s.createParasitologyFinding)
 					r.Patch("/samples/{sampleID}", s.updateSample)
 					r.Post("/samples/{sampleID}/measurements", s.createMeasurement)
+					r.Post("/index", s.indexResearchCard)
 				})
 			})
 			r.Get("/documents/{documentID}", s.downloadGeneratedDocument)

@@ -30,6 +30,16 @@ class EmbeddingRequest(BaseModel):
     source: dict[str, Any] | None = None
 
 
+class EmbeddingBatchRequest(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def bounded_texts(self) -> "EmbeddingBatchRequest":
+        if any(not text.strip() or len(text) > 100_000 for text in self.texts):
+            raise ValueError("Embedding texts are empty or too large")
+        return self
+
+
 class RAGSource(BaseModel):
     id: str = Field(min_length=1, max_length=200)
     text: str = Field(min_length=1, max_length=100_000)
@@ -84,6 +94,20 @@ class EmbeddingResponse(BaseModel):
     def finite_vector(self) -> "EmbeddingResponse":
         if any(not math.isfinite(value) for value in self.embedding):
             raise ValueError("Embedding must contain finite values")
+        return self
+
+
+class EmbeddingBatchResponse(BaseModel):
+    status: Literal["succeeded"] = "succeeded"
+    pipeline_version: Literal["embedding-v1"] = EMBEDDING_PIPELINE_VERSION
+    model: str
+    dimensions: Literal[384] = EMBEDDING_DIMENSIONS
+    embeddings: list[list[FiniteNumber]] = Field(min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def finite_vectors(self) -> "EmbeddingBatchResponse":
+        if any(len(vector) != EMBEDDING_DIMENSIONS or any(not math.isfinite(value) for value in vector) for vector in self.embeddings):
+            raise ValueError("Embedding batch contains an invalid vector")
         return self
 
 

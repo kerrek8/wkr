@@ -199,6 +199,62 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 	})
 }
 
+func TestVisibleCardIndexReplacementIsAtomic(t *testing.T) {
+	h := newIntegrationHarness(t)
+	t.Setenv("EMBEDDING_MODEL", integrationEmbeddingModel)
+	t.Setenv("EMBEDDING_DIMENSIONS", "384")
+	fake := &integrationAI{t: t}
+	aiServer := httptest.NewServer(fake)
+	t.Cleanup(aiServer.Close)
+	cfg := config.Load()
+	cfg.AIURL = aiServer.URL
+	cfg.SecureCookie = false
+	cfg.SessionTTL = 2 * time.Hour
+	apiServer := httptest.NewServer(httpapi.NewHandler(h.pool, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	t.Cleanup(apiServer.Close)
+
+	owner := loginAIClient(t, apiServer.URL, "researcher", "Researcher123!")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := h.pool.Exec(ctx, `
+INSERT INTO users (department_id,role_id,full_name,login,password_hash)
+SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM users WHERE login='researcher';`); err != nil {
+		t.Fatalf("seed peer researcher: %v", err)
+	}
+	peer := loginAIClient(t, apiServer.URL, "ai-index-peer", "Researcher123!")
+	status, _, body := owner.request(t, http.MethodGet, "/api/v1/dictionaries", nil)
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	dictionaries := decodeObject(t, body)
+	status, _, body = owner.request(t, http.MethodPost, "/api/v1/research-cards/", map[string]any{
+		"research_type_id": firstDictionaryID(t, dictionaries, "research_types"),
+		"water_body_id":    firstDictionaryID(t, dictionaries, "water_bodies"),
+		"title":            "Visible card index target",
+	})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	cardID := responseID(t, body)
+	path := fmt.Sprintf("/api/v1/research-cards/%d/index", cardID)
+	status, _, body = peer.request(t, http.MethodPost, path, map[string]any{})
+	if status != http.StatusNotFound {
+		t.Fatalf("hidden card index status=%d body=%s", status, body)
+	}
+	status, _, body = owner.request(t, http.MethodPost, path, map[string]any{})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	result := decodeObject(t, body)
+	if aiInt(t, result, "indexed_chunks") < 1 {
+		t.Fatalf("index response has no chunks: %s", body)
+	}
+	before := aiEmbeddingSnapshot(t, h, cardID)
+	fake.mu.Lock()
+	fake.unavailable = true
+	fake.mu.Unlock()
+	status, _, body = owner.request(t, http.MethodPost, path, map[string]any{})
+	assertAIHTTPStatus(t, status, http.StatusServiceUnavailable, body)
+	assertAILifecycle(t, h, decodeObject(t, body), "failed")
+	if after := aiEmbeddingSnapshot(t, h, cardID); !bytes.Equal(before, after) {
+		t.Fatalf("failed re-index changed stored vectors: before=%s after=%s", before, after)
+	}
+}
+
 func loginAIClient(t *testing.T, base, login, password string) *apiClient {
 	t.Helper()
 	client := newAPIClient(t, base)
@@ -419,6 +475,21 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Error("embedding request lacks query text")
 		}
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "embedding-v1", "model": integrationEmbeddingModel, "dimensions": 384, "embedding": integrationVector(0)})
+	case "/v1/embeddings/batch":
+		texts, ok := input["texts"].([]any)
+		if !ok || len(texts) == 0 {
+			f.t.Error("embedding batch request lacks chunk texts")
+			respond(http.StatusBadRequest, map[string]any{"error": "missing chunk texts"})
+			return
+		}
+		vectors := make([][]float64, len(texts))
+		for i, value := range texts {
+			if text, ok := value.(string); !ok || strings.TrimSpace(text) == "" {
+				f.t.Error("embedding batch contains an empty chunk")
+			}
+			vectors[i] = integrationVector(0)
+		}
+		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "embedding-v1", "model": integrationEmbeddingModel, "dimensions": 384, "embeddings": vectors})
 	case "/v1/nl-search":
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "nl-search-v2", "model": "integration-llm", "filters": map[string]any{"q": "searchable", "status": "draft"}, "warnings": []any{}, "fallback": false})
 	case "/v1/conclusion-draft":
