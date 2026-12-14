@@ -482,58 +482,6 @@ func renderDocx(content []byte, values map[string]string) ([]byte, error) {
 	return renderDocxWithRows(content, values, nil)
 }
 
-func replaceDocxPlaceholders(data []byte, values map[string]string) []byte {
-	return replaceDocxPlaceholdersWithContext(data, values, nil)
-}
-
-func replaceDocxPlaceholdersWithContext(data []byte, values, contextValues map[string]string) []byte {
-	text := string(data)
-	var output strings.Builder
-	output.Grow(len(text))
-	for pos := 0; pos < len(text); {
-		opener, closer := "", ""
-		switch {
-		case strings.HasPrefix(text[pos:], "{{"):
-			opener, closer = "{{", "}}"
-		case strings.HasPrefix(text[pos:], "${"):
-			opener, closer = "${", "}"
-		case strings.HasPrefix(text[pos:], "<<"):
-			opener, closer = "<<", ">>"
-		}
-		if opener == "" {
-			output.WriteByte(text[pos])
-			pos++
-			continue
-		}
-		end := strings.Index(text[pos+len(opener):], closer)
-		if end < 0 {
-			output.WriteString(text[pos:])
-			break
-		}
-		end += pos + len(opener)
-		key := strings.ToLower(strings.TrimSpace(text[pos+len(opener) : end]))
-		value, found := contextValues[key]
-		if !found {
-			value, found = values[key]
-		}
-		if !found {
-			output.WriteString(text[pos : end+len(closer)])
-		} else {
-			output.WriteString(xmlEscape(value))
-		}
-		pos = end + len(closer)
-	}
-	return []byte(output.String())
-}
-
-func xmlEscape(value string) string {
-	var escaped bytes.Buffer
-	if err := xml.EscapeText(&escaped, []byte(value)); err != nil {
-		slog.Error("failed to escape XML", "error", err)
-	}
-	return escaped.String()
-}
-
 type importProfile struct {
 	name    string
 	mapping map[string]string

@@ -4,13 +4,19 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 )
 
-const maxDocumentTemplateXMLBytes = 16 << 20
+const (
+	maxDocumentTemplateXMLBytes         = 16 << 20
+	maxGeneratedDocumentBytes     int64 = maxFileSize
+	maxRenderedDocumentPartBytes  int64 = 32 << 20
+	maxRenderedDocumentInputBytes int64 = 64 << 20
+)
 
 type docxTemplateRows map[string][]map[string]string
 
@@ -174,7 +180,7 @@ func validateDocumentTemplate(content []byte, templateType string) error {
 		if err := validateXML(data); err != nil {
 			return fmt.Errorf("invalid XML in DOCX part %q: %w", file.Name, err)
 		}
-		tokens, err := scanDocxTemplateTokens(string(data))
+		tokens, err := scanDocxTemplateTokensInXML(string(data))
 		if err != nil {
 			return fmt.Errorf("invalid placeholder in DOCX part %q: %w", file.Name, err)
 		}
@@ -234,7 +240,169 @@ func validateXML(data []byte) error {
 	}
 }
 
-func scanDocxTemplateTokens(text string) ([]docxTemplateToken, error) {
+func scanDocxTemplateTokensInXML(document string) ([]docxTemplateToken, error) {
+	var tokens []docxTemplateToken
+	position := 0
+	for _, paragraph := range findDocxParagraphs(document) {
+		before, err := scanDocxTokenGroup(document, position, paragraph.start, false)
+		if err != nil {
+			return nil, err
+		}
+		tokens = append(tokens, before...)
+		inside, err := scanDocxTokenGroup(document, paragraph.start, paragraph.end, true)
+		if err != nil {
+			return nil, err
+		}
+		tokens = append(tokens, inside...)
+		position = paragraph.end
+	}
+	after, err := scanDocxTokenGroup(document, position, len(document), false)
+	if err != nil {
+		return nil, err
+	}
+	tokens = append(tokens, after...)
+
+	scanPosition := 0
+	for scanPosition < len(document) {
+		opener := ""
+		switch {
+		case strings.HasPrefix(document[scanPosition:], "{{"):
+			opener = "{{"
+		case strings.HasPrefix(document[scanPosition:], "${"):
+			opener = "${"
+		case strings.HasPrefix(document[scanPosition:], "<<"):
+			opener = "<<"
+		}
+		if opener != "" {
+			if !isInsideWordText(document, scanPosition, scanPosition+len(opener)) {
+				return nil, fmt.Errorf("token at byte %d must be in a w:t text node", scanPosition)
+			}
+			scanPosition += len(opener)
+			continue
+		}
+		scanPosition++
+	}
+	return tokens, nil
+}
+
+type docxParagraphSpan struct {
+	start int
+	end   int
+}
+
+type docxTextNodeSpan struct {
+	contentStart int
+	contentEnd   int
+	end          int
+	logicalStart int
+	logicalEnd   int
+}
+
+func findDocxParagraphs(document string) []docxParagraphSpan {
+	var paragraphs []docxParagraphSpan
+	for position := 0; position < len(document); {
+		start := strings.Index(document[position:], "<w:p")
+		if start < 0 {
+			break
+		}
+		start += position
+		nameEnd := start + len("<w:p")
+		if nameEnd < len(document) && document[nameEnd] != '>' && document[nameEnd] != ' ' && document[nameEnd] != '\t' && document[nameEnd] != '\n' && document[nameEnd] != '\r' {
+			position = nameEnd
+			continue
+		}
+		end := strings.Index(document[nameEnd:], "</w:p>")
+		if end < 0 {
+			break
+		}
+		end += nameEnd + len("</w:p>")
+		paragraphs = append(paragraphs, docxParagraphSpan{start: start, end: end})
+		position = end
+	}
+	return paragraphs
+}
+
+func findDocxTextNodes(document string, start, end int) ([]docxTextNodeSpan, error) {
+	var nodes []docxTextNodeSpan
+	for position := start; position < end; {
+		textStart := strings.Index(document[position:end], "<w:t")
+		if textStart < 0 {
+			break
+		}
+		textStart += position
+		nameEnd := textStart + len("<w:t")
+		if nameEnd < end && document[nameEnd] != '>' && document[nameEnd] != ' ' && document[nameEnd] != '\t' && document[nameEnd] != '\n' && document[nameEnd] != '\r' {
+			position = nameEnd
+			continue
+		}
+		openEnd := strings.IndexByte(document[textStart:end], '>')
+		if openEnd < 0 {
+			return nil, fmt.Errorf("malformed w:t element")
+		}
+		contentStart := textStart + openEnd + 1
+		if contentStart > textStart && document[contentStart-2:contentStart] == "/>" {
+			position = contentStart
+			continue
+		}
+		closeOffset := strings.Index(document[contentStart:end], "</w:t>")
+		if closeOffset < 0 {
+			return nil, fmt.Errorf("unclosed w:t element")
+		}
+		contentEnd := contentStart + closeOffset
+		nodeEnd := contentEnd + len("</w:t>")
+		nodes = append(nodes, docxTextNodeSpan{contentStart: contentStart, contentEnd: contentEnd, end: nodeEnd})
+		position = nodeEnd
+	}
+	return nodes, nil
+}
+
+func scanDocxTokenGroup(document string, start, end int, joinRuns bool) ([]docxTemplateToken, error) {
+	nodes, err := findDocxTextNodes(document, start, end)
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	var tokens []docxTemplateToken
+	for first := 0; first < len(nodes); {
+		last := first + 1
+		if joinRuns {
+			last = len(nodes)
+		}
+		var combined strings.Builder
+		for i := first; i < last; i++ {
+			nodes[i].logicalStart = combined.Len()
+			combined.WriteString(document[nodes[i].contentStart:nodes[i].contentEnd])
+			nodes[i].logicalEnd = combined.Len()
+		}
+		groupTokens, err := scanDocxTemplateText(combined.String())
+		if err != nil {
+			return nil, err
+		}
+		for _, token := range groupTokens {
+			startNode, endNode := -1, -1
+			for i := first; i < last; i++ {
+				if token.start >= nodes[i].logicalStart && token.start < nodes[i].logicalEnd {
+					startNode = i
+				}
+				if token.end > nodes[i].logicalStart && token.end <= nodes[i].logicalEnd {
+					endNode = i
+				}
+			}
+			if startNode < 0 || endNode < 0 {
+				return nil, fmt.Errorf("placeholder does not map to a w:t text node")
+			}
+			token.start = nodes[startNode].contentStart + token.start - nodes[startNode].logicalStart
+			token.end = nodes[endNode].contentStart + token.end - nodes[endNode].logicalStart
+			tokens = append(tokens, token)
+		}
+		first = last
+	}
+	return tokens, nil
+}
+
+func scanDocxTemplateText(text string) ([]docxTemplateToken, error) {
 	var tokens []docxTemplateToken
 	for position := 0; position < len(text); {
 		opener, closer := "", ""
@@ -256,9 +424,6 @@ func scanDocxTemplateTokens(text string) ([]docxTemplateToken, error) {
 		}
 		end += position + len(opener)
 		tokenEnd := end + len(closer)
-		if !isInsideWordText(text, position, tokenEnd) {
-			return nil, fmt.Errorf("token at byte %d must be contained in one w:t text node", position)
-		}
 		raw := strings.TrimSpace(text[position+len(opener) : end])
 		if raw == "" {
 			return nil, fmt.Errorf("empty placeholder at byte %d", position)
@@ -412,26 +577,27 @@ func findDocxTableRow(document string, position int) (docxTableRowSpan, bool) {
 }
 
 func renderDocxWithRows(content []byte, values map[string]string, repeatedRows docxTemplateRows) ([]byte, error) {
+	return renderDocxWithLimits(content, values, repeatedRows, maxGeneratedDocumentBytes, maxRenderedDocumentPartBytes, maxRenderedDocumentInputBytes)
+}
+
+func renderDocxWithLimits(content []byte, values map[string]string, repeatedRows docxTemplateRows, archiveLimit, partLimit, expandedLimit int64) ([]byte, error) {
 	archive, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
 	if err != nil {
 		return nil, err
 	}
-	var output bytes.Buffer
-	writer := zip.NewWriter(&output)
+	output := &boundedBuffer{limit: archiveLimit}
+	writer := zip.NewWriter(output)
+	var expandedBytes int64
 	for _, file := range archive.File {
-		header := file.FileHeader
-		header.CRC32 = 0
-		header.CompressedSize64 = 0
-		header.UncompressedSize64 = 0
-		part, err := writer.CreateHeader(&header)
-		if err != nil {
-			return nil, err
+		remaining := expandedLimit - expandedBytes
+		if remaining < 0 || file.UncompressedSize64 > uint64(remaining) {
+			return nil, errDocumentTooLarge
 		}
 		stream, err := file.Open()
 		if err != nil {
 			return nil, err
 		}
-		data, readErr := io.ReadAll(stream)
+		data, readErr := io.ReadAll(io.LimitReader(stream, remaining+1))
 		closeErr := stream.Close()
 		if readErr != nil {
 			return nil, readErr
@@ -439,15 +605,29 @@ func renderDocxWithRows(content []byte, values map[string]string, repeatedRows d
 		if closeErr != nil {
 			return nil, closeErr
 		}
+		if int64(len(data)) > remaining {
+			return nil, errDocumentTooLarge
+		}
+		expandedBytes += int64(len(data))
+
 		if strings.HasPrefix(file.Name, "word/") && strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
 			if file.Name == "word/document.xml" {
-				data, err = renderDocxTableRows(data, values, repeatedRows)
-				if err != nil {
-					return nil, err
-				}
+				data, err = renderDocxTableRowsWithLimit(data, values, repeatedRows, partLimit)
 			} else {
-				data = replaceDocxPlaceholders(data, values)
+				data, err = replaceDocxPlaceholdersXML(data, values, nil, partLimit)
 			}
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		header := file.FileHeader
+		header.CRC32 = 0
+		header.CompressedSize64 = 0
+		header.UncompressedSize64 = 0
+		part, err := writer.CreateHeader(&header)
+		if err != nil {
+			return nil, err
 		}
 		if _, err := part.Write(data); err != nil {
 			return nil, err
@@ -459,20 +639,48 @@ func renderDocxWithRows(content []byte, values map[string]string, repeatedRows d
 	return output.Bytes(), nil
 }
 
-func renderDocxTableRows(data []byte, values map[string]string, repeatedRows docxTemplateRows) ([]byte, error) {
+var errDocumentTooLarge = errors.New("generated DOCX exceeds the configured size limit")
+
+type boundedBuffer struct {
+	buffer bytes.Buffer
+	limit  int64
+}
+
+func (buffer *boundedBuffer) Write(data []byte) (int, error) {
+	if int64(len(data)) > buffer.limit-int64(buffer.buffer.Len()) {
+		return 0, errDocumentTooLarge
+	}
+	return buffer.buffer.Write(data)
+}
+
+func (buffer *boundedBuffer) WriteString(data string) (int, error) {
+	if int64(len(data)) > buffer.limit-int64(buffer.buffer.Len()) {
+		return 0, errDocumentTooLarge
+	}
+	return buffer.buffer.WriteString(data)
+}
+
+func (buffer *boundedBuffer) Bytes() []byte {
+	return buffer.buffer.Bytes()
+}
+
+func renderDocxTableRowsWithLimit(data []byte, values map[string]string, repeatedRows docxTemplateRows, limit int64) ([]byte, error) {
 	document := string(data)
-	var output strings.Builder
-	output.Grow(len(document))
+	output := &boundedBuffer{limit: limit}
 	position := 0
 	for position < len(document) {
 		row, ok := findDocxTableRow(document, position)
 		if !ok {
-			output.Write(replaceDocxPlaceholdersWithContext([]byte(document[position:]), values, nil))
+			if err := writeDocxXMLFragment(document[position:], values, nil, output); err != nil {
+				return nil, err
+			}
 			break
 		}
-		output.Write(replaceDocxPlaceholdersWithContext([]byte(document[position:row.start]), values, nil))
+		if err := writeDocxXMLFragment(document[position:row.start], values, nil, output); err != nil {
+			return nil, err
+		}
 		rowText := document[row.start:row.end]
-		tokens, err := scanDocxTemplateTokens(rowText)
+		tokens, err := scanDocxTemplateTokensInXML(rowText)
 		if err != nil {
 			return nil, err
 		}
@@ -483,17 +691,125 @@ func renderDocxTableRows(data []byte, values map[string]string, repeatedRows doc
 			}
 		}
 		if len(markers) == 0 {
-			output.Write(replaceDocxPlaceholdersWithContext([]byte(rowText), values, nil))
+			if err := writeDocxXMLFragment(rowText, values, nil, output); err != nil {
+				return nil, err
+			}
 		} else {
 			if len(markers) != 2 || !markers[0].open || markers[1].open || markers[0].section != markers[1].section {
 				return nil, fmt.Errorf("each repeated-row section must have one matching open/close pair in the same table row")
 			}
-			body := rowText[:markers[0].start] + rowText[markers[0].end:markers[1].start] + rowText[markers[1].end:]
 			for _, rowValues := range repeatedRows[markers[0].section] {
-				output.Write(replaceDocxPlaceholdersWithContext([]byte(body), values, rowValues))
+				if err := writeDocxXMLFragmentWithSections(rowText, values, rowValues, output, true); err != nil {
+					return nil, err
+				}
 			}
 		}
 		position = row.end
 	}
-	return []byte(output.String()), nil
+	return output.Bytes(), nil
+}
+
+func replaceDocxPlaceholdersXML(data []byte, values, contextValues map[string]string, limit int64) ([]byte, error) {
+	var output boundedBuffer
+	output.limit = limit
+	if err := writeDocxXMLFragment(string(data), values, contextValues, &output); err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
+}
+
+func writeDocxXMLFragment(document string, values, contextValues map[string]string, output *boundedBuffer) error {
+	return writeDocxXMLFragmentWithSections(document, values, contextValues, output, false)
+}
+
+func writeDocxXMLFragmentWithSections(document string, values, contextValues map[string]string, output *boundedBuffer, stripSections bool) error {
+	position := 0
+	for _, paragraph := range findDocxParagraphs(document) {
+		if err := writeDocxTextNodes(document, position, paragraph.start, false, values, contextValues, output, stripSections); err != nil {
+			return err
+		}
+		if err := writeDocxTextNodes(document, paragraph.start, paragraph.end, true, values, contextValues, output, stripSections); err != nil {
+			return err
+		}
+		position = paragraph.end
+	}
+	return writeDocxTextNodes(document, position, len(document), false, values, contextValues, output, stripSections)
+}
+
+func writeDocxTextNodes(document string, start, end int, joinRuns bool, values, contextValues map[string]string, output *boundedBuffer, stripSections bool) error {
+	nodes, err := findDocxTextNodes(document, start, end)
+	if err != nil {
+		return err
+	}
+	if len(nodes) == 0 {
+		_, err := output.WriteString(document[start:end])
+		return err
+	}
+	position := start
+	for first := 0; first < len(nodes); {
+		last := first + 1
+		if joinRuns {
+			last = len(nodes)
+		}
+		var combined strings.Builder
+		for i := first; i < last; i++ {
+			nodes[i].logicalStart = combined.Len()
+			combined.WriteString(document[nodes[i].contentStart:nodes[i].contentEnd])
+			nodes[i].logicalEnd = combined.Len()
+		}
+		text := combined.String()
+		tokens, err := scanDocxTemplateText(text)
+		if err != nil {
+			return err
+		}
+		for i := first; i < last; i++ {
+			if _, err := output.WriteString(document[position:nodes[i].contentStart]); err != nil {
+				return err
+			}
+			if err := writeDocxTextNodeContent(output, text, nodes[i], tokens, values, contextValues, stripSections); err != nil {
+				return err
+			}
+			position = nodes[i].contentEnd
+		}
+		first = last
+	}
+	_, err = output.WriteString(document[position:end])
+	return err
+}
+
+func writeDocxTextNodeContent(output *boundedBuffer, text string, node docxTextNodeSpan, tokens []docxTemplateToken, values, contextValues map[string]string, stripSections bool) error {
+	position := node.logicalStart
+	for _, token := range tokens {
+		start := max(token.start, node.logicalStart)
+		end := min(token.end, node.logicalEnd)
+		if start >= end {
+			continue
+		}
+		value, found := "", token.isSection && stripSections
+		if !token.isSection {
+			value, found = contextValues[token.key]
+			if !found {
+				value, found = values[token.key]
+			}
+		}
+		if !found {
+			continue
+		}
+		if start > position {
+			if _, err := output.WriteString(text[position:start]); err != nil {
+				return err
+			}
+		}
+		if token.start >= node.logicalStart && token.start < node.logicalEnd {
+			if err := xml.EscapeText(output, []byte(value)); err != nil {
+				return err
+			}
+		}
+		position = end
+	}
+	if position < node.logicalEnd {
+		_, err := output.WriteString(text[position:node.logicalEnd])
+		return err
+	}
+	return nil
 }
