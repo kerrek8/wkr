@@ -48,8 +48,8 @@ func TestImportGoldenCoordinates(t *testing.T) {
 		{
 			name: "Приложение 4 кв 2022.docx", profile: "appendix_a", sampleCount: 16,
 			fish: "плотва", fishSource: [3]int{1, 4, 7}, indicatorCode: "pb",
-			measureSource: [3]int{1, 4, 8}, measureRaw: "0,13+0,04", value: 0.13, uncertainty: 0.04,
-			parasite: "yticola", findingSource: [3]int{1, 4, 18}, warnings: map[string]int{},
+			measureSource: [3]int{1, 4, 8}, measureRaw: "0,13+\n0,04", value: 0.13, uncertainty: 0.04,
+			parasite: "", findingSource: [3]int{1, 4, 18}, warnings: map[string]int{},
 		},
 		{name: "ПТП_ВНИРО.docx"},
 	}
@@ -98,14 +98,35 @@ func TestImportGoldenCoordinates(t *testing.T) {
 					t.Errorf("measurement preview = %#v, want raw=%q value=%v uncertainty=%v", measurement, fixture.measureRaw, fixture.value, fixture.uncertainty)
 				}
 			}
-			if len(sample.Findings) == 0 {
-				t.Fatal("preview missing parasite finding")
+			if fixture.parasite == "" {
+				if len(sample.Findings) != 0 {
+					t.Fatalf("preview findings = %#v, want none for ambiguous source text", sample.Findings)
+				}
+				foundReview := false
+				for _, issue := range plan.Issues {
+					if issue.Code != "needs_review" || issue.Severity != "error" ||
+						issue.Source.Table != fixture.findingSource[0] ||
+						issue.Source.Row != fixture.findingSource[1] ||
+						issue.Source.Column != fixture.findingSource[2] {
+						continue
+					}
+					assertGoldenCoordinate(t, tables, fixture.findingSource, issue.Source.Raw)
+					foundReview = true
+					break
+				}
+				if !foundReview {
+					t.Fatalf("ambiguous source at %v did not require review", fixture.findingSource)
+				}
+			} else {
+				if len(sample.Findings) == 0 {
+					t.Fatal("preview missing parasite finding")
+				}
+				finding := sample.Findings[0]
+				if finding.Source.Table != fixture.findingSource[0] || finding.Source.Row != fixture.findingSource[1] || finding.Source.Column != fixture.findingSource[2] || !strings.Contains(strings.ToLower(finding.Raw), strings.ToLower(fixture.parasite)) {
+					t.Errorf("finding = %#v, want coordinate %v and text containing %q", finding, fixture.findingSource, fixture.parasite)
+				}
+				assertGoldenCoordinate(t, tables, fixture.findingSource, finding.Raw)
 			}
-			finding := sample.Findings[0]
-			if finding.Source.Table != fixture.findingSource[0] || finding.Source.Row != fixture.findingSource[1] || finding.Source.Column != fixture.findingSource[2] || !strings.Contains(strings.ToLower(finding.Raw), strings.ToLower(fixture.parasite)) {
-				t.Errorf("finding = %#v, want coordinate %v and text containing %q", finding, fixture.findingSource, fixture.parasite)
-			}
-			assertGoldenCoordinate(t, tables, fixture.findingSource, finding.Raw)
 			gotWarnings := make(map[string]int)
 			for _, issue := range plan.Issues {
 				if issue.Severity == "warning" {
