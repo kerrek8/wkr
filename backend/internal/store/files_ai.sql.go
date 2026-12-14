@@ -181,6 +181,27 @@ func (q *Queries) GetActiveAIPromptVersion(ctx context.Context, operationType st
 	return i, err
 }
 
+const getCardIndexLabels = `-- name: GetCardIndexLabels :one
+WITH samples AS (SELECT id, fish_species_id, sanitary_status_id FROM fish_samples WHERE research_card_id=$1)
+SELECT jsonb_build_object(
+    'fish_codes', (SELECT jsonb_object_agg(s.id, f.code) FROM samples s JOIN fish_species f ON f.id=s.fish_species_id),
+    'statuses', (SELECT jsonb_object_agg(s.id, st.name) FROM samples s JOIN sanitary_statuses st ON st.id=s.sanitary_status_id),
+    'localizations', (SELECT jsonb_object_agg(p.id, l.name) FROM samples s
+        JOIN parasitology_findings p ON p.fish_sample_id=s.id JOIN organ_localizations l ON l.id=p.localization_id),
+    'units', (SELECT jsonb_object_agg(m.id, COALESCE(u.symbol, u.name)) FROM samples s
+        JOIN indicator_measurements m ON m.fish_sample_id=s.id JOIN indicator_definitions i ON i.id=m.indicator_id
+        JOIN units u ON u.id=i.unit_id)
+)::jsonb AS labels
+`
+
+// Human-readable labels for references returned only as IDs by GetCardJSON.
+func (q *Queries) GetCardIndexLabels(ctx context.Context, researchCardID int32) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getCardIndexLabels, researchCardID)
+	var labels []byte
+	err := row.Scan(&labels)
+	return labels, err
+}
+
 const listVisibleCardEmbeddingSources = `-- name: ListVisibleCardEmbeddingSources :many
 SELECT e.id, ('chunk:' || e.id::text)::text AS source_id, c.id AS research_card_id,
     e.generated_document_id, e.chunk_number,
@@ -190,20 +211,18 @@ SELECT e.id, ('chunk:' || e.id::text)::text AS source_id, c.id AS research_card_
         'generated_document_id', e.generated_document_id, 'chunk_number', e.chunk_number,
         'content_hash', e.content_hash, 'model_name', e.model_name,
         'pipeline_version', e.pipeline_version,
-        'file_name', COALESCE(gd.document_number, c.card_number)) AS provenance
+        'file_name', c.card_number) AS provenance
 FROM document_embeddings e
-LEFT JOIN generated_documents gd ON gd.id = e.generated_document_id
-JOIN research_cards c ON c.id = COALESCE(e.research_card_id, gd.research_card_id)
-JOIN users owner ON owner.id = c.created_by
+JOIN research_cards c ON c.id = e.research_card_id
+JOIN users owner ON owner.id = c.created_by AND owner.is_active
 WHERE c.id = $1::integer
   AND ($2::varchar = 'admin'
     OR ($2::varchar = 'researcher' AND c.created_by = $3::integer)
     OR ($2::varchar = 'lab_manager' AND owner.department_id = $4::integer))
   AND e.model_name = $5::varchar
   AND e.pipeline_version = $6::varchar
-  AND e.source_text IS NOT NULL AND btrim(e.source_text) <> ''
-ORDER BY e.id
-LIMIT LEAST(20, GREATEST(1, $7::integer))
+ORDER BY e.chunk_number
+LIMIT $7::integer
 `
 
 type ListVisibleCardEmbeddingSourcesParams struct {
@@ -268,6 +287,35 @@ func (q *Queries) ListVisibleCardEmbeddingSources(ctx context.Context, arg ListV
 	return items, nil
 }
 
+const lockCardForAIIndex = `-- name: LockCardForAIIndex :one
+SELECT c.id
+FROM research_cards c JOIN users owner ON owner.id=c.created_by AND owner.is_active
+WHERE c.id=$1::integer
+  AND ($2::varchar = 'admin'
+    OR ($2::varchar = 'researcher' AND c.created_by = $3::integer)
+    OR ($2::varchar = 'lab_manager' AND owner.department_id = $4::integer))
+FOR UPDATE OF c
+`
+
+type LockCardForAIIndexParams struct {
+	CardID       int32  `json:"card_id"`
+	Role         string `json:"role"`
+	UserID       int32  `json:"user_id"`
+	DepartmentID int32  `json:"department_id"`
+}
+
+func (q *Queries) LockCardForAIIndex(ctx context.Context, arg LockCardForAIIndexParams) (int32, error) {
+	row := q.db.QueryRow(ctx, lockCardForAIIndex,
+		arg.CardID,
+		arg.Role,
+		arg.UserID,
+		arg.DepartmentID,
+	)
+	var id int32
+	err := row.Scan(&id)
+	return id, err
+}
+
 const retrieveVisibleEmbeddings = `-- name: RetrieveVisibleEmbeddings :many
 SELECT e.id, ('chunk:' || e.id::text)::text AS source_id, c.id AS research_card_id,
     e.generated_document_id, e.chunk_number,
@@ -278,11 +326,10 @@ SELECT e.id, ('chunk:' || e.id::text)::text AS source_id, c.id AS research_card_
         'generated_document_id', e.generated_document_id, 'chunk_number', e.chunk_number,
         'content_hash', e.content_hash, 'model_name', e.model_name,
         'pipeline_version', e.pipeline_version, 'retrieval_pipeline_version', 'retrieval-v1',
-        'file_name', COALESCE(gd.document_number, c.card_number)) AS provenance
+        'file_name', c.card_number) AS provenance
 FROM document_embeddings e
-LEFT JOIN generated_documents gd ON gd.id = e.generated_document_id
-JOIN research_cards c ON c.id = COALESCE(e.research_card_id, gd.research_card_id)
-JOIN users owner ON owner.id = c.created_by
+JOIN research_cards c ON c.id = e.research_card_id
+JOIN users owner ON owner.id = c.created_by AND owner.is_active
 WHERE ($2::varchar = 'admin'
     OR ($2::varchar = 'researcher' AND c.created_by = $3::integer)
     OR ($2::varchar = 'lab_manager' AND owner.department_id = $4::integer))
@@ -290,8 +337,9 @@ WHERE ($2::varchar = 'admin'
   AND e.model_name = $6::varchar
   AND e.pipeline_version = $7::varchar
   AND e.source_text IS NOT NULL AND btrim(e.source_text) <> ''
-ORDER BY e.embedding <=> $1::text::vector(384), e.id
-LIMIT LEAST(20, GREATEST(1, $8::integer))
+ORDER BY (e.embedding <=> $1::text::vector(384)) + 0, e.id
+LIMIT LEAST(20, GREATEST(1, $9::integer))
+OFFSET $8::bigint
 `
 
 type RetrieveVisibleEmbeddingsParams struct {
@@ -302,6 +350,7 @@ type RetrieveVisibleEmbeddingsParams struct {
 	CardID          int32  `json:"card_id"`
 	ModelName       string `json:"model_name"`
 	PipelineVersion string `json:"pipeline_version"`
+	ResultOffset    int64  `json:"result_offset"`
 	ResultLimit     int32  `json:"result_limit"`
 }
 
@@ -319,6 +368,8 @@ type RetrieveVisibleEmbeddingsRow struct {
 	Provenance          []byte      `json:"provenance"`
 }
 
+// Use exact ranking: an approximate ivfflat scan can exhaust its lists before
+// finding the next authorized, current card.
 func (q *Queries) RetrieveVisibleEmbeddings(ctx context.Context, arg RetrieveVisibleEmbeddingsParams) ([]RetrieveVisibleEmbeddingsRow, error) {
 	rows, err := q.db.Query(ctx, retrieveVisibleEmbeddings,
 		arg.QueryVector,
@@ -328,6 +379,7 @@ func (q *Queries) RetrieveVisibleEmbeddings(ctx context.Context, arg RetrieveVis
 		arg.CardID,
 		arg.ModelName,
 		arg.PipelineVersion,
+		arg.ResultOffset,
 		arg.ResultLimit,
 	)
 	if err != nil {

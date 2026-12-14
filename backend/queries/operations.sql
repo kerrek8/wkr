@@ -17,50 +17,33 @@ SELECT id,content,content_type FROM document_templates
 WHERE template_type=$1 AND is_active ORDER BY version_number DESC LIMIT 1;
 
 -- name: CreateGeneratedDocument :one
-INSERT INTO generated_documents (research_card_id,template_id,document_number,document_date,content_type,content,sha256_hash,generated_by,generation_metadata)
-VALUES ($1,$2,$3,CURRENT_DATE,$4,$5,$6,$7,$8) RETURNING id;
+WITH inserted AS (
+    INSERT INTO generated_documents (research_card_id,template_id,document_number,document_date,content_type,content,sha256_hash,generated_by,generation_metadata)
+    VALUES (CASE WHEN jsonb_array_length(sqlc.arg('card_ids')::jsonb) = 1 THEN sqlc.arg('research_card_id')::int ELSE NULL END,
+            sqlc.arg('template_id'),sqlc.arg('document_number'),CURRENT_DATE,sqlc.arg('content_type'),sqlc.arg('content'),
+            sqlc.arg('sha256_hash'),sqlc.arg('generated_by'),sqlc.arg('generation_metadata')) RETURNING id
+), links AS (
+    INSERT INTO generated_document_cards (generated_document_id,research_card_id,position)
+    SELECT inserted.id, ids.value::int, ids.ordinality::int FROM inserted,
+    jsonb_array_elements_text(sqlc.arg('card_ids')::jsonb) WITH ORDINALITY AS ids(value, ordinality)
+    RETURNING generated_document_id
+)
+SELECT id FROM inserted WHERE EXISTS (SELECT 1 FROM links WHERE links.generated_document_id = inserted.id);
 
 -- name: GetGeneratedDocument :one
 SELECT d.research_card_id AS research_card_id,d.document_number AS document_number,d.content_type AS content_type,d.content AS content
 FROM generated_documents d
-WHERE d.id=sqlc.arg('id')::bigint AND (
-  sqlc.arg('role')::text='admin'
-  OR (
-    sqlc.arg('role')::text='researcher'
-    AND EXISTS (
-      SELECT 1 FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-    )
-    AND NOT EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-      LEFT JOIN research_cards c ON c.id=selected.card_id::int
-      WHERE c.id IS NULL OR c.created_by<>sqlc.arg('user_id')::int
-    )
-  )
-  OR (
-    sqlc.arg('role')::text='lab_manager'
-    AND EXISTS (
-      SELECT 1 FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-    )
-    AND NOT EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-      LEFT JOIN research_cards c ON c.id=selected.card_id::int
-      LEFT JOIN users owner ON owner.id=c.created_by
-      WHERE c.id IS NULL OR owner.department_id<>sqlc.arg('department_id')::int
-    )
+WHERE d.id=sqlc.arg('id')::bigint
+AND EXISTS (SELECT 1 FROM generated_document_cards link WHERE link.generated_document_id = d.id)
+AND NOT EXISTS (
+  SELECT 1 FROM generated_document_cards link
+  LEFT JOIN research_cards c ON c.id = link.research_card_id
+  LEFT JOIN users owner ON owner.id = c.created_by
+  WHERE link.generated_document_id = d.id AND (
+    c.id IS NULL OR (sqlc.arg('role')::text <> 'admin' AND NOT (
+      (sqlc.arg('role')::text='researcher' AND c.created_by=sqlc.arg('user_id')::int)
+      OR (sqlc.arg('role')::text='lab_manager' AND owner.department_id=sqlc.arg('department_id')::int)
+    ))
   )
 );
 
@@ -143,8 +126,11 @@ VALUES ($1,$2,$3,'word/document.xml',$4);
 UPDATE import_files SET status='validated',result=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$1;
 
 -- name: CreateImportedCard :one
-INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,conclusion)
-VALUES (sqlc.arg('card_number')::varchar,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM water_bodies ORDER BY id LIMIT 1),(SELECT id FROM card_statuses WHERE code='draft'),sqlc.arg('created_by')::int,sqlc.arg('title')::varchar,NULLIF(sqlc.arg('catch_period_text')::text,''),NULLIF(sqlc.arg('catch_date_start')::text,'')::date,NULLIF(sqlc.arg('catch_date_end')::text,'')::date,NULLIF(sqlc.arg('analysis_date_start')::text,'')::date,NULLIF(sqlc.arg('analysis_date_end')::text,'')::date,NULLIF(sqlc.arg('conclusion')::text,'')) RETURNING id;
+INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,clinical_summary,conclusion)
+VALUES (sqlc.arg('card_number')::varchar,sqlc.arg('research_type_id')::int,sqlc.arg('water_body_id')::int,(SELECT id FROM card_statuses WHERE code='draft'),sqlc.arg('created_by')::int,sqlc.arg('title')::varchar,NULLIF(sqlc.arg('catch_period_text')::text,''),NULLIF(sqlc.arg('catch_date_start')::text,'')::date,NULLIF(sqlc.arg('catch_date_end')::text,'')::date,NULLIF(sqlc.arg('analysis_date_start')::text,'')::date,NULLIF(sqlc.arg('analysis_date_end')::text,'')::date,NULLIF(sqlc.arg('clinical_summary')::text,''),NULLIF(sqlc.arg('conclusion')::text,'')) RETURNING id;
+ 
+-- name: LinkImportedCard :exec
+INSERT INTO import_file_cards (import_file_id, research_card_id, position) VALUES ($1,$2,$3);
 
 -- name: FindFishSpecies :one
 SELECT id FROM fish_species WHERE lower(code)=lower($1) OR lower(common_name)=lower($1) ORDER BY id LIMIT 1;

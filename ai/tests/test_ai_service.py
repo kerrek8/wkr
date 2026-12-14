@@ -39,6 +39,7 @@ def test_gigachat_oauth_and_cached_token(monkeypatch):
     monkeypatch.setenv("GIGACHAT_OAUTH_URL", "https://oauth.example/token")
     monkeypatch.setenv("GIGACHAT_API_URL", "https://api.example")
     monkeypatch.setenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
+    monkeypatch.setenv("GIGACHAT_VERIFY_SSL", "true")
     monkeypatch.setenv("LLM_MODEL", "GigaChat-2-Lite")
     responses = [
         {"access_token": "short-lived-token", "expires_at": 4102444800000},
@@ -78,6 +79,47 @@ def test_gigachat_oauth_and_cached_token(monkeypatch):
     assert first_chat.get_header("Authorization") == "Bearer short-lived-token"
     assert json.loads(first_chat.data)["model"] == "GigaChat-2-Lite"
     assert second_chat.get_header("Authorization") == "Bearer short-lived-token"
+
+
+def test_gigachat_tls_verification_can_be_disabled(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gigachat")
+    monkeypatch.setenv("GIGACHAT_AUTH_KEY", "test-key")
+    monkeypatch.setenv("GIGACHAT_OAUTH_URL", "https://oauth.example/token")
+    monkeypatch.setenv("GIGACHAT_API_URL", "https://api.example")
+    monkeypatch.setenv("GIGACHAT_VERIFY_SSL", "false")
+    monkeypatch.setattr(provider, "_gigachat_cached_config", None)
+    monkeypatch.setattr(provider, "_gigachat_cached_token", "")
+    monkeypatch.setattr(provider, "_gigachat_cached_expires_at", 0.0)
+    responses = [
+        {"access_token": "token", "expires_at": 4102444800000},
+        {"choices": [{"message": {"content": "ok"}}]},
+    ]
+    contexts = []
+
+    class Response:
+        def __init__(self, value):
+            self.value = value
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return json.dumps(self.value).encode()
+
+    def fake_urlopen(request, timeout, **kwargs):
+        contexts.append(kwargs.get("context"))
+        return Response(responses.pop(0))
+
+    monkeypatch.setattr(provider.urllib.request, "urlopen", fake_urlopen)
+    assert provider.provider_completion("hello") == "ok"
+    assert len(contexts) == 2
+    assert all(context is not None for context in contexts)
+    assert all(context.verify_mode == 0 and not context.check_hostname for context in contexts)
+
+
 
 def test_provider_unavailable_timeout_and_invalid_json(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")

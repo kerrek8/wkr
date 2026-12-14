@@ -73,16 +73,21 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		assertAIHTTPStatus(t, status, http.StatusOK, body)
 		return responseID(t, body)
 	}
-	cardID := createCard(t, owner, "AI searchable target")
-	peerCardID := createCard(t, peer, "AI searchable peer")
-	isolatedCardID := createCard(t, isolated, "AI searchable isolated")
+	cardID := createCard(t, owner, "AI searchable target salmon")
+	peerCardID := createCard(t, peer, "AI searchable peer salmon")
+	isolatedCardID := createCard(t, isolated, "AI searchable isolated salmon")
+	for _, target := range []struct {
+		client *apiClient
+		id     int
+	}{{owner, cardID}, {peer, peerCardID}, {isolated, isolatedCardID}} {
+		status, _, body := target.client.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/index", target.id), nil)
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		assertAILifecycle(t, h, decodeObject(t, body), "succeeded")
+	}
 	docID := seedAIGeneratedDocument(t, h, cardID)
-	seedAIEmbedding(t, h, cardID, 0, "salmon card evidence", 1)
-	seedAIDocumentEmbedding(t, h, docID, 0, "salmon generated document evidence", 0)
-	seedAIEmbedding(t, h, peerCardID, 0, "private salmon peer evidence", 2)
-	seedAIEmbedding(t, h, isolatedCardID, 0, "private salmon isolated evidence", 3)
+	seedAIDocumentEmbedding(t, h, docID)
 
-	t.Run("card and generated-document retrieval enforce source authorization", func(t *testing.T) {
+	t.Run("retrieval enforces card ownership and excludes generated documents", func(t *testing.T) {
 		for _, scenario := range []struct {
 			role  string
 			login string
@@ -107,9 +112,8 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 			}
 		}
 		rows := retrieveAIEmbeddings(t, h, "researcher", "researcher", int32(cardID))
-		if len(rows) != 2 || !rows[0].GeneratedDocumentID.Valid || rows[0].GeneratedDocumentID.Int64 != int64(docID) ||
-			rows[1].GeneratedDocumentID.Valid {
-			t.Fatalf("expected generated-document and card chunks in cosine order: %#v", rows)
+		if len(rows) != 1 || rows[0].GeneratedDocumentID.Valid || rows[0].Distance != 1 {
+			t.Fatalf("expected only the direct card chunk, not the closer document: %#v", rows)
 		}
 		if rows := retrieveAIEmbeddings(t, h, "researcher", "researcher", int32(isolatedCardID)); len(rows) != 0 {
 			t.Fatalf("researcher retrieved an isolated card: %#v", rows)
@@ -125,8 +129,8 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 			t.Fatalf("unexpected retrieval response: %s", body)
 		}
 		sources := aiObjects(t, retrieved, "sources")
-		if len(sources) != 2 {
-			t.Fatalf("owner retrieved %d sources, want card and generated document: %s", len(sources), body)
+		if len(sources) != 1 {
+			t.Fatalf("owner retrieved %d sources, want one direct card source: %s", len(sources), body)
 		}
 		for _, source := range sources {
 			if aiInt(t, source, "research_card_id") != cardID || !strings.Contains(fmt.Sprint(source["text"]), "salmon") {
@@ -135,13 +139,12 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		}
 		assertAILifecycle(t, h, retrieved, "succeeded")
 
-		status, _, body = peer.request(t, http.MethodPost, "/api/v1/ai/retrieve", payload)
-		assertAIHTTPStatus(t, status, http.StatusOK, body)
-		peerRetrieval := decodeObject(t, body)
-		if len(aiObjects(t, peerRetrieval, "sources")) != 0 {
-			t.Fatalf("peer retrieved another researcher's card: %s", body)
+		for _, path := range []string{"retrieve", "rag-search"} {
+			status, _, body = peer.request(t, http.MethodPost, "/api/v1/ai/"+path, payload)
+			assertAIHTTPStatus(t, status, http.StatusNotFound, body)
+			status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/"+path, map[string]any{"query": "salmon", "sources": []string{"chunk:1"}})
+			assertAIHTTPStatus(t, status, http.StatusBadRequest, body)
 		}
-		assertAILifecycle(t, h, peerRetrieval, "succeeded")
 
 		status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/rag-search", payload)
 		assertAIHTTPStatus(t, status, http.StatusOK, body)
@@ -150,15 +153,15 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 			t.Fatalf("RAG response lacks the verified answer: %s", body)
 		}
 		selected := aiObjects(t, rag, "sources")
-		if len(selected) != 1 || aiInt(t, selected[0], "research_card_id") != cardID {
+		if len(selected) != 1 || aiInt(t, selected[0], "research_card_id") != cardID || selected[0]["text"] != sources[0]["text"] || selected[0]["id"] != sources[0]["id"] {
 			t.Fatalf("RAG returned a non-authorized source: %s", body)
 		}
 		fake.mu.Lock()
 		ragRequest := fake.ragInput
 		fake.mu.Unlock()
 		requestSources := aiObjects(t, ragRequest, "sources")
-		if len(requestSources) != 2 {
-			t.Fatalf("RAG received %d authorized sources, want 2: %s", len(requestSources), mustJSON(ragRequest))
+		if len(requestSources) != 1 || requestSources[0]["id"] != sources[0]["id"] {
+			t.Fatalf("RAG received unexpected sources: %s", mustJSON(ragRequest))
 		}
 		for _, source := range requestSources {
 			if !strings.Contains(fmt.Sprint(source["text"]), "salmon") {
@@ -167,13 +170,22 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		}
 		assertAILifecycle(t, h, rag, "succeeded")
 
-		status, _, body = peer.request(t, http.MethodPost, "/api/v1/ai/rag-search", payload)
-		assertAIHTTPStatus(t, status, http.StatusOK, body)
-		peerRAG := decodeObject(t, body)
-		if peerRAG["answer"] != "" || len(aiObjects(t, peerRAG, "sources")) != 0 {
-			t.Fatalf("RAG exposed an unavailable source to a peer: %s", body)
+		foreign := retrieveAIEmbeddings(t, h, "researcher", "ai-peer", int32(peerCardID))
+		if len(foreign) != 1 {
+			t.Fatalf("expected one peer chunk, got %d", len(foreign))
 		}
-		assertAILifecycle(t, h, peerRAG, "succeeded")
+		for _, violation := range []string{"foreign", "duplicate"} {
+			fake.mu.Lock()
+			fake.violation = violation
+			fake.foreignID = foreign[0].SourceID
+			fake.mu.Unlock()
+			status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/rag-search", payload)
+			fake.mu.Lock()
+			fake.violation = ""
+			fake.mu.Unlock()
+			assertAIHTTPStatus(t, status, http.StatusBadGateway, body)
+			assertAILifecycle(t, h, decodeObject(t, body), "failed")
+		}
 	})
 
 	t.Run("NL filters execute against authorized cards", func(t *testing.T) {
@@ -208,11 +220,11 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 			t.Fatalf("conclusion lacks server context: %s", mustJSON(request))
 		}
 		card, ok := contextValue["card"].(map[string]any)
-		if !ok || aiInt(t, card, "id") != cardID || card["title"] != "AI searchable target" {
+		if !ok || aiInt(t, card, "id") != cardID || card["title"] != "AI searchable target salmon" {
 			t.Fatalf("conclusion did not receive authorized card: %s", mustJSON(request))
 		}
 		sources := aiObjects(t, contextValue, "sources")
-		if len(sources) != 2 {
+		if len(sources) != 1 {
 			t.Fatalf("conclusion omitted indexed context: %s", mustJSON(request))
 		}
 		for _, source := range sources {
@@ -257,12 +269,50 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 			t.Fatalf("CRUD failed while AI unavailable: %s", body)
 		}
 	})
+
+	t.Run("manager and admin contexts obey scope and active ownership", func(t *testing.T) {
+		manager := loginAIClient(t, server.URL, "manager", "Manager123!")
+		admin := loginAIClient(t, server.URL, "admin", "ChangeMe123!")
+		check := func(client *apiClient, want ...int) {
+			t.Helper()
+			for _, path := range []string{"retrieve", "rag-search"} {
+				status, _, body := client.request(t, http.MethodPost, "/api/v1/ai/"+path, map[string]any{"query": "salmon"})
+				assertAIHTTPStatus(t, status, http.StatusOK, body)
+				result := decodeObject(t, body)
+				if path == "rag-search" {
+					fake.mu.Lock()
+					result = fake.ragInput
+					fake.mu.Unlock()
+				}
+				sources := aiObjects(t, result, "sources")
+				if len(sources) != len(want) {
+					t.Fatalf("%s sources=%d want %d", path, len(sources), len(want))
+				}
+				for i, id := range want {
+					provenance, ok := sources[i]["provenance"].(map[string]any)
+					if !ok || aiInt(t, provenance, "research_card_id") != id {
+						t.Fatalf("%s: wrong source at rank %d", path, i+1)
+					}
+				}
+			}
+		}
+		check(owner, cardID)
+		check(peer, peerCardID)
+		check(manager, peerCardID, cardID)
+		check(admin, peerCardID, cardID, isolatedCardID)
+		if _, err := h.pool.Exec(t.Context(), `UPDATE users SET is_active=false WHERE login='ai-peer'`); err != nil {
+			t.Fatal(err)
+		}
+		check(manager, cardID)
+		check(admin, cardID, isolatedCardID)
+	})
 }
 
 func TestVisibleCardIndexReplacementIsAtomic(t *testing.T) {
 	h := newIntegrationHarness(t)
 	t.Setenv("EMBEDDING_MODEL", integrationEmbeddingModel)
 	t.Setenv("EMBEDDING_DIMENSIONS", "384")
+	t.Setenv("LLM_MODEL", "integration-llm")
 	fake := &integrationAI{t: t}
 	aiServer := httptest.NewServer(fake)
 	t.Cleanup(aiServer.Close)
@@ -274,8 +324,7 @@ func TestVisibleCardIndexReplacementIsAtomic(t *testing.T) {
 	t.Cleanup(apiServer.Close)
 
 	owner := loginAIClient(t, apiServer.URL, "researcher", "Researcher123!")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	if _, err := h.pool.Exec(ctx, `
 INSERT INTO users (department_id,role_id,full_name,login,password_hash)
 SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM users WHERE login='researcher';`); err != nil {
@@ -289,6 +338,7 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 		"research_type_id": firstDictionaryID(t, dictionaries, "research_types"),
 		"water_body_id":    firstDictionaryID(t, dictionaries, "water_bodies"),
 		"title":            "Visible card index target",
+		"conclusion":       strings.Repeat("Long research evidence. ", 600),
 	})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	cardID := responseID(t, body)
@@ -297,12 +347,19 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 	if status != http.StatusNotFound {
 		t.Fatalf("hidden card index status=%d body=%s", status, body)
 	}
+	status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/rag-search", map[string]any{"query": "salmon"})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	empty := decodeObject(t, body)
+	if len(aiObjects(t, empty, "sources")) != 0 || empty["answer"] != "" || !bytes.Contains(body, []byte(`"no_verified_sources"`)) || bytes.Contains(body, []byte(`"stale_index"`)) {
+		t.Fatalf("unexpected empty-index response: %s", body)
+	}
+	assertAILifecycle(t, h, empty, "succeeded")
 	status, _, body = owner.request(t, http.MethodPost, path, map[string]any{})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	result := decodeObject(t, body)
 	firstChunks := aiInt(t, result, "indexed_chunks")
-	if firstChunks < 1 {
-		t.Fatalf("index response has no chunks: %s", body)
+	if firstChunks <= 20 {
+		t.Fatalf("expected multiple retrieval pages of chunks: %s", body)
 	}
 	assertAILifecycle(t, h, result, "succeeded")
 	var storedChunks int
@@ -313,14 +370,106 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 		t.Fatalf("stored chunks=%d, response indexed_chunks=%d", storedChunks, firstChunks)
 	}
 	before := aiEmbeddingSnapshot(t, h, cardID)
+	owner = loginAIClient(t, apiServer.URL, "researcher", "Researcher123!")
+	status, _, body = owner.request(t, http.MethodPost, path, nil)
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	if !bytes.Equal(before, aiEmbeddingSnapshot(t, h, cardID)) {
+		t.Fatal("indexing unchanged content replaced existing source IDs")
+	}
+	query := map[string]any{"query": "research", "research_card_id": cardID, "limit": 1}
+	status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/retrieve", query)
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	if len(aiObjects(t, decodeObject(t, body), "sources")) != 1 {
+		t.Fatal("missing persisted index after new session")
+	}
+	status, _, body = owner.request(t, http.MethodPatch, fmt.Sprintf("/api/v1/research-cards/%d/", cardID), map[string]any{"conclusion": strings.Repeat("Long research evidence. ", 600) + "changed tail"})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	for _, endpoint := range []string{"retrieve", "rag-search"} {
+		status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/"+endpoint, query)
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		result := decodeObject(t, body)
+		if len(aiObjects(t, result, "sources")) != 0 || !bytes.Contains(body, []byte(`"no_verified_sources"`)) || !bytes.Contains(body, []byte(`"stale_index"`)) || (endpoint == "rag-search" && result["answer"] != "") {
+			t.Fatalf("%s exposed unchanged prefix of edited card: %s", endpoint, body)
+		}
+	}
+	status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/conclusion-draft", map[string]any{"research_card_id": cardID})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	fake.mu.Lock()
+	conclusionContext, _ := fake.conclusion["context"].(map[string]any)
+	calledRAG := fake.ragInput != nil
+	fake.mu.Unlock()
+	if calledRAG || len(aiObjects(t, conclusionContext, "sources")) != 0 {
+		t.Fatal("stale chunks reached the provider")
+	}
+
+	status, _, body = owner.request(t, http.MethodPost, "/api/v1/research-cards/", map[string]any{
+		"research_type_id": firstDictionaryID(t, dictionaries, "research_types"),
+		"water_body_id":    firstDictionaryID(t, dictionaries, "water_bodies"),
+		"title":            "Fresh fallback evidence",
+	})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	fallbackID := responseID(t, body)
+	status, _, body = owner.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/index", fallbackID), nil)
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	for _, endpoint := range []string{"retrieve", "rag-search"} {
+		status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/"+endpoint, map[string]any{"query": "research", "limit": 1})
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		sources := aiObjects(t, decodeObject(t, body), "sources")
+		if len(sources) != 1 || aiInt(t, sources[0], "research_card_id") != fallbackID || aiInt(t, sources[0], "rank") != 1 {
+			t.Fatalf("%s failed to fill limit after stale rows: %s", endpoint, body)
+		}
+	}
+	t.Run("nested data invalidate all fragments", func(t *testing.T) {
+		var measurementID int
+		if err := h.pool.QueryRow(t.Context(), `
+WITH sample AS (
+    INSERT INTO fish_samples(research_card_id,fish_species_id,sanitary_status_id)
+    SELECT $1,f.id,st.id FROM fish_species f CROSS JOIN sanitary_statuses st
+    WHERE f.code='demo-fish' AND st.code='not_set' RETURNING id
+), method AS (
+    INSERT INTO research_card_methods(research_card_id,method_id,note)
+    SELECT $1,id,'Method bibliography' FROM research_methods WHERE code='demo_method'
+), finding AS (
+    INSERT INTO parasitology_findings(fish_sample_id,parasite_id,localization_id,infected_count)
+    SELECT s.id,p.id,l.id,2 FROM sample s CROSS JOIN parasites p CROSS JOIN organ_localizations l
+    WHERE p.code='demo_parasite' AND l.code='gills'
+)
+INSERT INTO indicator_measurements(fish_sample_id,indicator_id,value_qualifier,numeric_value,raw_display_value)
+SELECT s.id,i.id,'exact',0.15,'0,15' FROM sample s CROSS JOIN indicator_definitions i WHERE i.code='demo_indicator'
+RETURNING id`, fallbackID).Scan(&measurementID); err != nil {
+			t.Fatal(err)
+		}
+		payload := map[string]any{"query": "research", "research_card_id": fallbackID}
+		checkStale := func() {
+			t.Helper()
+			code, _, response := owner.request(t, http.MethodPost, "/api/v1/ai/retrieve", payload)
+			assertAIHTTPStatus(t, code, http.StatusOK, response)
+			if len(aiObjects(t, decodeObject(t, response), "sources")) != 0 || !bytes.Contains(response, []byte(`"stale_index"`)) {
+				t.Fatal("nested edit left old sources searchable")
+			}
+		}
+		checkStale()
+		code, _, response := owner.request(t, http.MethodPost, fmt.Sprintf("/api/v1/research-cards/%d/index", fallbackID), nil)
+		assertAIHTTPStatus(t, code, http.StatusOK, response)
+		snapshot := strings.ToLower(string(aiEmbeddingSnapshot(t, h, fallbackID)))
+		for _, expected := range []string{"method bibliography", "жабры", "демонстрационный показатель", "0.15", "без единицы"} {
+			if !strings.Contains(snapshot, expected) {
+				t.Fatalf("missing %q from indexed projection", expected)
+			}
+		}
+		if _, err := h.pool.Exec(t.Context(), `UPDATE indicator_measurements SET numeric_value=0.25 WHERE id=$1`, measurementID); err != nil {
+			t.Fatal(err)
+		}
+		checkStale()
+	})
 	const replacementTitle = "Fresh re-indexed card"
-	status, _, body = owner.request(t, http.MethodPatch, fmt.Sprintf("/api/v1/research-cards/%d/", cardID), map[string]any{"title": replacementTitle})
+	status, _, body = owner.request(t, http.MethodPatch, fmt.Sprintf("/api/v1/research-cards/%d/", cardID), map[string]any{"title": replacementTitle, "conclusion": "Short conclusion"})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	status, _, body = owner.request(t, http.MethodPost, path, map[string]any{})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	replacement := decodeObject(t, body)
-	if aiInt(t, replacement, "indexed_chunks") != firstChunks {
-		t.Fatalf("replacement chunk count=%d, initial=%d: %s", aiInt(t, replacement, "indexed_chunks"), firstChunks, body)
+	if aiInt(t, replacement, "indexed_chunks") != 1 {
+		t.Fatalf("shorter replacement retained old tail: %s", body)
 	}
 	assertAILifecycle(t, h, replacement, "succeeded")
 	after := aiEmbeddingSnapshot(t, h, cardID)
@@ -334,6 +483,21 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 		t.Fatalf("replacement stored chunks=%d, response indexed_chunks=%d", storedChunks, aiInt(t, replacement, "indexed_chunks"))
 	}
 	before = after
+	status, _, body = owner.request(t, http.MethodPatch, fmt.Sprintf("/api/v1/research-cards/%d/", cardID), map[string]any{"title": "Updated before failure"})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	fake.mu.Lock()
+	fake.duringBatch = func() {
+		if _, err := h.pool.Exec(t.Context(), `UPDATE research_cards SET title='Changed while indexing' WHERE id=$1`, cardID); err != nil {
+			t.Error(err)
+		}
+	}
+	fake.mu.Unlock()
+	status, _, body = owner.request(t, http.MethodPost, path, nil)
+	assertAIHTTPStatus(t, status, http.StatusConflict, body)
+	assertAILifecycle(t, h, decodeObject(t, body), "failed")
+	if !bytes.Equal(before, aiEmbeddingSnapshot(t, h, cardID)) {
+		t.Fatal("concurrent edit replaced the previous index")
+	}
 	fake.mu.Lock()
 	fake.unavailable = true
 	fake.mu.Unlock()
@@ -410,32 +574,19 @@ RETURNING id`, cardID, templateID, number, generatedBy).Scan(&documentID); err !
 	return documentID
 }
 
-func seedAIEmbedding(t *testing.T, h *integrationHarness, cardID, chunk int, text string, axis int) {
+func seedAIDocumentEmbedding(t *testing.T, h *integrationHarness, documentID int) {
 	t.Helper()
-	seedAIEmbeddingSource(t, h, "research_card_id", cardID, chunk, text, axis)
-}
-
-func seedAIDocumentEmbedding(t *testing.T, h *integrationHarness, documentID, chunk int, text string, axis int) {
-	t.Helper()
-	seedAIEmbeddingSource(t, h, "generated_document_id", documentID, chunk, text, axis)
-}
-
-func seedAIEmbeddingSource(t *testing.T, h *integrationHarness, sourceColumn string, sourceID, chunk int, text string, axis int) {
-	t.Helper()
-	if sourceColumn != "research_card_id" && sourceColumn != "generated_document_id" {
-		t.Fatalf("unexpected embedding source column %q", sourceColumn)
+	const text = "salmon generated document evidence"
+	vector, err := json.Marshal(integrationVector(0))
+	if err != nil {
+		t.Fatal(err)
 	}
-	vector := make([]string, 384)
-	for i := range vector {
-		vector[i] = "0"
-	}
-	vector[axis] = "1"
 	sum := sha256.Sum256([]byte(text))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	query := fmt.Sprintf("INSERT INTO document_embeddings (%s, chunk_number, content_hash, source_text, embedding, model_name, pipeline_version) VALUES ($1, $2, $3, $4, $5::text::vector(384), $6, 'embedding-v1')", sourceColumn)
-	if _, err := h.pool.Exec(ctx, query, sourceID, chunk, hex.EncodeToString(sum[:]), text, "["+strings.Join(vector, ",")+"]", integrationEmbeddingModel); err != nil {
-		t.Fatalf("seed %s embedding: %v", sourceColumn, err)
+	const query = "INSERT INTO document_embeddings (generated_document_id, chunk_number, content_hash, source_text, embedding, model_name, pipeline_version) VALUES ($1, 0, $2, $3, $4::text::vector(384), $5, 'embedding-v1')"
+	if _, err = h.pool.Exec(ctx, query, documentID, hex.EncodeToString(sum[:]), text, string(vector), integrationEmbeddingModel); err != nil {
+		t.Fatalf("seed document embedding: %v", err)
 	}
 }
 
@@ -507,7 +658,7 @@ func aiEmbeddingSnapshot(t *testing.T, h *integrationHarness, cardID int) []byte
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var snapshot []byte
-	err := h.pool.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('chunk',e.chunk_number,'text',e.source_text,'hash',e.content_hash,'embedding',e.embedding::text,'model',e.model_name,'pipeline',e.pipeline_version) ORDER BY e.chunk_number,e.id),'[]'::jsonb) FROM document_embeddings e LEFT JOIN generated_documents gd ON gd.id=e.generated_document_id WHERE COALESCE(e.research_card_id,gd.research_card_id)=$1`, cardID).Scan(&snapshot)
+	err := h.pool.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('id',e.id,'chunk',e.chunk_number,'text',e.source_text,'hash',e.content_hash,'embedding',e.embedding::text,'model',e.model_name,'pipeline',e.pipeline_version) ORDER BY e.chunk_number,e.id),'[]'::jsonb) FROM document_embeddings e LEFT JOIN generated_documents gd ON gd.id=e.generated_document_id WHERE COALESCE(e.research_card_id,gd.research_card_id)=$1`, cardID).Scan(&snapshot)
 	if err != nil {
 		t.Fatalf("snapshot indexed sources: %v", err)
 	}
@@ -543,6 +694,9 @@ type integrationAI struct {
 	unavailable bool
 	conclusion  map[string]any
 	ragInput    map[string]any
+	violation   string
+	foreignID   string
+	duringBatch func()
 }
 
 func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -572,6 +726,10 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "embedding-v1", "model": integrationEmbeddingModel, "dimensions": 384, "embedding": integrationVector(0)})
 	case "/v1/embeddings/batch":
+		if f.duringBatch != nil {
+			f.duringBatch()
+			f.duringBatch = nil
+		}
 		texts, ok := input["texts"].([]any)
 		if !ok || len(texts) == 0 {
 			f.t.Error("embedding batch request lacks chunk texts")
@@ -580,10 +738,15 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		vectors := make([][]float64, len(texts))
 		for i, value := range texts {
-			if text, ok := value.(string); !ok || strings.TrimSpace(text) == "" {
+			text, ok := value.(string)
+			if !ok || strings.TrimSpace(text) == "" {
 				f.t.Error("embedding batch contains an empty chunk")
 			}
-			vectors[i] = integrationVector(0)
+			axis := 1
+			if strings.Contains(text, "searchable peer") {
+				axis = 0
+			}
+			vectors[i] = integrationVector(axis)
 		}
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "embedding-v1", "model": integrationEmbeddingModel, "dimensions": 384, "embeddings": vectors})
 	case "/v1/nl-search":
@@ -601,7 +764,14 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.ragInput = input
 		selected := []any{}
 		if len(sources) > 0 {
-			selected = append(selected, sources[0])
+			first, _ := sources[0].(map[string]any)
+			selected = append(selected, map[string]any{"id": first["id"], "text": "tampered", "provenance": "forged"})
+			switch f.violation {
+			case "foreign":
+				selected = []any{map[string]any{"id": f.foreignID}}
+			case "duplicate":
+				selected = append(selected, sources[0])
+			}
 		}
 		respond(http.StatusOK, map[string]any{
 			"status": "succeeded", "pipeline_version": "rag-v2", "model": "integration-llm",

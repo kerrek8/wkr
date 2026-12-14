@@ -306,6 +306,15 @@ def test_rag_rejects_spoofed_source_ids():
     assert raised.value.detail["pipeline_version"] == "rag-v2"
     assert raised.value.detail["model"]
 
+def test_rag_rejects_duplicate_source_ids():
+    with pytest.raises(HTTPException) as raised:
+        rag.run(
+            RAGSearchRequest(query="what", sources=[RAGSource(id="authorized", text="safe")]),
+            lambda prompt: '{"answer":"found","source_ids":["authorized","authorized"]}',
+        )
+    assert raised.value.status_code == 502
+    assert raised.value.detail["error"]["code"] == "provider_invalid_response"
+
 
 def test_empty_rag_does_not_call_provider():
     def unexpected(prompt):

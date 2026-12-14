@@ -176,6 +176,12 @@ type GeneratedDocument struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
+type GeneratedDocumentCard struct {
+	GeneratedDocumentID int64 `json:"generated_document_id"`
+	ResearchCardID      int32 `json:"research_card_id"`
+	Position            int32 `json:"position"`
+}
+
 // Пакет импорта архивных файлов
 type ImportBatch struct {
 	ID        int64 `json:"id"`
@@ -215,6 +221,12 @@ type ImportFile struct {
 	Result         []byte             `json:"result"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ImportFileCard struct {
+	ImportFileID   int64 `json:"import_file_id"`
+	ResearchCardID int32 `json:"research_card_id"`
+	Position       int32 `json:"position"`
 }
 
 // Определение показателя

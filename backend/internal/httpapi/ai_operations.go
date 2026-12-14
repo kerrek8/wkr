@@ -54,7 +54,7 @@ func ragInputSources(sources []aiSource) []map[string]any {
 	result := make([]map[string]any, 0, len(sources))
 	for i := range sources {
 		source := &sources[i]
-		result = append(result, map[string]any{"id": source.ID, "text": source.Text, "title": fmt.Sprintf("Карточка %d, фрагмент %d", source.ResearchCardID, source.ChunkNumber), "provenance": source.Provenance})
+		result = append(result, map[string]any{"id": source.ID, "text": source.Text, "title": retrievalTitle(source), "provenance": source.Provenance})
 	}
 	return result
 }
@@ -78,6 +78,15 @@ func readAIRetrievalInput(w http.ResponseWriter, r *http.Request) (aiRetrievalIn
 	return input, true
 }
 
+func (s *server) authorizedRetrievalInput(w http.ResponseWriter, r *http.Request) (aiRetrievalInput, bool) {
+	input, ok := readAIRetrievalInput(w, r)
+	if ok && input.ResearchCardID != nil && !s.cardVisible(r.Context(), int(*input.ResearchCardID), userFromContext(r)) {
+		writeError(w, http.StatusNotFound, "not_found", "Карточка не найдена")
+		return input, false
+	}
+	return input, ok
+}
+
 func retrievalMetadata(input aiRetrievalInput) map[string]any {
 	metadata := map[string]any{"query_length": utf8.RuneCountInString(input.Query), "limit": *input.Limit}
 	if input.ResearchCardID != nil {
@@ -86,7 +95,7 @@ func retrievalMetadata(input aiRetrievalInput) map[string]any {
 	return metadata
 }
 
-func retrievalTitle(source aiSource) string {
+func retrievalTitle(source *aiSource) string {
 	if source.GeneratedDocumentID > 0 {
 		return fmt.Sprintf("Документ %d, фрагмент %d", source.GeneratedDocumentID, source.ChunkNumber)
 	}
@@ -95,7 +104,8 @@ func retrievalTitle(source aiSource) string {
 
 func retrievalResponseSources(sources []aiSource) []aiRetrievalSource {
 	result := make([]aiRetrievalSource, 0, len(sources))
-	for _, source := range sources {
+	for i := range sources {
+		source := &sources[i]
 		result = append(result, aiRetrievalSource{
 			ID: source.ID, Text: source.Text, Title: retrievalTitle(source), Provenance: source.Provenance,
 			Rank: source.Rank, Distance: source.Distance, ResearchCardID: source.ResearchCardID,
@@ -105,9 +115,17 @@ func retrievalResponseSources(sources []aiSource) []aiRetrievalSource {
 	return result
 }
 
-func retrievalWarnings(sources []aiSource, truncated bool) []string {
-	warnings := make([]string, 0, 2)
-	if truncated {
+type retrievalFlags struct {
+	truncated bool
+	stale     bool
+}
+
+func retrievalWarnings(sources []aiSource, flags retrievalFlags) []string {
+	warnings := make([]string, 0, 3)
+	if flags.stale {
+		warnings = append(warnings, "stale_index")
+	}
+	if flags.truncated {
 		warnings = append(warnings, "source_context_limited")
 	}
 	if len(sources) == 0 {
@@ -116,80 +134,88 @@ func retrievalWarnings(sources []aiSource, truncated bool) []string {
 	return warnings
 }
 
-func (s *server) retrieveAIContext(r *http.Request, input aiRetrievalInput, user currentUser) ([]aiSource, bool, error) {
+func (s *server) retrieveAIContext(r *http.Request, input aiRetrievalInput, user currentUser) ([]aiSource, retrievalFlags, error) {
+	var flags retrievalFlags
 	embedding, err := s.aiJSON(r, "/v1/embeddings", map[string]string{"text": input.Query})
 	if err != nil {
-		return nil, false, err
+		return nil, flags, err
 	}
-	if err := validateAIResult(embedding, "embedding-v1"); err != nil {
-		return nil, false, err
-	}
-	model, _ := embedding["model"].(string)
-	if model != s.embeddingModelName() {
-		return nil, false, classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "response_validation", "embedding_model_mismatch")
-	}
-	dimensions, ok := embedding["dimensions"].(float64)
-	if !ok || dimensions != 384 {
-		return nil, false, classifiedAIError(http.StatusBadGateway, "provider_invalid_response", "response_validation", "embedding_dimension_mismatch")
+	model := s.embeddingModelName()
+	if err = validateEmbeddingResult(embedding, model); err != nil {
+		return nil, flags, err
 	}
 	queryVector, err := vectorLiteral(embedding["embedding"])
 	if err != nil {
-		return nil, false, err
+		return nil, flags, err
 	}
 	cardID := int32(0)
 	if input.ResearchCardID != nil {
 		cardID = *input.ResearchCardID
 	}
-	rows, err := s.store.RetrieveVisibleEmbeddings(r.Context(), store.RetrieveVisibleEmbeddingsParams{
+	params := store.RetrieveVisibleEmbeddingsParams{
 		QueryVector: queryVector, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID),
-		CardID: cardID, ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1", ResultLimit: int32Value(*input.Limit),
-	})
-	if err != nil {
-		return nil, false, err
+		CardID: cardID, ModelName: model, PipelineVersion: "embedding-v1", ResultLimit: 20,
 	}
-	sources := make([]aiSource, 0, len(rows))
+	sources := make([]aiSource, 0, *input.Limit)
+	checked := make(map[int32]bool)
 	totalBytes := 0
-	truncated := false
-	for i := range rows {
-		row := &rows[i]
-		if len(row.SourceText) > maxRAGSourceBytes || totalBytes+len(row.SourceText) > maxRAGContextBytes {
-			truncated = true
-			break
+	ctx := r.Context()
+	err = s.readIndexSnapshot(ctx, func(q *store.Queries) error {
+		for {
+			rows, queryErr := q.RetrieveVisibleEmbeddings(ctx, params)
+			if queryErr != nil {
+				return queryErr
+			}
+			for i := range rows {
+				row := &rows[i]
+				current, known := checked[row.ResearchCardID]
+				if !known {
+					index, loadErr := s.loadCardIndex(ctx, q, row.ResearchCardID, user)
+					if loadErr != nil && !indexContentError(loadErr) {
+						return loadErr
+					}
+					current = index.current()
+					checked[row.ResearchCardID] = current
+				}
+				if !current {
+					flags.stale = true
+					if cardID != 0 {
+						return nil
+					}
+					continue
+				}
+				if len(row.SourceText) > maxRAGSourceBytes || totalBytes+len(row.SourceText) > maxRAGContextBytes {
+					flags.truncated = true
+					return nil
+				}
+				if math.IsNaN(row.Distance) || math.IsInf(row.Distance, 0) {
+					return classifiedAIError(http.StatusInternalServerError, "ai_persistence_error", "persistence", "invalid_retrieval_distance")
+				}
+				totalBytes += len(row.SourceText)
+				sources = append(sources, aiSource{
+					ID: row.SourceID, Rank: len(sources) + 1, Distance: row.Distance, ResearchCardID: row.ResearchCardID,
+					ChunkNumber: row.ChunkNumber, Text: row.SourceText, ContentHash: row.ContentHash, Model: row.ModelName,
+					PipelineVersion: row.PipelineVersion, Provenance: row.Provenance,
+				})
+				if len(sources) == *input.Limit {
+					return nil
+				}
+			}
+			if len(rows) < int(params.ResultLimit) {
+				return nil
+			}
+			params.ResultOffset += int64(len(rows))
 		}
-		if math.IsNaN(row.Distance) || math.IsInf(row.Distance, 0) {
-			return nil, false, classifiedAIError(http.StatusInternalServerError, "ai_persistence_error", "persistence", "invalid_retrieval_distance")
-		}
-		totalBytes += len(row.SourceText)
-		sources = append(sources, aiSource{
-			ID: row.SourceID, Rank: len(sources) + 1, Distance: row.Distance, ResearchCardID: row.ResearchCardID,
-			GeneratedDocumentID: row.GeneratedDocumentID.Int64, ChunkNumber: row.ChunkNumber,
-			Text: row.SourceText, ContentHash: row.ContentHash, Model: row.ModelName,
-			PipelineVersion: row.PipelineVersion, Provenance: json.RawMessage(row.Provenance),
-		})
-	}
-	return sources, truncated, nil
+	})
+	return sources, flags, err
 }
 
-func ragSearchInputSources(sources []aiSource) []map[string]any {
-	result := make([]map[string]any, 0, len(sources))
-	for _, source := range sources {
-		result = append(result, map[string]any{
-			"id": source.ID, "text": source.Text, "title": retrievalTitle(source), "provenance": source.Provenance,
-		})
-	}
-	return result
-}
-
-func ragResponseResult(answer string, sources []aiSource, truncated bool) map[string]any {
-	sourceIDs := make([]string, 0, len(sources))
-	for _, source := range sources {
-		sourceIDs = append(sourceIDs, source.ID)
-	}
-	warnings := retrievalWarnings(sources, truncated)
+func ragResponseResult(answer string, sources []aiSource, flags retrievalFlags) map[string]any {
+	warnings := retrievalWarnings(sources, flags)
 	return map[string]any{
 		"status": "succeeded", "pipeline_version": "rag-v2", "answer": answer,
 		"model": "", "sources": retrievalResponseSources(sources), "warnings": warnings,
-		"provenance": map[string]any{"source_ids": sourceIDs},
+		"provenance": map[string]any{"source_ids": sourceIDs(sources)},
 	}
 }
 
@@ -243,25 +269,36 @@ func (s *server) aiConclusionDraft(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "ai_persistence_error", "Не удалось зарегистрировать AI-запрос")
 		return
 	}
-	card, err := s.store.GetCardJSON(r.Context(), input.ResearchCardID)
+	var index cardIndex
+	err = s.readIndexSnapshot(r.Context(), func(q *store.Queries) error {
+		var loadErr error
+		index, loadErr = s.loadCardIndex(r.Context(), q, input.ResearchCardID, user)
+		if indexContentError(loadErr) {
+			return nil
+		}
+		return loadErr
+	})
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
 	}
+	card := index.card
 	if len(card) > 128<<10 || !json.Valid(card) {
 		s.failAI(w, r, run, invalidAI())
 		return
 	}
-	rows, err := s.store.ListVisibleCardEmbeddingSources(r.Context(), store.ListVisibleCardEmbeddingSourcesParams{CardID: input.ResearchCardID, Role: user.Role, UserID: int32Value(user.ID), DepartmentID: int32Value(user.DepartmentID), ModelName: s.embeddingModelName(), PipelineVersion: "embedding-v1", ResultLimit: 10})
-	if err != nil {
-		s.failAI(w, r, run, err)
-		return
+	rows := index.stored
+	stale := len(rows) > 0 && !index.current()
+	if stale {
+		rows = nil
+	} else if len(rows) > 10 {
+		rows = rows[:10]
 	}
 	sources := make([]aiSource, 0, len(rows))
 	textBytes := 0
 	for i := range rows {
 		row := &rows[i]
-		if len(row.SourceText) > 16000 || textBytes+len(row.SourceText) > 40000 {
+		if len(row.SourceText) > maxRAGSourceBytes || textBytes+len(row.SourceText) > maxRAGContextBytes {
 			break
 		}
 		textBytes += len(row.SourceText)
@@ -283,6 +320,10 @@ func (s *server) aiConclusionDraft(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
+	}
+	if stale {
+		warnings, _ := result["warnings"].([]any)
+		result["warnings"] = append(warnings, "stale_index")
 	}
 	s.completeAI(w, r, run, result)
 }
@@ -380,7 +421,7 @@ func (s *server) aiNLSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) aiRetrieve(w http.ResponseWriter, r *http.Request) {
-	input, ok := readAIRetrievalInput(w, r)
+	input, ok := s.authorizedRetrievalInput(w, r)
 	if !ok {
 		return
 	}
@@ -390,7 +431,7 @@ func (s *server) aiRetrieve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "ai_persistence_error", "Не удалось зарегистрировать AI-запрос")
 		return
 	}
-	sources, truncated, err := s.retrieveAIContext(r, input, user)
+	sources, flags, err := s.retrieveAIContext(r, input, user)
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
@@ -398,14 +439,14 @@ func (s *server) aiRetrieve(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{
 		"status": "succeeded", "pipeline_version": "retrieval-v1", "model": s.embeddingModelName(),
 		"dimensions": 384, "sources": retrievalResponseSources(sources),
-		"warnings":   retrievalWarnings(sources, truncated),
+		"warnings":   retrievalWarnings(sources, flags),
 		"provenance": map[string]any{"source_ids": sourceIDs(sources), "retrieval_pipeline_version": "retrieval-v1"},
 	}
 	s.completeAI(w, r, run, result)
 }
 
 func (s *server) aiRAGSearch(w http.ResponseWriter, r *http.Request) {
-	input, ok := readAIRetrievalInput(w, r)
+	input, ok := s.authorizedRetrievalInput(w, r)
 	if !ok {
 		return
 	}
@@ -415,19 +456,19 @@ func (s *server) aiRAGSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "ai_persistence_error", "Не удалось зарегистрировать AI-запрос")
 		return
 	}
-	sources, truncated, err := s.retrieveAIContext(r, input, user)
+	sources, flags, err := s.retrieveAIContext(r, input, user)
 	if err != nil {
 		s.failAI(w, r, run, err)
 		return
 	}
 	if len(sources) == 0 {
-		result := ragResponseResult("", nil, truncated)
+		result := ragResponseResult("", nil, flags)
 		result["model"] = run.model
 		s.completeAI(w, r, run, result)
 		return
 	}
 	answer, err := s.aiJSON(r, "/v1/rag-search", map[string]any{
-		"query": input.Query, "sources": ragSearchInputSources(sources), "top_k": *input.Limit,
+		"query": input.Query, "sources": ragInputSources(sources), "top_k": *input.Limit,
 	})
 	if err == nil {
 		err = validateAIResult(answer, run.version)
@@ -461,15 +502,15 @@ func (s *server) aiRAGSearch(w http.ResponseWriter, r *http.Request) {
 	if len(selected) == 0 {
 		text = ""
 	}
-	result := ragResponseResult(text, selected, truncated)
+	result := ragResponseResult(text, selected, flags)
 	result["model"] = run.model
 	s.completeAI(w, r, run, result)
 }
 
 func sourceIDs(sources []aiSource) []string {
 	ids := make([]string, 0, len(sources))
-	for _, source := range sources {
-		ids = append(ids, source.ID)
+	for i := range sources {
+		ids = append(ids, sources[i].ID)
 	}
 	return ids
 }

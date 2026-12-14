@@ -45,23 +45,35 @@ func (q *Queries) CreateFileImportError(ctx context.Context, arg CreateFileImpor
 }
 
 const createGeneratedDocument = `-- name: CreateGeneratedDocument :one
-INSERT INTO generated_documents (research_card_id,template_id,document_number,document_date,content_type,content,sha256_hash,generated_by,generation_metadata)
-VALUES ($1,$2,$3,CURRENT_DATE,$4,$5,$6,$7,$8) RETURNING id
+WITH inserted AS (
+    INSERT INTO generated_documents (research_card_id,template_id,document_number,document_date,content_type,content,sha256_hash,generated_by,generation_metadata)
+    VALUES (CASE WHEN jsonb_array_length($1::jsonb) = 1 THEN $2::int ELSE NULL END,
+            $3,$4,CURRENT_DATE,$5,$6,
+            $7,$8,$9) RETURNING id
+), links AS (
+    INSERT INTO generated_document_cards (generated_document_id,research_card_id,position)
+    SELECT inserted.id, ids.value::int, ids.ordinality::int FROM inserted,
+    jsonb_array_elements_text($1::jsonb) WITH ORDINALITY AS ids(value, ordinality)
+    RETURNING generated_document_id
+)
+SELECT id FROM inserted WHERE EXISTS (SELECT 1 FROM links WHERE links.generated_document_id = inserted.id)
 `
 
 type CreateGeneratedDocumentParams struct {
-	ResearchCardID     pgtype.Int4 `json:"research_card_id"`
-	TemplateID         int32       `json:"template_id"`
-	DocumentNumber     string      `json:"document_number"`
-	ContentType        string      `json:"content_type"`
-	Content            []byte      `json:"content"`
-	Sha256Hash         string      `json:"sha256_hash"`
-	GeneratedBy        int32       `json:"generated_by"`
-	GenerationMetadata []byte      `json:"generation_metadata"`
+	CardIds            []byte `json:"card_ids"`
+	ResearchCardID     int32  `json:"research_card_id"`
+	TemplateID         int32  `json:"template_id"`
+	DocumentNumber     string `json:"document_number"`
+	ContentType        string `json:"content_type"`
+	Content            []byte `json:"content"`
+	Sha256Hash         string `json:"sha256_hash"`
+	GeneratedBy        int32  `json:"generated_by"`
+	GenerationMetadata []byte `json:"generation_metadata"`
 }
 
 func (q *Queries) CreateGeneratedDocument(ctx context.Context, arg CreateGeneratedDocumentParams) (int64, error) {
 	row := q.db.QueryRow(ctx, createGeneratedDocument,
+		arg.CardIds,
 		arg.ResearchCardID,
 		arg.TemplateID,
 		arg.DocumentNumber,
@@ -115,12 +127,14 @@ func (q *Queries) CreateImportError(ctx context.Context, arg CreateImportErrorPa
 }
 
 const createImportedCard = `-- name: CreateImportedCard :one
-INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,conclusion)
-VALUES ($1::varchar,(SELECT id FROM research_types ORDER BY id LIMIT 1),(SELECT id FROM water_bodies ORDER BY id LIMIT 1),(SELECT id FROM card_statuses WHERE code='draft'),$2::int,$3::varchar,NULLIF($4::text,''),NULLIF($5::text,'')::date,NULLIF($6::text,'')::date,NULLIF($7::text,'')::date,NULLIF($8::text,'')::date,NULLIF($9::text,'')) RETURNING id
+INSERT INTO research_cards (card_number,research_type_id,water_body_id,status_id,created_by,title,catch_period_text,catch_date_start,catch_date_end,analysis_date_start,analysis_date_end,clinical_summary,conclusion)
+VALUES ($1::varchar,$2::int,$3::int,(SELECT id FROM card_statuses WHERE code='draft'),$4::int,$5::varchar,NULLIF($6::text,''),NULLIF($7::text,'')::date,NULLIF($8::text,'')::date,NULLIF($9::text,'')::date,NULLIF($10::text,'')::date,NULLIF($11::text,''),NULLIF($12::text,'')) RETURNING id
 `
 
 type CreateImportedCardParams struct {
 	CardNumber        string `json:"card_number"`
+	ResearchTypeID    int32  `json:"research_type_id"`
+	WaterBodyID       int32  `json:"water_body_id"`
 	CreatedBy         int32  `json:"created_by"`
 	Title             string `json:"title"`
 	CatchPeriodText   string `json:"catch_period_text"`
@@ -128,12 +142,15 @@ type CreateImportedCardParams struct {
 	CatchDateEnd      string `json:"catch_date_end"`
 	AnalysisDateStart string `json:"analysis_date_start"`
 	AnalysisDateEnd   string `json:"analysis_date_end"`
+	ClinicalSummary   string `json:"clinical_summary"`
 	Conclusion        string `json:"conclusion"`
 }
 
 func (q *Queries) CreateImportedCard(ctx context.Context, arg CreateImportedCardParams) (int32, error) {
 	row := q.db.QueryRow(ctx, createImportedCard,
 		arg.CardNumber,
+		arg.ResearchTypeID,
+		arg.WaterBodyID,
 		arg.CreatedBy,
 		arg.Title,
 		arg.CatchPeriodText,
@@ -141,6 +158,7 @@ func (q *Queries) CreateImportedCard(ctx context.Context, arg CreateImportedCard
 		arg.CatchDateEnd,
 		arg.AnalysisDateStart,
 		arg.AnalysisDateEnd,
+		arg.ClinicalSummary,
 		arg.Conclusion,
 	)
 	var id int32
@@ -399,44 +417,17 @@ func (q *Queries) GetDocumentCard(ctx context.Context, id int32) (GetDocumentCar
 const getGeneratedDocument = `-- name: GetGeneratedDocument :one
 SELECT d.research_card_id AS research_card_id,d.document_number AS document_number,d.content_type AS content_type,d.content AS content
 FROM generated_documents d
-WHERE d.id=$1::bigint AND (
-  $2::text='admin'
-  OR (
-    $2::text='researcher'
-    AND EXISTS (
-      SELECT 1 FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-    )
-    AND NOT EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-      LEFT JOIN research_cards c ON c.id=selected.card_id::int
-      WHERE c.id IS NULL OR c.created_by<>$3::int
-    )
-  )
-  OR (
-    $2::text='lab_manager'
-    AND EXISTS (
-      SELECT 1 FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-    )
-    AND NOT EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements_text(COALESCE(
-        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
-        jsonb_build_array(d.research_card_id)
-      )) AS selected(card_id)
-      LEFT JOIN research_cards c ON c.id=selected.card_id::int
-      LEFT JOIN users owner ON owner.id=c.created_by
-      WHERE c.id IS NULL OR owner.department_id<>$4::int
-    )
+WHERE d.id=$1::bigint
+AND EXISTS (SELECT 1 FROM generated_document_cards link WHERE link.generated_document_id = d.id)
+AND NOT EXISTS (
+  SELECT 1 FROM generated_document_cards link
+  LEFT JOIN research_cards c ON c.id = link.research_card_id
+  LEFT JOIN users owner ON owner.id = c.created_by
+  WHERE link.generated_document_id = d.id AND (
+    c.id IS NULL OR ($2::text <> 'admin' AND NOT (
+      ($2::text='researcher' AND c.created_by=$3::int)
+      OR ($2::text='lab_manager' AND owner.department_id=$4::int)
+    ))
   )
 )
 `
@@ -525,6 +516,21 @@ func (q *Queries) ImportFileExists(ctx context.Context, arg ImportFileExistsPara
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const linkImportedCard = `-- name: LinkImportedCard :exec
+INSERT INTO import_file_cards (import_file_id, research_card_id, position) VALUES ($1,$2,$3)
+`
+
+type LinkImportedCardParams struct {
+	ImportFileID   int64 `json:"import_file_id"`
+	ResearchCardID int32 `json:"research_card_id"`
+	Position       int32 `json:"position"`
+}
+
+func (q *Queries) LinkImportedCard(ctx context.Context, arg LinkImportedCardParams) error {
+	_, err := q.db.Exec(ctx, linkImportedCard, arg.ImportFileID, arg.ResearchCardID, arg.Position)
+	return err
 }
 
 const listAuditLogs = `-- name: ListAuditLogs :many

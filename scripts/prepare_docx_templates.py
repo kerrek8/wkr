@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Create versioned, sanitized DOCX fixtures from local ignored originals.
-
-Inputs are kept under docs/user/ (ignored by Git). Outputs are deterministic and
-contain Word-native placeholder runs while retaining the source page/table layout.
-"""
+"""Prepare deterministic Word templates from the four local, ignored DOCX originals."""
 
 from __future__ import annotations
 
@@ -15,304 +11,269 @@ import re
 import unicodedata
 import zipfile
 from pathlib import Path
-from xml.etree import ElementTree as ET
 
-W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-NS = {"w": W}
-ET.register_namespace("w", W)
+from docx import Document
+from docx.document import Document as WordDocument
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
+from lxml import etree
 
-APPENDIX_FIELDS = [
-    "{{row.number}}",
-    "{{organization.name}}",
-    "{{sample.zone}}",
-    "{{sample.subzone}}",
-    "{{sample.catch_area}}",
-    "{{sample.catch_period}}",
-    "{{sample.fish_species}}",
-    "{{sample.measurements.Pb}}",
-    "{{sample.measurements.Cd}}",
-    "{{sample.measurements.Hg}}",
-    "{{sample.measurements.As}}",
-    "{{sample.measurements.nitrosamines}}",
-    "{{sample.measurements.hch}}",
-    "{{sample.measurements.ddt}}",
-    "{{sample.measurements.pcb}}",
-    "{{sample.measurements.cs137_134}}",
-    "{{sample.measurements.sr90}}",
-    "{{sample.parasitology}}",
-]
-PROTOCOL_FIELDS = [
-    "{{sample.fish_species}}",
-    "{{sample.age}}",
-    "{{sample.finding.parasite}}",
-    "{{sample.finding.prevalence}}",
-    "{{sample.finding.intensity}}",
-    "{{sample.finding.abundance}}",
-]
+SOURCES = (
+    ("Протокол исследований.docx", "protocol.docx", "protocol"),
+    ("Приложение А  Форма 4  1 кв. 2022 г.docx", "appendix-a-q1.docx", "appendix_a"),
+    ("Приложение А.docx", "appendix-a-q3.docx", "appendix_a"),
+    ("Приложение 4 кв 2022.docx", "appendix-a-q4.docx", "appendix_a"),
+)
+APPENDIX_FIELDS = (
+    "row.number", "organization.name", "sample.zone", "sample.subzone", "sample.catch_area",
+    "sample.catch_period", "sample.fish_species", "sample.measurements.pb", "sample.measurements.cd",
+    "sample.measurements.hg", "sample.measurements.as", "sample.measurements.nitrosamines",
+    "sample.measurements.hch", "sample.measurements.ddt", "sample.measurements.pcb",
+    "sample.measurements.cs137_134", "sample.measurements.sr90", "sample.parasitology",
+)
+PROTOCOL_FIELDS = (
+    "sample.fish_species", "sample.age", "sample.finding.parasite", "sample.finding.prevalence",
+    "sample.finding.intensity", "sample.finding.abundance",
+)
 SENSITIVE_PATTERNS = (
     re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
     re.compile(r"\b\d{6}\s*,?\s*(?:г\.|город)\s*[А-ЯЁ]", re.IGNORECASE),
     re.compile(r"\b[А-ЯЁ][а-яё-]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.(?!\w)"),
 )
 
-SOURCES = {
-    "Протокол исследований.docx": ("Протокол исследований.docx", "protocol.docx", "protocol"),
-    "Приложение А.docx": ("Приложение А.docx", "appendix-a-q3.docx", "appendix_a"),
-    "Приложение А Форма 4 1 кв. 2022 г.docx": (
-        "Приложение А  Форма 4  1 кв. 2022 г.docx",
-        "appendix-a-q1.docx",
-        "appendix_a",
-    ),
-    "Приложение 4 кв 2022.docx": ("Приложение 4 кв 2022.docx", "appendix-a-q4.docx", "appendix_a"),
-}
+
+def remove(element) -> None:
+    element.getparent().remove(element)
 
 
-def local_name(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def register_namespaces(data: bytes) -> None:
-    for _, namespace in ET.iterparse(io.BytesIO(data), events=("start-ns",)):
-        prefix, uri = namespace
-        ET.register_namespace(prefix, uri)
-
-
-def paragraph_text(paragraph: ET.Element) -> str:
-    return "".join(node.text or "" for node in paragraph.findall(".//w:t", NS))
-
-
-def set_paragraph_text(paragraph: ET.Element, value: str) -> None:
-    text_nodes = paragraph.findall(".//w:t", NS)
-    if not text_nodes:
-        run = ET.SubElement(paragraph, f"{{{W}}}r")
-        text_nodes = [ET.SubElement(run, f"{{{W}}}t")]
-    text_nodes[0].text = value
-    if value[:1].isspace() or value[-1:].isspace():
-        text_nodes[0].set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+def set_paragraph(paragraph: Paragraph, text: str) -> None:
+    """Keep paragraph and run formatting, not source fields, tabs or trailing runs."""
+    runs = paragraph.runs
+    paragraph.clear()
+    if not text:
+        return
+    if not runs:
+        paragraph.add_run(text)
+        return
+    first = runs[0]
+    paragraph._p.append(first._r)
+    label, separator, value = text.partition(": ")
+    if separator and len(runs) > 1:
+        first.text = label + separator
+        paragraph._p.append(runs[-1]._r)
+        runs[-1].text = value
     else:
-        text_nodes[0].attrib.pop("{http://www.w3.org/XML/1998/namespace}space", None)
-    for node in text_nodes[1:]:
-        node.text = ""
+        first.text = text
 
 
-def cell_text(cell: ET.Element) -> str:
-    return " ".join(paragraph_text(p) for p in cell.findall("./w:p", NS)).strip()
+def set_cell(cell, text: str) -> None:
+    paragraph = cell.p_lst[0]
+    for child in list(cell):
+        if child is not paragraph and child.tag != qn("w:tcPr"):
+            cell.remove(child)
+    set_paragraph(Paragraph(paragraph, cell), text)
 
 
-def set_cell_text(cell: ET.Element, value: str) -> None:
-    paragraphs = cell.findall("./w:p", NS)
-    if not paragraphs:
-        paragraphs = [ET.SubElement(cell, f"{{{W}}}p")]
-    set_paragraph_text(paragraphs[0], value)
-    for paragraph in paragraphs[1:]:
-        cell.remove(paragraph)
+def row_text(row) -> str:
+    return " ".join(p.text for p in row.iter(qn("w:p"))).strip()
 
 
-def sanitize_appendix_paragraph(text: str) -> str:
-    if text == "ПРИЛОЖЕНИЕ А":
-        return text
-    if text.startswith("Информация о состоянии водных биологических ресурсов"):
-        return "Информация о состоянии водных биологических ресурсов по химическим,"
-    if text.startswith("радиологическим и паразитологическим показателям за"):
-        return "радиологическим и паразитологическим показателям за {{card.year}} год"
-    if text.startswith("Таблица А.1"):
-        return "Таблица А.1 — {{card.report_title}} за {{card.year}} год ({{card.quarter}} квартал)"
-    if "квартал" in text.lower():
-        return "({{card.quarter}} квартал)"
-    if text.startswith("Тюмень"):
-        return "{{organization.city}} {{card.year}}"
-    return "{{card.notes}}" if text.strip() else ""
+def prepare_rows(table, section: str, fields: tuple[str, ...], group: str) -> None:
+    rows = table._tbl.tr_lst
+    if (len(rows) < 4 or len(table.columns) != len(fields)
+            or len(rows[2].tc_lst) != 1 or rows[2].tc_lst[0].grid_span != len(fields)):
+        raise ValueError(f"unexpected {section} table layout")
+    for row in rows[:2]:
+        props = row.get_or_add_trPr()
+        if props.find(qn("w:tblHeader")) is None:
+            props.append(OxmlElement("w:tblHeader"))
+    set_cell(rows[2].tc_lst[0], "{{" + group + "}}")
+    cells = rows[3].tc_lst
+    if len(cells) != len(fields) or any(c.grid_span != 1 or c.vMerge for c in cells):
+        raise ValueError(f"invalid {section} prototype row")
+    for index, (cell, field) in enumerate(zip(cells, fields, strict=True)):
+        token = "{{" + field + "}}"
+        if index == 0:
+            token = "{{#" + section + "}}" + token
+        if index == len(fields) - 1:
+            token += "{{/" + section + "}}"
+        set_cell(cell, token)
+    for row in rows[4:]:
+        remove(row)
 
 
-def is_appendix_header(text: str) -> bool:
-    return any(marker in text for marker in ("№ п/п", "Pb", "Cd", "Hg", "As", "Статистические показатели"))
+def prepare_appendix(document: WordDocument) -> None:
+    tables = document.tables
+    table = tables[0]
+    rows = table._tbl.tr_lst
+    if (len(rows) < 4 or "№ п/п" not in row_text(rows[0]) or "Паразиты" not in row_text(rows[0])
+            or [row_text(c) for c in rows[1].tc_lst[7:11]] != ["Pb", "Cd", "Hg", "As"]):
+        raise ValueError("unexpected Appendix A headers or indicator order")
+    limits, note = tables[-1]._tbl.tr_lst[-2:]
+    if (len(limits.tc_lst) != 12 or "ПДК, мг/кг" not in row_text(limits)
+            or len(note.tc_lst) != 1 or "для нехищных рыб" not in row_text(note)):
+        raise ValueError("missing Appendix A limits or footnote")
+    prepare_rows(table, "samples", APPENDIX_FIELDS, "region.name")
+
+    # Some continuation pages split a radionuclide column into two grid cells.
+    # Align their footer to the first page's logical columns, not the last grid.
+    widths = [column.width for column in table.columns]
+    for row, spans in ((limits, (7,) + (1,) * 11), (note, (18,))):
+        offset = 0
+        for cell, span in zip(row.tc_lst, spans, strict=True):
+            cell.grid_span = span
+            cell.width = sum(widths[offset:offset + span])
+            offset += span
+        table._tbl.append(row)
+
+    # The source manually paginates each landscape table in a new section.
+    # Keep the cover section and one flowing landscape table with repeating headers.
+    for sibling in list(table._tbl.itersiblings()):
+        if sibling.tag != qn("w:sectPr"):
+            remove(sibling)
+    heading = "Информация о состоянии водных биологических ресурсов по химическим,"
+    continuation = "радиологическим и паразитологическим показателям за {{card.year}} год"
+    quarter = "({{card.quarter}} квартал)"
+    replacements = (
+        "ПРИЛОЖЕНИЕ А", heading, continuation, quarter, "{{organization.city}} {{card.year}}",
+        f"Таблица А.1 – {heading} {continuation} {quarter}",
+    )
+    paragraphs = [p for p in document.paragraphs if p.text.strip()]
+    if len(paragraphs) != len(replacements) or not paragraphs[-1].text.startswith("Таблица А.1"):
+        raise ValueError("unexpected Appendix A cover or caption")
+    for paragraph, replacement in zip(paragraphs, replacements, strict=True):
+        set_paragraph(paragraph, replacement)
 
 
-def sanitize_appendix_table(table: ET.Element) -> None:
-    sample_template_found = False
-    for row in table.findall("./w:tr", NS):
-        cells = row.findall("./w:tc", NS)
-        texts = [cell_text(cell) for cell in cells]
-        combined = " ".join(texts).strip()
-        if not combined or is_appendix_header(combined):
+def prepare_protocol(document: WordDocument) -> None:
+    address, results = document.tables
+    cells = address._tbl.tr_lst[0].tc_lst
+    if len(address.rows) != 1 or len(cells) != 2 or "Адрес:" not in row_text(address._tbl):
+        raise ValueError("unexpected protocol letterhead")
+    set_cell(cells[0], "Адрес: {{organization.address}}")
+    set_cell(cells[1], "")
+    if [row_text(cell) for cell in results._tbl.tr_lst[0].tc_lst[:3]] != [
+        "Вид (форма) рыбы", "Возраст", "Вид паразита",
+    ]:
+        raise ValueError("missing protocol results header")
+    prepare_rows(results, "findings", PROTOCOL_FIELDS, "sample.date")
+
+    # Only the first paragraph of each narrative is a prototype. Repeating the
+    # replacement for every source paragraph would print the full text repeatedly.
+    paragraphs = [p for p in document.paragraphs if p.text.strip()]
+    organization = ("name", "full_name", "short_name", "branch", "department", "department_continuation")
+    for paragraph, name in zip(paragraphs[:6], organization, strict=True):
+        set_paragraph(paragraph, "{{organization." + name + "}}")
+    if not paragraphs[6].text.startswith("ПРОТОКОЛ от"):
+        raise ValueError("unexpected protocol heading")
+    set_paragraph(paragraphs[6], "ПРОТОКОЛ от {{card.protocol_date}}")
+    set_paragraph(paragraphs[7], "{{card.research_type}}")
+    sections = {
+        "Место отбора материала:": "Место отбора материала: {{card.water_body}}",
+        "Дата отбора проб:": "Дата отбора проб: {{card.catch_date_start}} — {{card.catch_date_end}}",
+        "Методы исследования:": "Методы исследования: {{card.methods}}",
+        "Материал для исследования:": "Материал для исследования: {{samples.fish_species}}",
+        "Количество исследованных рыб:": "Количество исследованных рыб: {{samples.examined_count}}",
+        "Дата анализа:": "Дата анализа: {{card.analysis_date_start}} — {{card.analysis_date_end}}",
+        "Результаты исследований": "Результаты исследований: {{card.findings}}",
+        "Паразитологический анализ": "Паразитологический анализ: {{samples.parasitology}}",
+        "Таблица 1": "Таблица 1 — {{samples.parasitology_table_title}}",
+        "Заключение": "Заключение: {{card.conclusion}}",
+        "Литература": "Литература",
+        "Используемое оборудование:": "Используемое оборудование: {{card.notes}}",
+        "Исполнитель:": "Исполнитель:",
+        "Протокол подготовлен": "Протокол подготовлен в {{card.copy_count}} экземпляре",
+        "Окончание протокола": "Окончание протокола",
+    }
+    following = {"Литература": ["{{card.references}}"],
+                 "Исполнитель:": ["{{organization.position}}", "{{card.responsible_person}}"]}
+    pending = []
+    for paragraph in paragraphs[8:]:
+        text = paragraph.text.strip()
+        key = next((key for key in sections if text.startswith(key)), None)
+        if key:
+            if pending:
+                raise ValueError("incomplete protocol section")
+            set_paragraph(paragraph, sections.pop(key))
+            pending = following.get(key, [])
+        elif pending:
+            set_paragraph(paragraph, pending.pop(0))
+        else:
+            remove(paragraph._p)
+    if sections or pending:
+        raise ValueError("missing protocol section")
+
+
+def clean_package(document: WordDocument) -> None:
+    # python-docx follows relationships when saving. Detach all non-layout parts,
+    # including properties, header/footer stories, comments, custom XML and media.
+    layout = {RT.STYLES, RT.SETTINGS, RT.NUMBERING, RT.FONT_TABLE, RT.THEME, RT.WEB_SETTINGS}
+    for owner, keep in ((document.part.package, {RT.OFFICE_DOCUMENT}), (document.part, layout)):
+        for rid, rel in list(owner.rels.items()):
+            if rel.is_external or rel.reltype not in keep:
+                del owner.rels[rid]
+    for part in document.part.package.parts:
+        if part is not document.part and part.rels:
+            raise ValueError("unreviewed embedded layout dependency")
+        if not hasattr(part, "element"):
             continue
-        if "ПДК, мг/кг" in combined or "для нехищных рыб" in combined:
-            continue
-        nonempty = [index for index, value in enumerate(texts) if value]
-        if len(nonempty) == 1 and any(word in combined.lower() for word in ("область", "край", "республика")):
-            set_cell_text(cells[nonempty[0]], "{{region.name}}")
-            continue
-        if sample_template_found:
-            table.remove(row)
-            continue
-        sample_template_found = True
-        for index, cell in enumerate(cells):
-            token = APPENDIX_FIELDS[index] if index < len(APPENDIX_FIELDS) else f"{{{{appendix_a.column_{index + 1}}}}}"
-            if index == 0:
-                token = "{{#samples}}" + token
-            if index == len(cells) - 1:
-                token += "{{/samples}}"
-            set_cell_text(cell, token)
-
-def sanitize_protocol_paragraph(text: str) -> str:
-    if not text.strip():
-        return ""
-    if "Федеральное государственное бюджетное" in text:
-        return "{{organization.name}}"
-    if "Всероссийский научно-исследовательский институт" in text:
-        return "{{organization.full_name}}"
-    if text.startswith("ФГБНУ"):
-        return "{{organization.short_name}}"
-    if text.startswith("Тюменский филиал"):
-        return "{{organization.branch}}"
-    if "ЛАБОРАТОРИЯ" in text:
-        return "{{organization.department}}"
-    if "МОЛЕКУЛЯРНО-ГЕНЕТИЧЕСКОГО АНАЛИЗА" in text:
-        return "{{organization.department_continuation}}"
-    if text.startswith("Адрес:"):
-        return "Адрес: {{organization.address}}"
-    if text.startswith("ПРОТОКОЛ от"):
-        return "ПРОТОКОЛ от {{card.protocol_date}}"
-    if "ихтиопатологических исследований" in text:
-        return "{{card.research_type}}"
-    if text.startswith("Место отбора материала:"):
-        return "Место отбора материала: {{card.water_body}}"
-    if text.startswith("Дата отбора проб:"):
-        return "Дата отбора проб: {{card.catch_date_start}} — {{card.catch_date_end}}"
-    if text.startswith("Методы исследования:"):
-        return "Методы исследования: {{card.methods}}"
-    if text.startswith("Материал для исследования:"):
-        return "Материал для исследования: {{samples.fish_species}}"
-    if text.startswith("Количество исследованных рыб:"):
-        return "Количество исследованных рыб: {{samples.examined_count}}"
-    if text.startswith("Дата анализа:"):
-        return "Дата анализа: {{card.analysis_date_start}} — {{card.analysis_date_end}}"
-    if text.startswith("Результаты исследований") or text.startswith("Наибольшая доля") or text.startswith("При клиническом анализе"):
-        return "{{card.findings}}"
-    if text.startswith("Паразитологический анализ"):
-        return "Паразитологический анализ: {{samples.parasitology}}"
-    if text.startswith("Уровень заражения рыб"):
-        return "{{samples.parasitology_summary}}"
-    if text.startswith("Таблица 1"):
-        return "Таблица 1 — {{samples.parasitology_table_title}}"
-    if text.startswith("Заключение") or text.startswith("Состояние молоди") or text.startswith("По результатам паразитологических"):
-        return "{{card.conclusion}}"
-    if text == "Литература":
-        return text
-    if text.startswith("Используемое оборудование:"):
-        return "Используемое оборудование: {{card.equipment}}"
-    if "Заведующий лаборатории" in text or "молекулярно-генетического анализа" in text:
-        return "{{organization.position}}"
-    if "Тюменского филиала" in text:
-        return "{{card.responsible_person}}"
-    if text.startswith("Протокол подготовлен"):
-        return "Протокол подготовлен в {{card.copy_count}} экземпляре"
-    if text == "Окончание протокола":
-        return text
-    return "{{card.notes}}"
+        root = part.element
+        for node in root.xpath(".//w:r[w:rPr/w:vanish or w:rPr/w:webHidden or w:rPr/w:specVanish]"):
+            remove(node)
+        for node in root.xpath(".//comment() | .//processing-instruction()"):
+            remove(node)
+        for node in list(root.iter()):
+            name = etree.QName(node).localname
+            if name in {"docId", "rsids", "rsid", "proofErr", "bookmarkStart", "bookmarkEnd",
+                        "headerReference", "footerReference", "footnotePr", "endnotePr", "lastRenderedPageBreak",
+                        "commentRangeStart", "commentRangeEnd", "commentReference", "trackRevisions",
+                        "del", "moveFrom", "ins", "moveTo", "dataBinding"} or name.endswith("PrChange"):
+                remove(node)
+            for key in list(node.attrib):
+                attr = etree.QName(key).localname
+                if attr.startswith("rsid") or attr in {"paraId", "textId", "author", "initials", "descr", "title"}:
+                    del node.attrib[key]
 
 
-def sanitize_protocol_table(table: ET.Element) -> None:
-    headers = ("Вид (форма) рыбы", "Статистические показатели зараженности", "ЭИ, экз.", "ИИ, экз.")
-    for row in table.findall("./w:tr", NS):
-        cells = row.findall("./w:tc", NS)
-        texts = [cell_text(cell) for cell in cells]
-        combined = " ".join(texts).strip()
-        if "Адрес:" in combined:
-            for index, cell in enumerate(cells):
-                if texts[index].startswith("Адрес:"):
-                    set_cell_text(cell, "Адрес: {{organization.address}}")
-                elif texts[index]:
-                    set_cell_text(cell, "")
-            continue
-        if not combined or any(marker in combined for marker in headers):
-            continue
-        if len([text for text in texts if text]) == 1 and "мая" in combined.lower():
-            set_cell_text(cells[texts.index(combined)], "{{sample.date}}")
-            continue
-        for index, cell in enumerate(cells):
-            token = PROTOCOL_FIELDS[index] if index < len(PROTOCOL_FIELDS) else f"{{{{protocol.column_{index + 1}}}}}"
-            set_cell_text(cell, token)
-
-
-def sanitize_document(data: bytes, kind: str) -> bytes:
-    register_namespaces(data)
-    root = ET.fromstring(data)
-    body = root.find(".//w:body", NS)
-    if body is None:
-        raise ValueError("DOCX document.xml has no body")
+def template_bytes(source: bytes, kind: str) -> bytes:
+    document = Document(io.BytesIO(source))
+    clean_package(document)
     if kind == "appendix_a":
-        for paragraph in body.findall("./w:p", NS):
-            text = paragraph_text(paragraph)
-            if text:
-                set_paragraph_text(paragraph, sanitize_appendix_paragraph(text))
-        for table in body.findall(".//w:tbl", NS):
-            sanitize_appendix_table(table)
+        prepare_appendix(document)
     else:
-        in_references = False
-        for paragraph in body.findall("./w:p", NS):
-            text = paragraph_text(paragraph)
-            if not text:
-                continue
-            if text == "Исполнитель:":
-                in_references = False
-            value = "{{card.references}}" if in_references else sanitize_protocol_paragraph(text)
-            set_paragraph_text(paragraph, value)
-            if text == "Литература":
-                in_references = True
-        for table in body.findall(".//w:tbl", NS):
-            sanitize_protocol_table(table)
-    for element in root.iter():
-        if local_name(element.tag) in {"delText", "instrText", "delInstrText"}:
-            element.text = ""
-        for attribute in list(element.attrib):
-            if local_name(attribute).lower() in {"author", "initials", "lastmodifiedby", "creator", "descr", "title"}:
-                element.attrib[attribute] = ""
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True, short_empty_elements=True)
-
-
-def sanitize_metadata(name: str, data: bytes) -> bytes:
-    register_namespaces(data)
-    root = ET.fromstring(data)
-    if name == "docProps/core.xml":
-        values = {
-            "title": "Sanitized DOCX template",
-            "creator": "Template fixture",
-            "lastModifiedBy": "Template fixture",
-            "revision": "1",
-            "created": "2000-01-01T00:00:00Z",
-            "modified": "2000-01-01T00:00:00Z",
-            "lastPrinted": "",
-            "subject": "",
-            "keywords": "sanitized template",
-            "description": "",
-        }
-        for child in root:
-            child.text = values.get(local_name(child.tag), "")
-    elif name == "docProps/app.xml":
-        values = {"Application": "Microsoft Office Word", "AppVersion": "16.0000"}
-        for child in root.iter():
-            if child is not root and child.text is not None:
-                child.text = values.get(local_name(child.tag), "")
-    else:
-        for element in root.iter():
-            if element.text and element.text.strip():
-                element.text = ""
-    for element in root.iter():
-        for attribute in list(element.attrib):
-            if local_name(attribute).lower() in {"author", "initials", "lastmodifiedby", "creator", "descr", "title"}:
-                element.attrib[attribute] = ""
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True, short_empty_elements=True)
-
-
-def transform_part(name: str, data: bytes, kind: str) -> bytes:
-    if name == "word/document.xml":
-        transformed = sanitize_document(data, kind)
-    elif name.endswith(".xml"):
-        transformed = sanitize_metadata(name, data)
-    else:
-        return data
-    return transformed
+        prepare_protocol(document)
+    rows = document.tables[-1]._tbl.tr_lst
+    for row in rows[:2] + rows[4:]:
+        text = row_text(row)
+        if any(delimiter in text for delimiter in ("{{", "${", "<<")):
+            raise ValueError("unexpected placeholder in a fixed row")
+    stream = io.BytesIO()
+    document.save(stream)
+    # Normalize only the ZIP container. Preserve Word's XML namespace prefixes,
+    # original formatting parts and python-docx's relationship/content-type graph.
+    result = io.BytesIO()
+    with zipfile.ZipFile(stream) as archive, zipfile.ZipFile(result, "w") as output:
+        for name in sorted(archive.namelist()):
+            data = archive.read(name)
+            root = etree.fromstring(data)
+            if name == "word/document.xml":
+                forbidden = {"instrText", "delText", "delInstrText", "fldSimple", "drawing", "pict", "object",
+                             "txbxContent", "customXml", "sdt", "altChunk", "hyperlink", "footnoteReference",
+                             "endnoteReference", "vanish", "webHidden", "specVanish"}
+                if any(etree.QName(node).localname in forbidden for node in root.iter()):
+                    raise ValueError("unreviewed content in template body")
+            elif any(s.strip() for s in root.itertext()):
+                raise ValueError(f"unexpected text outside template body: {name}")
+            text = "".join(root.itertext())
+            attrs = " ".join(value for node in root.iter() for value in node.attrib.values())
+            if any(pattern.search(text) or pattern.search(attrs) for pattern in SENSITIVE_PATTERNS):
+                raise ValueError(f"sanitization left likely personal data in {name}")
+            info = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            output.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    return result.getvalue()
 
 
 def source_for(source_dir: Path, expected_name: str) -> Path:
@@ -323,65 +284,34 @@ def source_for(source_dir: Path, expected_name: str) -> Path:
     return matches[0]
 
 
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def prepare(source_dir: Path, output_dir: Path) -> None:
+    if source_dir.resolve() == output_dir.resolve():
+        raise ValueError("choose an output directory separate from the originals")
     output_dir.mkdir(parents=True, exist_ok=True)
-    manifest = {"version": 1, "assets": []}
-    for _, (source_name, output_name, kind) in SOURCES.items():
-        source_path = source_for(source_dir, source_name)
-        output_path = output_dir / output_name
-        with zipfile.ZipFile(source_path, "r") as source, zipfile.ZipFile(
-            output_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
-        ) as target:
-            for original_info in source.infolist():
-                if original_info.filename.startswith(("word/media/", "word/embeddings/")):
-                    raise ValueError(f"unreviewed embedded object in {source_path.name}: {original_info.filename}")
-                content = source.read(original_info.filename)
-                content = transform_part(original_info.filename, content, kind)
-                info = zipfile.ZipInfo(original_info.filename, date_time=(2000, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.create_system = 3
-                info.external_attr = original_info.external_attr
-                info.extra = b""
-                info.comment = b""
-                target.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-        output_bytes = output_path.read_bytes()
-        with zipfile.ZipFile(output_path) as check:
-            text_values = []
-            for part in check.namelist():
-                if part.endswith(".xml"):
-                    root = ET.fromstring(check.read(part))
-                    text_values.extend(value.strip() for value in root.itertext() if value.strip())
-        extracted = " ".join(text_values)
-        if any(pattern.search(extracted) for pattern in SENSITIVE_PATTERNS):
-            output_path.unlink(missing_ok=True)
-            raise ValueError(f"sanitization left likely personal data in {output_name}")
-        manifest["assets"].append(
-            {
-                "source": source_path.name,
-                "source_sha256": digest(source_path.read_bytes()),
-                "output": output_name,
-                "output_sha256": digest(output_bytes),
-                "template_type": kind,
-            }
-        )
+    assets = []
+    for source_name, output_name, kind in SOURCES:
+        path = source_for(source_dir, source_name)
+        source = path.read_bytes()
+        output = template_bytes(source, kind)
+        (output_dir / output_name).write_bytes(output)
+        assets.append({
+            "source": path.name,
+            "source_sha256": hashlib.sha256(source).hexdigest(),
+            "output": output_name,
+            "output_sha256": hashlib.sha256(output).hexdigest(),
+            "template_type": kind,
+        })
     (output_dir / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-        newline="\n",
+        json.dumps({"version": 1, "assets": assets}, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8", newline="\n",
     )
 
 
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-dir", type=Path, default=root / "docs/user")
-    parser.add_argument(
-        "--output-dir", type=Path, default=root / "backend/internal/httpapi/testdata/docx-templates"
-    )
+    parser.add_argument("--source-dir", "--input", type=Path, default=root / "docs/user")
+    parser.add_argument("--output-dir", "--output", type=Path, required=True)
     args = parser.parse_args()
     prepare(args.source_dir, args.output_dir)
 

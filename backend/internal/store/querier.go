@@ -50,6 +50,8 @@ type Querier interface {
 	GetActiveAIPromptVersion(ctx context.Context, operationType string) (GetActiveAIPromptVersionRow, error)
 	GetActiveTemplate(ctx context.Context, templateType string) (GetActiveTemplateRow, error)
 	GetAuditLog(ctx context.Context, id int64) (GetAuditLogRow, error)
+	// Human-readable labels for references returned only as IDs by GetCardJSON.
+	GetCardIndexLabels(ctx context.Context, researchCardID int32) ([]byte, error)
 	GetCardJSON(ctx context.Context, id int32) ([]byte, error)
 	GetDocumentCard(ctx context.Context, id int32) (GetDocumentCardRow, error)
 	GetGeneratedDocument(ctx context.Context, arg GetGeneratedDocumentParams) (GetGeneratedDocumentRow, error)
@@ -62,6 +64,7 @@ type Querier interface {
 	ImportFileExists(ctx context.Context, arg ImportFileExistsParams) (bool, error)
 	InsertAudit(ctx context.Context, arg InsertAuditParams) error
 	InsertRevision(ctx context.Context, arg InsertRevisionParams) error
+	LinkImportedCard(ctx context.Context, arg LinkImportedCardParams) error
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	ListCardSummaries(ctx context.Context, arg ListCardSummariesParams) ([]ListCardSummariesRow, error)
 	ListCards(ctx context.Context, arg ListCardsParams) ([]ListCardsRow, error)
@@ -81,6 +84,7 @@ type Querier interface {
 	ListUsers(ctx context.Context) ([]ListUsersRow, error)
 	ListVisibleCardEmbeddingSources(ctx context.Context, arg ListVisibleCardEmbeddingSourcesParams) ([]ListVisibleCardEmbeddingSourcesRow, error)
 	ListWaterBodies(ctx context.Context) ([]ListWaterBodiesRow, error)
+	LockCardForAIIndex(ctx context.Context, arg LockCardForAIIndexParams) (int32, error)
 	LockImportFileHash(ctx context.Context, dollar_1 pgtype.Text) error
 	LockUsersForAdministration(ctx context.Context) error
 	MarkCreatedImportFile(ctx context.Context, arg MarkCreatedImportFileParams) error
@@ -88,6 +92,8 @@ type Querier interface {
 	MarkSkippedImportFile(ctx context.Context, arg MarkSkippedImportFileParams) error
 	MarkValidatedImportFile(ctx context.Context, arg MarkValidatedImportFileParams) error
 	NextTemplateVersion(ctx context.Context, templateType string) (int32, error)
+	// Use exact ranking: an approximate ivfflat scan can exhaust its lists before
+	// finding the next authorized, current card.
 	RetrieveVisibleEmbeddings(ctx context.Context, arg RetrieveVisibleEmbeddingsParams) ([]RetrieveVisibleEmbeddingsRow, error)
 	SucceedAIRequest(ctx context.Context, id int64) error
 	TouchSession(ctx context.Context, tokenHash string) error

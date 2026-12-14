@@ -199,7 +199,7 @@ func (s *server) generateDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := s.store.CreateGeneratedDocument(r.Context(), store.CreateGeneratedDocumentParams{
-		ResearchCardID: pgtype.Int4{Int32: int32(cardID), Valid: true}, TemplateID: template.ID, DocumentNumber: number, //nolint:gosec // pathID validates the database ID range.
+		ResearchCardID: int32(cardID), CardIds: []byte(fmt.Sprintf("[%d]",cardID)), TemplateID: template.ID, DocumentNumber: number, //nolint:gosec // pathID validates the database ID range.
 		ContentType: template.ContentType, Content: content, Sha256Hash: hash, GeneratedBy: int32(user.ID), GenerationMetadata: metadata, //nolint:gosec // User IDs originate from int32 database columns.
 	})
 	if err != nil {
@@ -331,8 +331,10 @@ func (s *server) generateMultiCardDocument(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "document_error", "Не удалось сформировать метаданные документа")
 		return
 	}
+	cardIDsJSON, err:=json.Marshal(input.CardIDs)
+	if err!=nil {writeError(w,http.StatusInternalServerError,"document_error","Не удалось сформировать список карточек");return}
 	id, err := s.store.CreateGeneratedDocument(r.Context(), store.CreateGeneratedDocumentParams{
-		ResearchCardID: pgtype.Int4{Int32: int32(input.CardIDs[0]), Valid: true}, TemplateID: template.ID, DocumentNumber: number,
+		ResearchCardID: int32(input.CardIDs[0]), CardIds:cardIDsJSON, TemplateID: template.ID, DocumentNumber: number, //nolint:gosec // Card IDs were validated above.
 		ContentType: template.ContentType, Content: content, Sha256Hash: hash, GeneratedBy: int32(user.ID), GenerationMetadata: metadata,
 	})
 	if err != nil {
@@ -1037,9 +1039,19 @@ func numericImportValue(value *float64) (pgtype.Numeric, error) {
 	err := result.Scan(strconv.FormatFloat(*value, 'g', -1, 64))
 	return result, err
 }
+
+func nullableImportInt(value *int32) pgtype.Int4 {
+	if value == nil {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: *value, Valid: true}
+}
 func validateImportPlan(plan importPlan) error {
-	card := plan.Cards[0]
-	for _, sample := range card.Samples {
+	for cardIndex:=range plan.Cards {
+	card:=&plan.Cards[cardIndex]
+	if !validDateRange(card.CatchDateStart,card.CatchDateEnd)||!validDateRange(card.AnalysisDateStart,card.AnalysisDateEnd){return fmt.Errorf("некорректный диапазон дат")}
+	for sampleIndex:=range card.Samples {
+		sample:=&card.Samples[sampleIndex]
 		if strings.TrimSpace(sample.FishSpecies) == "" {
 			return fmt.Errorf("не указан вид рыбы")
 		}
@@ -1055,6 +1067,7 @@ func validateImportPlan(plan importPlan) error {
 	}
 	if card.WaterBody != "" && utf8.RuneCountInString(strings.TrimSpace(card.WaterBody)) > 250 {
 		return fmt.Errorf("название водоёма слишком длинное")
+	}
 	}
 	for _, issue := range plan.Issues {
 		if issue.Severity == "error" {
@@ -1203,9 +1216,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		plan, parseErr := importDocumentData(content, profile)
-		if parseErr == nil && len(plan.Cards) != 1 {
-			parseErr = fmt.Errorf("ожидалась ровно одна карточка")
-		}
+		if parseErr == nil && len(plan.Cards) == 0 {parseErr=fmt.Errorf("в документе нет карточек")}
 		if parseErr != nil {
 			if err = s.recordImportFileError(r.Context(), fileID, "parse_error", parseErr.Error()); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить ошибку разбора")
@@ -1214,17 +1225,15 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			failed++
 			continue
 		}
-		cardData := plan.Cards[0]
+		cardData := &plan.Cards[0]
 		sampleData := importSample{}
-		if len(cardData.Samples) > 0 {
-			sampleData = cardData.Samples[0]
-		}
+		if len(cardData.Samples) > 0 {sampleData=cardData.Samples[0]}
 		referencesCreated := make([]map[string]any, 0, 3)
 		resultData := map[string]any{
 			"title": cardData.Title, "validated": mode == "validate_only", "profile": plan.Profile,
 			"cards": plan.Cards, "issues": plan.Issues, "candidates": plan.Candidates,
 		}
-		resultData["card"] = cardData
+		resultData["card"] = *cardData
 		resultData["sample"] = sampleData
 		nerResult, nerErr := s.extractImportEntities(r, fileID, header.Filename, content, hash)
 		if nerErr != nil {
@@ -1298,6 +1307,9 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				skipped++
 				continue
 			}
+			cardIDs:=make([]int32,0,len(plan.Cards))
+			for cardIndex:=range plan.Cards {
+			cardData=&plan.Cards[cardIndex]
 			hasSample := len(cardData.Samples) > 0
 			speciesIDs := make([]int32, len(cardData.Samples))
 			var researchTypeID, waterBodyID int32
@@ -1313,6 +1325,10 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				appendImportedReference(&referencesCreated, "fish_species", sample.FishSpecies, speciesID, created)
 			}
 			var created bool
+			if cardData.ResearchType=="" {
+				err=tx.QueryRow(r.Context(),`SELECT id FROM research_types WHERE code='general'`).Scan(&researchTypeID)
+				if err!=nil {rollbackOperation(r.Context(),tx);writeError(w,500,"database_error","Не найден общий тип исследования");return}
+			}
 			if cardData.ResearchType != "" {
 				researchTypeID, created, err = findOrCreateImportedResearchType(r.Context(), tx, cardData.ResearchType)
 				if err != nil {
@@ -1331,20 +1347,27 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				}
 				appendImportedReference(&referencesCreated, "water_bodies", cardData.WaterBody, waterBodyID, created)
 			}
+			if waterBodyID==0 {
+				waterBodyID,created,err=findOrCreateImportedWaterBody(r.Context(),tx,"Не указан")
+				if err!=nil {rollbackOperation(r.Context(),tx);writeError(w,500,"database_error","Не удалось назначить нейтральный водоём");return}
+				appendImportedReference(&referencesCreated,"water_bodies","Не указан",waterBodyID,created)
+			}
 			resultData["references_created"] = referencesCreated
 			cardNumber := cardData.CardNumber
 			if cardNumber == "" {
-				cardNumber = fmt.Sprintf("IMP-%d-%d", batchID, time.Now().UnixNano()%1000000)
+				cardNumber = fmt.Sprintf("IMP-%d-%d-%d", batchID, fileID, cardIndex+1)
 			}
 			cardID, cardErr := txStore.CreateImportedCard(r.Context(), store.CreateImportedCardParams{
-				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardData.Title, //nolint:gosec // User IDs originate from int32 database columns.
+				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardData.Title, ResearchTypeID:researchTypeID,WaterBodyID:waterBodyID, //nolint:gosec // User IDs originate from int32 database columns.
 				CatchPeriodText: cardData.CatchPeriodText, CatchDateStart: cardData.CatchDateStart,
 				CatchDateEnd: cardData.CatchDateEnd, AnalysisDateStart: cardData.AnalysisDateStart,
-				AnalysisDateEnd: cardData.AnalysisDateEnd, Conclusion: cardData.Conclusion,
+				AnalysisDateEnd: cardData.AnalysisDateEnd, ClinicalSummary:cardData.ClinicalSummary,Conclusion: cardData.Conclusion,
 			})
 			err = cardErr
-			if err == nil && (researchTypeID != 0 || waterBodyID != 0) {
-				_, err = tx.Exec(r.Context(), `UPDATE research_cards SET research_type_id = COALESCE(NULLIF($1, 0), research_type_id), water_body_id = COALESCE(NULLIF($2, 0), water_body_id) WHERE id = $3`, researchTypeID, waterBodyID, cardID)
+			if err==nil {
+				cardData.ID=cardID
+				cardIDs=append(cardIDs,cardID)
+				err=txStore.LinkImportedCard(r.Context(),store.LinkImportedCardParams{ImportFileID:fileID,ResearchCardID:cardID,Position:int32(cardIndex+1)}) //nolint:gosec // Batch size bounds the number of cards.
 			}
 			if err == nil {
 				seenMethods := make(map[string]struct{}, len(cardData.Methods))
@@ -1361,7 +1384,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 					methodID, created, methodErr := findOrCreateImportedNamedReference(r.Context(), tx, "research_methods", name)
 					if methodErr == nil {
 						appendImportedReference(&referencesCreated, "research_methods", name, methodID, created)
-						_, methodErr = txStore.CreateCardMethod(r.Context(), store.CreateCardMethodParams{ResearchCardID: cardID, MethodID: methodID})
+						_, methodErr = txStore.CreateCardMethod(r.Context(), store.CreateCardMethodParams{ResearchCardID: cardID, MethodID: methodID,Note:method.Note})
 					}
 					if methodErr != nil {
 						err = methodErr
@@ -1388,6 +1411,7 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 						break
 					}
 					sampleIDs = append(sampleIDs, sampleID)
+					sample.ID=sampleID
 					for measurementIndex := range sample.Measurements {
 						measurement := &sample.Measurements[measurementIndex]
 						indicatorID, unitID, unitCreated, indicatorCreated, indicatorErr := findOrCreateImportedIndicator(r.Context(), tx, *measurement)
@@ -1436,8 +1460,16 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 							appendImportedReference(&referencesCreated, "organ_localizations", finding.Localization, id, created)
 							localizationID = pgtype.Int4{Int32: id, Valid: true}
 						}
+						extensity,e1:=numericImportValue(finding.ExtensityPercent)
+						intensity,e2:=numericImportValue(finding.IntensityMean)
+						abundance,e3:=numericImportValue(finding.AbundanceIndex)
+						average,e4:=numericImportValue(finding.AverageNumber)
+						if numericErr:=errors.Join(e1,e2,e3,e4);numericErr!=nil {err=numericErr;break}
 						_, err = txStore.CreateParasitologyFinding(r.Context(), store.CreateParasitologyFindingParams{
 							FishSampleID: sampleID, ParasiteID: parasiteID, LocalizationID: localizationID,
+							InfectedCount: nullableImportInt(finding.InfectedCount),ExtensityPercent:extensity,IntensityMean:intensity,
+							AmplitudeMin:nullableImportInt(finding.AmplitudeMin),AmplitudeMax:nullableImportInt(finding.AmplitudeMax),
+							AbundanceIndex:abundance,AverageNumber:average,
 						})
 						if err != nil {
 							break
@@ -1447,18 +1479,22 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 						break
 					}
 				}
-				if err == nil && len(sampleIDs) > 0 {
-					resultData["sample_id"] = sampleIDs[0]
-					resultData["sample_ids"] = sampleIDs
-				}
+				if err == nil && len(sampleIDs) > 0 && cardIndex==0 {resultData["sample_id"]=sampleIDs[0];resultData["sample_ids"]=sampleIDs}
+			}
+			if err!=nil {break}
 			}
 			if err == nil {
-				resultData["card_id"] = cardID
+				resultData["cards"]=plan.Cards
+				resultData["card"]=plan.Cards[0]
+				resultData["card_id"]=cardIDs[0]
+				resultData["card_ids"]=cardIDs
 				resultData["references_created"] = referencesCreated
 				var result []byte
 				result, err = json.Marshal(resultData)
 				if err == nil {
-					err = txStore.MarkCreatedImportFile(r.Context(), store.MarkCreatedImportFileParams{ID: fileID, ResearchCardID: pgtype.Int4{Int32: cardID, Valid: true}, Result: result})
+					single:=pgtype.Int4{}
+					if len(cardIDs)==1 {single=pgtype.Int4{Int32:cardIDs[0],Valid:true}}
+					err = txStore.MarkCreatedImportFile(r.Context(), store.MarkCreatedImportFileParams{ID: fileID, ResearchCardID:single, Result: result})
 				}
 			}
 		}

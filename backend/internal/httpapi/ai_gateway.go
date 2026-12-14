@@ -91,7 +91,8 @@ func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reade
 		return nil, classifiedAIError(http.StatusServiceUnavailable, "ai_unavailable", "configuration", "provider_url_invalid")
 	}
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("X-Correlation-ID", correlationIDFromContext(r.Context()))
+	correlationID := correlationIDFromContext(ctx)
+	req.Header.Set("X-Correlation-ID", correlationID)
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -105,7 +106,7 @@ func (s *server) aiCall(r *http.Request, path, contentType string, body io.Reade
 	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
-			s.logger.Warn("closing AI response body failed", "stage", "provider_response", "reason", "body_close_failed", "correlation_id", correlationIDFromContext(r.Context()))
+			s.logger.Warn("closing AI response body failed", "stage", "provider_response", "reason", "body_close_failed", "correlation_id", correlationID)
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, aiResponseLimit+1))

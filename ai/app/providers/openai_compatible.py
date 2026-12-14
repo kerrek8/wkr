@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import ssl
 import threading
 import time
 import urllib.error
@@ -33,9 +34,24 @@ def _timeout_seconds() -> float:
     return min(max(timeout, 1.0), 120.0)
 
 
+def _gigachat_ssl_context() -> ssl.SSLContext | None:
+    # TLS verification is disabled only for an explicit compatibility override.
+    verify = os.getenv("GIGACHAT_VERIFY_SSL", "true").strip().lower()
+    if verify not in {"0", "false", "no", "off"}:
+        return None
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
 
 
-def _gigachat_access_token(timeout: float) -> str:
+def _urlopen(request: urllib.request.Request, timeout: float, context: ssl.SSLContext | None = None) -> Any:
+    if context is None:
+        return urllib.request.urlopen(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout, context=context)
+
+
+def _gigachat_access_token(timeout: float, context: ssl.SSLContext | None = None) -> str:
     global _gigachat_cached_token, _gigachat_cached_expires_at, _gigachat_cached_config
 
     auth_key = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
@@ -60,7 +76,7 @@ def _gigachat_access_token(timeout: float) -> str:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _urlopen(request, timeout, context) as response:
                 body = response.read(MAX_OAUTH_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as error:
             raise HTTPException(status_code=503, detail=error_detail("provider_unavailable", "AI provider authorization failed")) from error
@@ -83,11 +99,13 @@ def _gigachat_access_token(timeout: float) -> str:
 
 
 def provider_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    ssl_context = None
     timeout = _timeout_seconds()
     provider = os.getenv("LLM_PROVIDER", "openai_compatible").strip().lower()
     if provider == "gigachat":
         base_url = os.getenv("GIGACHAT_API_URL", "https://api.giga.chat").rstrip("/")
-        api_key = _gigachat_access_token(timeout)
+        ssl_context = _gigachat_ssl_context()
+        api_key = _gigachat_access_token(timeout, ssl_context)
         url = f"{base_url}/api/v1/{path.lstrip('/')}"
     elif provider == "openai_compatible":
         base_url = os.getenv("LLM_BASE_URL", "").rstrip("/")
@@ -104,7 +122,7 @@ def provider_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _urlopen(request, timeout, ssl_context) as response:
             body = response.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as error:
         raise HTTPException(status_code=503, detail=error_detail("provider_unavailable", "AI provider returned an error")) from error

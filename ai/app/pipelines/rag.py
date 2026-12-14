@@ -35,6 +35,8 @@ def run(request: RAGSearchRequest, completion: Callable[[str], str] | None = Non
     selected_ids = result.get("source_ids", [])
     if not isinstance(selected_ids, list) or any(not isinstance(value, str) for value in selected_ids):
         contract_error(502, "provider_invalid_response", "RAG provider returned invalid source identifiers", RAG_PIPELINE_VERSION)
+    if len(selected_ids) != len(set(selected_ids)):
+        contract_error(502, "provider_invalid_response", "RAG provider returned duplicate source identifiers", RAG_PIPELINE_VERSION)
     if any(identifier not in source_ids for identifier in selected_ids):
         contract_error(502, "provider_invalid_response", "RAG provider returned an unauthorized source identifier", RAG_PIPELINE_VERSION)
     selected = [source for source in request.sources if source.id in source_ids and source.id in selected_ids][: request.top_k]
