@@ -99,11 +99,11 @@ func TestDirectImportPersistsProtocolMethodsSamplesAndFindings(t *testing.T) {
 	if samples != 2 || findings != 2 || methods != 2 {
 		t.Fatalf("persisted samples=%d findings=%d methods=%d, want 2 each", samples, findings, methods)
 	}
-	var inactive int
-	if err = h.pool.QueryRow(context.Background(), `SELECT count(*) FROM research_methods WHERE name IN ('Method Alpha', 'Method Beta') AND is_active = false`).Scan(&inactive); err != nil {
+	var active int
+	if err = h.pool.QueryRow(context.Background(), `SELECT count(*) FROM research_methods WHERE name IN ('Method Alpha', 'Method Beta') AND is_active = true`).Scan(&active); err != nil {
 		t.Fatal(err)
 	}
-	if inactive != 2 {
-		t.Fatalf("new methods left inactive=%d, want 2", inactive)
+	if active != 2 {
+		t.Fatalf("new methods active=%d, want 2", active)
 	}
 }

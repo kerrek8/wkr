@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -822,6 +823,30 @@ func lockImportedReference(ctx context.Context, tx pgx.Tx, kind, name string) er
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
 	return err
 }
+func findUniqueImportedReference(ctx context.Context, tx pgx.Tx, query string, args ...any) (int32, bool, error) {
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return 0, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, false, err
+		}
+		return 0, false, nil
+	}
+	var id int32
+	if err := rows.Scan(&id); err != nil {
+		return 0, false, err
+	}
+	if rows.Next() {
+		return 0, false, fmt.Errorf("неоднозначное совпадение в справочнике")
+	}
+	if err := rows.Err(); err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
+}
 
 func findOrCreateImportedFish(ctx context.Context, tx pgx.Tx, name string) (int32, bool, error) {
 	name = strings.Join(strings.Fields(name), " ")
@@ -831,18 +856,21 @@ func findOrCreateImportedFish(ctx context.Context, tx pgx.Tx, name string) (int3
 	if err := lockImportedReference(ctx, tx, "fish_species", name); err != nil {
 		return 0, false, err
 	}
-	var id int32
-	err := tx.QueryRow(ctx, `SELECT id FROM fish_species WHERE regexp_replace(lower(btrim(common_name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 1`, normalizeImportedReferenceName(name)).Scan(&id)
-	if err == nil {
-		return id, false, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, err
+	normalized := normalizeImportedReferenceName(name)
+	id, found, err := findUniqueImportedReference(ctx, tx,
+		`SELECT id FROM fish_species WHERE regexp_replace(lower(btrim(common_name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 2`,
+		normalized,
+	)
+	if err != nil || found {
+		return id, false, err
 	}
 	code := importedReferenceCode("fish_species", name)
-	err = tx.QueryRow(ctx, `INSERT INTO fish_species (code, common_name, ecological_group, is_active) VALUES ($1, $2, 'Не определена', FALSE) ON CONFLICT DO NOTHING RETURNING id`, code, name).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO fish_species (code, common_name, ecological_group, is_active) VALUES ($1, $2, 'Не определена', TRUE) ON CONFLICT DO NOTHING RETURNING id`, code, name).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `SELECT id FROM fish_species WHERE code = $1`, code).Scan(&id)
+		id, _, err = findUniqueImportedReference(ctx, tx,
+			`SELECT id FROM fish_species WHERE regexp_replace(lower(btrim(common_name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 2`,
+			normalized,
+		)
 		return id, false, err
 	}
 	return id, err == nil, err
@@ -856,58 +884,284 @@ func findOrCreateImportedResearchType(ctx context.Context, tx pgx.Tx, name strin
 	if err := lockImportedReference(ctx, tx, "research_types", name); err != nil {
 		return 0, false, err
 	}
-	var id int32
-	err := tx.QueryRow(ctx, `SELECT id FROM research_types WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 1`, normalizeImportedReferenceName(name)).Scan(&id)
-	if err == nil {
-		return id, false, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, err
+	normalized := normalizeImportedReferenceName(name)
+	id, found, err := findUniqueImportedReference(ctx, tx,
+		`SELECT id FROM research_types WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 2`,
+		normalized,
+	)
+	if err != nil || found {
+		return id, false, err
 	}
 	code := importedReferenceCode("research_types", name)
-	err = tx.QueryRow(ctx, `INSERT INTO research_types (code, name, is_active) VALUES ($1, $2, FALSE) ON CONFLICT DO NOTHING RETURNING id`, code, name).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO research_types (code, name, is_active) VALUES ($1, $2, TRUE) ON CONFLICT DO NOTHING RETURNING id`, code, name).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `SELECT id FROM research_types WHERE code = $1`, code).Scan(&id)
+		id, _, err = findUniqueImportedReference(ctx, tx,
+			`SELECT id FROM research_types WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(code)) = $1 ORDER BY id LIMIT 2`,
+			normalized,
+		)
 		return id, false, err
 	}
 	return id, err == nil, err
 }
 
-func findOrCreateImportedWaterBody(ctx context.Context, tx pgx.Tx, name string) (int32, bool, error) {
+type importedWaterBody struct {
+	id       int32
+	basinID  int32
+	zoneID   int32
+	district string
+}
+
+func importedWaterBodyByName(ctx context.Context, tx pgx.Tx, name string) (importedWaterBody, bool, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id, basin_id, COALESCE(zone_id, 0), district FROM water_bodies WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 ORDER BY id LIMIT 2`,
+		normalizeImportedReferenceName(name),
+	)
+	if err != nil {
+		return importedWaterBody{}, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return importedWaterBody{}, false, err
+		}
+		return importedWaterBody{}, false, nil
+	}
+	var body importedWaterBody
+	if err := rows.Scan(&body.id, &body.basinID, &body.zoneID, &body.district); err != nil {
+		return importedWaterBody{}, false, err
+	}
+	if rows.Next() {
+		return importedWaterBody{}, false, fmt.Errorf("неоднозначное совпадение водоёма")
+	}
+	if err := rows.Err(); err != nil {
+		return importedWaterBody{}, false, err
+	}
+	return body, true, nil
+}
+
+func findOrCreateImportedBasin(ctx context.Context, tx pgx.Tx) (int32, bool, error) {
+	const code, name = "import-unassigned", "Не указан (автоимпорт)"
+	var id int32
+	err := tx.QueryRow(ctx, `INSERT INTO water_basins (code, name, is_active) VALUES ($1, $2, TRUE) ON CONFLICT (code) DO NOTHING RETURNING id`, code, name).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id FROM water_basins WHERE code = $1`, code).Scan(&id)
+		return id, false, err
+	}
+	return id, err == nil, err
+}
+
+func findOrCreateImportedZone(ctx context.Context, tx pgx.Tx, basinID int32, code string) (int32, bool, error) {
+	code = strings.Join(strings.Fields(code), " ")
+	if code == "" || utf8.RuneCountInString(code) > 50 {
+		return 0, false, fmt.Errorf("некорректный код зоны")
+	}
+	if err := lockImportedReference(ctx, tx, "zones", fmt.Sprintf("%d:%s", basinID, code)); err != nil {
+		return 0, false, err
+	}
+	normalized := normalizeImportedReferenceName(code)
+	id, found, err := findUniqueImportedReference(ctx, tx,
+		`SELECT id FROM zones WHERE basin_id = $1 AND regexp_replace(lower(btrim(code)), '[[:space:]]+', ' ', 'g') = $2 ORDER BY id LIMIT 2`,
+		basinID, normalized,
+	)
+	if err != nil || found {
+		return id, false, err
+	}
+	name := "Зона " + code
+	err = tx.QueryRow(ctx, `INSERT INTO zones (basin_id, code, name, is_active) VALUES ($1, $2, $3, TRUE) ON CONFLICT (basin_id, code) DO NOTHING RETURNING id`, basinID, code, name).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		id, _, err = findUniqueImportedReference(ctx, tx,
+			`SELECT id FROM zones WHERE basin_id = $1 AND regexp_replace(lower(btrim(code)), '[[:space:]]+', ' ', 'g') = $2 ORDER BY id LIMIT 2`,
+			basinID, normalized,
+		)
+		return id, false, err
+	}
+	return id, err == nil, err
+}
+
+var importedDistrictPattern = regexp.MustCompile(`(?i)[\p{L}-]+\s+район(?:а|е|у|ом|ы|ов)?`)
+
+func importedDistrict(area string) string {
+	area = strings.Join(strings.Fields(area), " ")
+	if match := importedDistrictPattern.FindString(area); match != "" {
+		return match
+	}
+	return "Не указан"
+}
+
+func findOrCreateImportedWaterBody(ctx context.Context, tx pgx.Tx, name, zone string, createdRefs *[]map[string]any) (int32, bool, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" || utf8.RuneCountInString(name) > 250 {
 		return 0, false, fmt.Errorf("некорректное название водоёма")
 	}
+	zone = strings.Join(strings.Fields(zone), " ")
+	if strings.EqualFold(zone, "нет данных") || zone == "-" || zone == "–" || zone == "—" {
+		zone = ""
+	}
 	if err := lockImportedReference(ctx, tx, "water_bodies", name); err != nil {
 		return 0, false, err
 	}
+	body, found, err := importedWaterBodyByName(ctx, tx, name)
+	if err != nil {
+		return 0, false, err
+	}
+	if found {
+		if zone != "" {
+			if body.zoneID != 0 {
+				var existingCode string
+				var existingBasinID int32
+				if err := tx.QueryRow(ctx, `SELECT code, basin_id FROM zones WHERE id = $1`, body.zoneID).Scan(&existingCode, &existingBasinID); err != nil {
+					return 0, false, err
+				}
+				if existingBasinID != body.basinID || normalizeImportedReferenceName(existingCode) != normalizeImportedReferenceName(zone) {
+					return 0, false, fmt.Errorf("конфликт зоны существующего водоёма")
+				}
+			} else {
+				zoneID, zoneCreated, err := findOrCreateImportedZone(ctx, tx, body.basinID, zone)
+				if err != nil {
+					return 0, false, err
+				}
+				if zoneCreated {
+					appendImportedReference(createdRefs, "zones", "Зона "+zone, zoneID, true)
+				}
+				command, err := tx.Exec(ctx, `UPDATE water_bodies SET zone_id = $1 WHERE id = $2 AND zone_id IS NULL`, zoneID, body.id)
+				if err != nil {
+					return 0, false, err
+				}
+				if command.RowsAffected() != 1 {
+					return 0, false, fmt.Errorf("конфликт зоны существующего водоёма")
+				}
+			}
+		}
+		if body.district == "Не указан" {
+			district := importedDistrict(name)
+			if district != "Не указан" {
+				if _, err := tx.Exec(ctx, `UPDATE water_bodies SET district = $1 WHERE id = $2 AND district = 'Не указан'`, district, body.id); err != nil {
+					return 0, false, err
+				}
+			}
+		}
+		return body.id, false, nil
+	}
+	basinID, basinCreated, err := findOrCreateImportedBasin(ctx, tx)
+	if err != nil {
+		return 0, false, err
+	}
+	if basinCreated {
+		appendImportedReference(createdRefs, "water_basins", "Не указан (автоимпорт)", basinID, true)
+	}
+	var zoneID pgtype.Int4
+	if zone != "" {
+		id, zoneCreated, err := findOrCreateImportedZone(ctx, tx, basinID, zone)
+		if err != nil {
+			return 0, false, err
+		}
+		zoneID = pgtype.Int4{Int32: id, Valid: true}
+		if zoneCreated {
+			appendImportedReference(createdRefs, "zones", "Зона "+zone, id, true)
+		}
+	}
 	var id int32
-	err := tx.QueryRow(ctx, `SELECT id FROM water_bodies WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 ORDER BY id LIMIT 1`, normalizeImportedReferenceName(name)).Scan(&id)
-	if err == nil {
-		return id, false, nil
+	err = tx.QueryRow(ctx, `INSERT INTO water_bodies (basin_id, zone_id, name, district, is_active) VALUES ($1, $2, $3, $4, TRUE) ON CONFLICT (basin_id, name) DO NOTHING RETURNING id`, basinID, zoneID, name, importedDistrict(name)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		body, found, err = importedWaterBodyByName(ctx, tx, name)
+		if err != nil {
+			return 0, false, err
+		}
+		if !found {
+			return 0, false, fmt.Errorf("водоём не найден после конфликта вставки")
+		}
+		return findOrCreateImportedWaterBody(ctx, tx, name, zone, createdRefs)
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, err
-	}
-	var basinID int32
-	_, err = tx.Exec(ctx, `INSERT INTO water_basins (code, name, is_active) VALUES ('import-unassigned', 'Не указан (автоимпорт)', FALSE) ON CONFLICT (code) DO NOTHING`)
+	return id, err == nil, err
+}
+
+func findImportedOrganizationByShortName(ctx context.Context, tx pgx.Tx, shortName, fullName string) (int32, bool, error) {
+	rows, err := tx.Query(ctx, `SELECT id, name FROM organizations WHERE regexp_replace(lower(btrim(short_name)), '[[:space:]]+', ' ', 'g') = $1 ORDER BY id LIMIT 2`, normalizeImportedReferenceName(shortName))
 	if err != nil {
 		return 0, false, err
 	}
-	if err = tx.QueryRow(ctx, `SELECT id FROM water_basins WHERE code = 'import-unassigned'`).Scan(&basinID); err != nil {
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, false, err
+		}
+		return 0, false, nil
+	}
+	var id int32
+	var existingName string
+	if err := rows.Scan(&id, &existingName); err != nil {
 		return 0, false, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO water_bodies (basin_id, name, district, is_active) VALUES ($1, $2, 'Не указан', FALSE) ON CONFLICT (basin_id, name) DO NOTHING`, basinID, name)
-	if err != nil {
+	if rows.Next() {
+		return 0, false, fmt.Errorf("неоднозначное краткое название организации")
+	}
+	if err := rows.Err(); err != nil {
 		return 0, false, err
 	}
-	err = tx.QueryRow(ctx, `SELECT id FROM water_bodies WHERE basin_id = $1 AND name = $2`, basinID, name).Scan(&id)
+	if normalizeImportedReferenceName(existingName) != normalizeImportedReferenceName(fullName) {
+		return 0, false, fmt.Errorf("краткое название организации уже занято")
+	}
+	return id, true, nil
+}
+
+func findOrCreateImportedOrganization(ctx context.Context, tx pgx.Tx, name string) (int32, bool, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" || utf8.RuneCountInString(name) > 300 {
+		return 0, false, fmt.Errorf("некорректное название организации")
+	}
+	if err := lockImportedReference(ctx, tx, "organizations", name); err != nil {
+		return 0, false, err
+	}
+	normalized := normalizeImportedReferenceName(name)
+	id, found, err := findUniqueImportedReference(ctx, tx,
+		`SELECT id FROM organizations WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 ORDER BY id LIMIT 2`,
+		normalized,
+	)
+	if err != nil || found {
+		return id, false, err
+	}
+	shortName := ""
+	if strings.HasSuffix(name, ")") {
+		if open := strings.LastIndex(name, "("); open >= 0 {
+			shortName = strings.Trim(name[open+1:len(name)-1], " \t\r\n«»\"“”'")
+		}
+	}
+	if shortName == "" {
+		if utf8.RuneCountInString(name) <= 100 {
+			shortName = name
+		} else {
+			shortName = importedReferenceCode("organizations", name)
+		}
+	}
+	if utf8.RuneCountInString(shortName) > 100 {
+		if utf8.RuneCountInString(name) <= 100 {
+			shortName = name
+		} else {
+			shortName = importedReferenceCode("organizations", name)
+		}
+	}
+	if err = lockImportedReference(ctx, tx, "organizations_short_name", shortName); err != nil {
+		return 0, false, err
+	}
+	id, found, err = findImportedOrganizationByShortName(ctx, tx, shortName, name)
+	if err != nil || found {
+		return id, false, err
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO organizations (name, short_name, address, is_active) VALUES ($1, $2, 'Не указан', TRUE) ON CONFLICT DO NOTHING RETURNING id`, name, shortName).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		id, found, err = findImportedOrganizationByShortName(ctx, tx, shortName, name)
+		if err == nil && !found {
+			err = fmt.Errorf("конфликт краткого названия организации")
+		}
+		return id, false, err
+	}
 	return id, err == nil, err
 }
 
 func appendImportedReference(created *[]map[string]any, table, name string, id int32, isNew bool) {
 	if isNew {
-		*created = append(*created, map[string]any{"table": table, "name": name, "id": id, "is_active": false})
+		name = strings.Join(strings.Fields(name), " ")
+		*created = append(*created, map[string]any{"table": table, "name": name, "id": id, "is_active": true})
 	}
 }
 
@@ -927,26 +1181,27 @@ func findOrCreateImportedNamedReference(ctx context.Context, tx pgx.Tx, kind, na
 	default:
 		return 0, false, fmt.Errorf("неизвестный тип справочника")
 	}
-	if lockErr := lockImportedReference(ctx, tx, kind, name); lockErr != nil {
-		return 0, false, lockErr
-	}
-	query := fmt.Sprintf(
-		`SELECT id FROM %s WHERE regexp_replace(lower(btrim(%s)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(%s)) = $1 ORDER BY id LIMIT 1`,
-		table, nameColumn, codeColumn,
-	)
-	err = tx.QueryRow(ctx, query, normalizeImportedReferenceName(name)).Scan(&id)
-	if err == nil {
-		return id, false, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if err := lockImportedReference(ctx, tx, kind, name); err != nil {
 		return 0, false, err
 	}
+	normalized := normalizeImportedReferenceName(name)
+	query := fmt.Sprintf(
+		`SELECT id FROM %s WHERE regexp_replace(lower(btrim(%s)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(%s)) = $1 ORDER BY id LIMIT 2`,
+		table, nameColumn, codeColumn,
+	)
+	var found bool
+	id, found, err = findUniqueImportedReference(ctx, tx, query, normalized)
+	if err != nil || found {
+		return id, false, err
+	}
 	code := importedReferenceCode(kind, name)
-	query = fmt.Sprintf(`INSERT INTO %s (%s, %s, is_active) VALUES ($1, $2, FALSE) ON CONFLICT DO NOTHING RETURNING id`, table, codeColumn, nameColumn)
+	query = fmt.Sprintf(`INSERT INTO %s (%s, %s, is_active) VALUES ($1, $2, TRUE) ON CONFLICT DO NOTHING RETURNING id`, table, codeColumn, nameColumn)
 	err = tx.QueryRow(ctx, query, code, name).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		query = fmt.Sprintf(`SELECT id FROM %s WHERE %s = $1`, table, codeColumn)
-		err = tx.QueryRow(ctx, query, code).Scan(&id)
+		id, _, err = findUniqueImportedReference(ctx, tx, fmt.Sprintf(
+			`SELECT id FROM %s WHERE regexp_replace(lower(btrim(%s)), '[[:space:]]+', ' ', 'g') = $1 OR lower(btrim(%s)) = $1 ORDER BY id LIMIT 2`,
+			table, nameColumn, codeColumn,
+		), normalized)
 		return id, false, err
 	}
 	return id, err == nil, err
@@ -987,24 +1242,33 @@ func findOrCreateImportedIndicator(ctx context.Context, tx pgx.Tx, measurement i
 	default:
 		return 0, 0, false, false, fmt.Errorf("неизвестная единица измерения")
 	}
-	if lockErr := lockImportedReference(ctx, tx, "units", unitName); lockErr != nil {
-		return 0, 0, false, false, lockErr
+	if err = lockImportedReference(ctx, tx, "units", unitName); err != nil {
+		return 0, 0, false, false, err
 	}
-	err = tx.QueryRow(ctx, `SELECT id FROM units WHERE lower(btrim(name)) = lower($1) OR lower(btrim(COALESCE(symbol, ''))) = lower($1) ORDER BY is_active DESC, id LIMIT 1`, unitName).Scan(&unitID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		unitCode := importedReferenceCode("units", unitName)
-		err = tx.QueryRow(ctx, `INSERT INTO units (code, name, symbol, is_active) VALUES ($1, $2, $2, FALSE) ON CONFLICT DO NOTHING RETURNING id`, unitCode, unitName).Scan(&unitID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `SELECT id FROM units WHERE code = $1 OR symbol = $2 ORDER BY id LIMIT 1`, unitCode, unitName).Scan(&unitID)
-		} else if err == nil {
-			unitCreated = true
-		}
-	}
+	unitID, found, err := findUniqueImportedReference(ctx, tx,
+		`SELECT id FROM units WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 OR regexp_replace(lower(btrim(COALESCE(symbol, ''))), '[[:space:]]+', ' ', 'g') = $1 ORDER BY id LIMIT 2`,
+		normalizeImportedReferenceName(unitName),
+	)
 	if err != nil {
 		return 0, 0, false, false, err
 	}
-	if lockErr := lockImportedReference(ctx, tx, "indicator_definitions", measurement.IndicatorCode); lockErr != nil {
-		return 0, 0, false, false, lockErr
+	if !found {
+		unitCode := importedReferenceCode("units", unitName)
+		err = tx.QueryRow(ctx, `INSERT INTO units (code, name, symbol, is_active) VALUES ($1, $2, $2, TRUE) ON CONFLICT DO NOTHING RETURNING id`, unitCode, unitName).Scan(&unitID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			unitID, _, err = findUniqueImportedReference(ctx, tx,
+				`SELECT id FROM units WHERE regexp_replace(lower(btrim(name)), '[[:space:]]+', ' ', 'g') = $1 OR regexp_replace(lower(btrim(COALESCE(symbol, ''))), '[[:space:]]+', ' ', 'g') = $1 ORDER BY id LIMIT 2`,
+				normalizeImportedReferenceName(unitName),
+			)
+		} else {
+			unitCreated = err == nil
+		}
+		if err != nil {
+			return 0, 0, false, false, err
+		}
+	}
+	if err = lockImportedReference(ctx, tx, "indicator_definitions", measurement.IndicatorCode); err != nil {
+		return 0, 0, false, false, err
 	}
 	var existingUnitID int32
 	err = tx.QueryRow(ctx, `SELECT id, unit_id FROM indicator_definitions WHERE category = 'Общее' AND code = $1`, measurement.IndicatorCode).Scan(&indicatorID, &existingUnitID)
@@ -1017,7 +1281,7 @@ func findOrCreateImportedIndicator(ctx context.Context, tx pgx.Tx, measurement i
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, false, false, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO indicator_definitions (category, code, name, unit_id, value_kind, is_active) VALUES ('Общее', $1, $2, $3, 'numeric', FALSE) ON CONFLICT (category, code) DO NOTHING RETURNING id`, measurement.IndicatorCode, indicatorName, unitID).Scan(&indicatorID)
+	err = tx.QueryRow(ctx, `INSERT INTO indicator_definitions (category, code, name, unit_id, value_kind, is_active) VALUES ('Общее', $1, $2, $3, 'numeric', TRUE) ON CONFLICT (category, code) DO NOTHING RETURNING id`, measurement.IndicatorCode, indicatorName, unitID).Scan(&indicatorID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `SELECT id, unit_id FROM indicator_definitions WHERE category = 'Общее' AND code = $1`, measurement.IndicatorCode).Scan(&indicatorID, &existingUnitID)
 		if err == nil && existingUnitID != unitID {
@@ -1047,27 +1311,29 @@ func nullableImportInt(value *int32) pgtype.Int4 {
 	return pgtype.Int4{Int32: *value, Valid: true}
 }
 func validateImportPlan(plan importPlan) error {
-	for cardIndex:=range plan.Cards {
-	card:=&plan.Cards[cardIndex]
-	if !validDateRange(card.CatchDateStart,card.CatchDateEnd)||!validDateRange(card.AnalysisDateStart,card.AnalysisDateEnd){return fmt.Errorf("некорректный диапазон дат")}
-	for sampleIndex:=range card.Samples {
-		sample:=&card.Samples[sampleIndex]
-		if strings.TrimSpace(sample.FishSpecies) == "" {
-			return fmt.Errorf("не указан вид рыбы")
+	for cardIndex := range plan.Cards {
+		card := &plan.Cards[cardIndex]
+		if !validDateRange(card.CatchDateStart, card.CatchDateEnd) || !validDateRange(card.AnalysisDateStart, card.AnalysisDateEnd) {
+			return fmt.Errorf("некорректный диапазон дат")
 		}
-		if utf8.RuneCountInString(strings.TrimSpace(sample.FishSpecies)) > 150 {
-			return fmt.Errorf("название вида рыбы слишком длинное")
+		for sampleIndex := range card.Samples {
+			sample := &card.Samples[sampleIndex]
+			if strings.TrimSpace(sample.FishSpecies) == "" {
+				return fmt.Errorf("не указан вид рыбы")
+			}
+			if utf8.RuneCountInString(strings.TrimSpace(sample.FishSpecies)) > 150 {
+				return fmt.Errorf("название вида рыбы слишком длинное")
+			}
+			if sample.ExaminedCount != nil && *sample.ExaminedCount < 0 {
+				return fmt.Errorf("некорректное количество исследованных рыб: %d", *sample.ExaminedCount)
+			}
 		}
-		if sample.ExaminedCount != nil && *sample.ExaminedCount < 0 {
-			return fmt.Errorf("некорректное количество исследованных рыб: %d", *sample.ExaminedCount)
+		if card.ResearchType != "" && utf8.RuneCountInString(strings.TrimSpace(card.ResearchType)) > 150 {
+			return fmt.Errorf("название типа исследования слишком длинное")
 		}
-	}
-	if card.ResearchType != "" && utf8.RuneCountInString(strings.TrimSpace(card.ResearchType)) > 150 {
-		return fmt.Errorf("название типа исследования слишком длинное")
-	}
-	if card.WaterBody != "" && utf8.RuneCountInString(strings.TrimSpace(card.WaterBody)) > 250 {
-		return fmt.Errorf("название водоёма слишком длинное")
-	}
+		if card.WaterBody != "" && utf8.RuneCountInString(strings.TrimSpace(card.WaterBody)) > 250 {
+			return fmt.Errorf("название водоёма слишком длинное")
+		}
 	}
 	for _, issue := range plan.Issues {
 		if issue.Severity == "error" {
@@ -1216,7 +1482,9 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		plan, parseErr := importDocumentData(content, profile)
-		if parseErr == nil && len(plan.Cards) == 0 {parseErr=fmt.Errorf("в документе нет карточек")}
+		if parseErr == nil && len(plan.Cards) == 0 {
+			parseErr = fmt.Errorf("в документе нет карточек")
+		}
 		if parseErr != nil {
 			if err = s.recordImportFileError(r.Context(), fileID, "parse_error", parseErr.Error()); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить ошибку разбора")
@@ -1227,7 +1495,9 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 		}
 		cardData := &plan.Cards[0]
 		sampleData := importSample{}
-		if len(cardData.Samples) > 0 {sampleData=cardData.Samples[0]}
+		if len(cardData.Samples) > 0 {
+			sampleData = cardData.Samples[0]
+		}
 		referencesCreated := make([]map[string]any, 0, 3)
 		resultData := map[string]any{
 			"title": cardData.Title, "validated": mode == "validate_only", "profile": plan.Profile,
@@ -1307,200 +1577,245 @@ func (s *server) createImport(w http.ResponseWriter, r *http.Request) {
 				skipped++
 				continue
 			}
-			cardIDs:=make([]int32,0,len(plan.Cards))
-			for cardIndex:=range plan.Cards {
-			cardData=&plan.Cards[cardIndex]
-			hasSample := len(cardData.Samples) > 0
-			speciesIDs := make([]int32, len(cardData.Samples))
-			var researchTypeID, waterBodyID int32
-			for index := range cardData.Samples {
-				sample := &cardData.Samples[index]
-				speciesID, created, fishErr := findOrCreateImportedFish(r.Context(), tx, sample.FishSpecies)
-				if fishErr != nil {
-					rollbackOperation(r.Context(), tx)
-					writeError(w, 500, "database_error", "Не удалось создать или найти вид рыбы")
-					return
-				}
-				speciesIDs[index] = speciesID
-				appendImportedReference(&referencesCreated, "fish_species", sample.FishSpecies, speciesID, created)
-			}
-			var created bool
-			if cardData.ResearchType=="" {
-				err=tx.QueryRow(r.Context(),`SELECT id FROM research_types WHERE code='general'`).Scan(&researchTypeID)
-				if err!=nil {rollbackOperation(r.Context(),tx);writeError(w,500,"database_error","Не найден общий тип исследования");return}
-			}
-			if cardData.ResearchType != "" {
-				researchTypeID, created, err = findOrCreateImportedResearchType(r.Context(), tx, cardData.ResearchType)
-				if err != nil {
-					rollbackOperation(r.Context(), tx)
-					writeError(w, 500, "database_error", "Не удалось создать или найти тип исследования")
-					return
-				}
-				appendImportedReference(&referencesCreated, "research_types", cardData.ResearchType, researchTypeID, created)
-			}
-			if cardData.WaterBody != "" {
-				waterBodyID, created, err = findOrCreateImportedWaterBody(r.Context(), tx, cardData.WaterBody)
-				if err != nil {
-					rollbackOperation(r.Context(), tx)
-					writeError(w, 500, "database_error", "Не удалось создать или найти водоём")
-					return
-				}
-				appendImportedReference(&referencesCreated, "water_bodies", cardData.WaterBody, waterBodyID, created)
-			}
-			if waterBodyID==0 {
-				waterBodyID,created,err=findOrCreateImportedWaterBody(r.Context(),tx,"Не указан")
-				if err!=nil {rollbackOperation(r.Context(),tx);writeError(w,500,"database_error","Не удалось назначить нейтральный водоём");return}
-				appendImportedReference(&referencesCreated,"water_bodies","Не указан",waterBodyID,created)
-			}
-			resultData["references_created"] = referencesCreated
-			cardNumber := cardData.CardNumber
-			if cardNumber == "" {
-				cardNumber = fmt.Sprintf("IMP-%d-%d-%d", batchID, fileID, cardIndex+1)
-			}
-			cardID, cardErr := txStore.CreateImportedCard(r.Context(), store.CreateImportedCardParams{
-				CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardData.Title, ResearchTypeID:researchTypeID,WaterBodyID:waterBodyID, //nolint:gosec // User IDs originate from int32 database columns.
-				CatchPeriodText: cardData.CatchPeriodText, CatchDateStart: cardData.CatchDateStart,
-				CatchDateEnd: cardData.CatchDateEnd, AnalysisDateStart: cardData.AnalysisDateStart,
-				AnalysisDateEnd: cardData.AnalysisDateEnd, ClinicalSummary:cardData.ClinicalSummary,Conclusion: cardData.Conclusion,
-			})
-			err = cardErr
-			if err==nil {
-				cardData.ID=cardID
-				cardIDs=append(cardIDs,cardID)
-				err=txStore.LinkImportedCard(r.Context(),store.LinkImportedCardParams{ImportFileID:fileID,ResearchCardID:cardID,Position:int32(cardIndex+1)}) //nolint:gosec // Batch size bounds the number of cards.
-			}
-			if err == nil {
-				seenMethods := make(map[string]struct{}, len(cardData.Methods))
-				for _, method := range cardData.Methods {
-					name := strings.TrimSpace(method.Name)
-					key := normalizeImportedReferenceName(name)
-					if key == "" {
-						continue
-					}
-					if _, exists := seenMethods[key]; exists {
-						continue
-					}
-					seenMethods[key] = struct{}{}
-					methodID, created, methodErr := findOrCreateImportedNamedReference(r.Context(), tx, "research_methods", name)
-					if methodErr == nil {
-						appendImportedReference(&referencesCreated, "research_methods", name, methodID, created)
-						_, methodErr = txStore.CreateCardMethod(r.Context(), store.CreateCardMethodParams{ResearchCardID: cardID, MethodID: methodID,Note:method.Note})
-					}
-					if methodErr != nil {
-						err = methodErr
-						break
-					}
-				}
-			}
-			if err == nil && hasSample {
-				sampleIDs := make([]int32, 0, len(cardData.Samples))
+			cardIDs := make([]int32, 0, len(plan.Cards))
+			for cardIndex := range plan.Cards {
+				cardData = &plan.Cards[cardIndex]
+				hasSample := len(cardData.Samples) > 0
+				speciesIDs := make([]int32, len(cardData.Samples))
+				var researchTypeID, waterBodyID, organizationID int32
 				for index := range cardData.Samples {
 					sample := &cardData.Samples[index]
-					var examinedCount pgtype.Int4
-					if sample.ExaminedCount != nil {
-						examinedCount = pgtype.Int4{Int32: *sample.ExaminedCount, Valid: true}
-					}
-					sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{
-						ResearchCardID: cardID, FishSpeciesID: speciesIDs[index], FishAge: sample.FishAge,
-						ExaminedCount: examinedCount, SampleWeightOrSize: sample.SampleWeightOrSize,
-						ParasitesInMusclesAbsent: sample.ParasitesInMusclesAbsent != nil && *sample.ParasitesInMusclesAbsent,
-						Note:                     sample.Note,
-					})
-					if sampleErr != nil {
-						err = sampleErr
+					speciesID, created, fishErr := findOrCreateImportedFish(r.Context(), tx, sample.FishSpecies)
+					if fishErr != nil {
+						err = fishErr
 						break
 					}
-					sampleIDs = append(sampleIDs, sampleID)
-					sample.ID=sampleID
-					for measurementIndex := range sample.Measurements {
-						measurement := &sample.Measurements[measurementIndex]
-						indicatorID, unitID, unitCreated, indicatorCreated, indicatorErr := findOrCreateImportedIndicator(r.Context(), tx, *measurement)
-						if indicatorErr != nil {
-							err = indicatorErr
-							break
-						}
-						appendImportedReference(&referencesCreated, "units", measurement.Unit, unitID, unitCreated)
-						appendImportedReference(&referencesCreated, "indicator_definitions", measurement.IndicatorCode, indicatorID, indicatorCreated)
-						numericValue, numericErr := numericImportValue(measurement.NumericValue)
-						if numericErr != nil {
-							err = numericErr
-							break
-						}
-						uncertaintyValue, numericErr := numericImportValue(measurement.UncertaintyValue)
-						if numericErr != nil {
-							err = numericErr
-							break
-						}
-						_, err = txStore.CreateMeasurement(r.Context(), store.CreateMeasurementParams{
-							FishSampleID: sampleID, IndicatorID: indicatorID, ValueQualifier: measurement.Qualifier,
-							NumericValue: numericValue, UncertaintyValue: uncertaintyValue,
-							RawDisplayValue: pgtype.Text{String: measurement.RawDisplayValue, Valid: measurement.RawDisplayValue != ""},
-						})
-						if err != nil {
-							break
-						}
-					}
-					if err != nil {
-						break
-					}
-					for _, finding := range sample.Findings {
-						parasiteID, created, findingErr := findOrCreateImportedNamedReference(r.Context(), tx, "parasites", finding.Parasite)
-						if findingErr != nil {
-							err = findingErr
-							break
-						}
-						appendImportedReference(&referencesCreated, "parasites", finding.Parasite, parasiteID, created)
-						localizationID := pgtype.Int4{}
-						if strings.TrimSpace(finding.Localization) != "" {
-							id, created, localizationErr := findOrCreateImportedNamedReference(r.Context(), tx, "organ_localizations", finding.Localization)
-							if localizationErr != nil {
-								err = localizationErr
-								break
-							}
-							appendImportedReference(&referencesCreated, "organ_localizations", finding.Localization, id, created)
-							localizationID = pgtype.Int4{Int32: id, Valid: true}
-						}
-						extensity,e1:=numericImportValue(finding.ExtensityPercent)
-						intensity,e2:=numericImportValue(finding.IntensityMean)
-						abundance,e3:=numericImportValue(finding.AbundanceIndex)
-						average,e4:=numericImportValue(finding.AverageNumber)
-						if numericErr:=errors.Join(e1,e2,e3,e4);numericErr!=nil {err=numericErr;break}
-						_, err = txStore.CreateParasitologyFinding(r.Context(), store.CreateParasitologyFindingParams{
-							FishSampleID: sampleID, ParasiteID: parasiteID, LocalizationID: localizationID,
-							InfectedCount: nullableImportInt(finding.InfectedCount),ExtensityPercent:extensity,IntensityMean:intensity,
-							AmplitudeMin:nullableImportInt(finding.AmplitudeMin),AmplitudeMax:nullableImportInt(finding.AmplitudeMax),
-							AbundanceIndex:abundance,AverageNumber:average,
-						})
-						if err != nil {
-							break
-						}
-					}
+					speciesIDs[index] = speciesID
+					appendImportedReference(&referencesCreated, "fish_species", sample.FishSpecies, speciesID, created)
+				}
+				if err != nil {
+					break
+				}
+				var created bool
+				if cardData.ResearchType == "" {
+					err = tx.QueryRow(r.Context(), `SELECT id FROM research_types WHERE code='general'`).Scan(&researchTypeID)
 					if err != nil {
 						break
 					}
 				}
-				if err == nil && len(sampleIDs) > 0 && cardIndex==0 {resultData["sample_id"]=sampleIDs[0];resultData["sample_ids"]=sampleIDs}
-			}
-			if err!=nil {break}
+				if cardData.ResearchType != "" {
+					researchTypeID, created, err = findOrCreateImportedResearchType(r.Context(), tx, cardData.ResearchType)
+					if err != nil {
+						break
+					}
+					appendImportedReference(&referencesCreated, "research_types", cardData.ResearchType, researchTypeID, created)
+				}
+				if cardData.Organization != "" {
+					organizationID, created, err = findOrCreateImportedOrganization(r.Context(), tx, cardData.Organization)
+					if err != nil {
+						break
+					}
+					cardData.OrganizationID = organizationID
+					appendImportedReference(&referencesCreated, "organizations", strings.Join(strings.Fields(cardData.Organization), " "), organizationID, created)
+				}
+				if cardData.WaterBody != "" {
+					waterBodyID, created, err = findOrCreateImportedWaterBody(r.Context(), tx, cardData.WaterBody, cardData.Zone, &referencesCreated)
+					if err != nil {
+						break
+					}
+					appendImportedReference(&referencesCreated, "water_bodies", strings.Join(strings.Fields(cardData.WaterBody), " "), waterBodyID, created)
+				}
+				if waterBodyID == 0 {
+					waterBodyID, created, err = findOrCreateImportedWaterBody(r.Context(), tx, "Не указан", "", &referencesCreated)
+					if err != nil {
+						break
+					}
+					appendImportedReference(&referencesCreated, "water_bodies", "Не указан", waterBodyID, created)
+				}
+				resultData["references_created"] = referencesCreated
+				cardNumber := cardData.CardNumber
+				if cardNumber == "" {
+					cardNumber = fmt.Sprintf("IMP-%d-%d-%d", batchID, fileID, cardIndex+1)
+				}
+				cardID, cardErr := txStore.CreateImportedCard(r.Context(), store.CreateImportedCardParams{
+					CardNumber: cardNumber, CreatedBy: int32(user.ID), Title: cardData.Title, ResearchTypeID: researchTypeID, WaterBodyID: waterBodyID, //nolint:gosec // User IDs originate from int32 database columns.
+					CatchPeriodText: cardData.CatchPeriodText, CatchDateStart: cardData.CatchDateStart,
+					CatchDateEnd: cardData.CatchDateEnd, AnalysisDateStart: cardData.AnalysisDateStart,
+					AnalysisDateEnd: cardData.AnalysisDateEnd, ClinicalSummary: cardData.ClinicalSummary, Conclusion: cardData.Conclusion,
+				})
+				err = cardErr
+				if err == nil {
+					cardData.ID = cardID
+					cardIDs = append(cardIDs, cardID)
+					err = txStore.LinkImportedCard(r.Context(), store.LinkImportedCardParams{ImportFileID: fileID, ResearchCardID: cardID, Position: int32(cardIndex + 1)}) //nolint:gosec // Batch size bounds the number of cards.
+				}
+				if err == nil {
+					seenMethods := make(map[string]struct{}, len(cardData.Methods))
+					for _, method := range cardData.Methods {
+						name := strings.TrimSpace(method.Name)
+						key := normalizeImportedReferenceName(name)
+						if key == "" {
+							continue
+						}
+						if _, exists := seenMethods[key]; exists {
+							continue
+						}
+						seenMethods[key] = struct{}{}
+						methodID, created, methodErr := findOrCreateImportedNamedReference(r.Context(), tx, "research_methods", name)
+						if methodErr == nil {
+							appendImportedReference(&referencesCreated, "research_methods", name, methodID, created)
+							_, methodErr = txStore.CreateCardMethod(r.Context(), store.CreateCardMethodParams{ResearchCardID: cardID, MethodID: methodID, Note: method.Note})
+						}
+						if methodErr != nil {
+							err = methodErr
+							break
+						}
+					}
+				}
+				if err == nil && hasSample {
+					sampleIDs := make([]int32, 0, len(cardData.Samples))
+					for index := range cardData.Samples {
+						sample := &cardData.Samples[index]
+						var examinedCount pgtype.Int4
+						if sample.ExaminedCount != nil {
+							examinedCount = pgtype.Int4{Int32: *sample.ExaminedCount, Valid: true}
+						}
+						sampleID, sampleErr := txStore.CreateImportedSample(r.Context(), store.CreateImportedSampleParams{
+							ResearchCardID: cardID, FishSpeciesID: speciesIDs[index], FishAge: sample.FishAge,
+							ExaminedCount: examinedCount, SampleWeightOrSize: sample.SampleWeightOrSize,
+							ParasitesInMusclesAbsent: sample.ParasitesInMusclesAbsent != nil && *sample.ParasitesInMusclesAbsent,
+							Note:                     sample.Note,
+						})
+						if sampleErr != nil {
+							err = sampleErr
+							break
+						}
+						sampleIDs = append(sampleIDs, sampleID)
+						sample.ID = sampleID
+						for measurementIndex := range sample.Measurements {
+							measurement := &sample.Measurements[measurementIndex]
+							indicatorID, unitID, unitCreated, indicatorCreated, indicatorErr := findOrCreateImportedIndicator(r.Context(), tx, *measurement)
+							if indicatorErr != nil {
+								err = indicatorErr
+								break
+							}
+							if unitCreated {
+								var unitName string
+								if err = tx.QueryRow(r.Context(), `SELECT name FROM units WHERE id = $1`, unitID).Scan(&unitName); err != nil {
+									break
+								}
+								appendImportedReference(&referencesCreated, "units", unitName, unitID, true)
+							}
+							if indicatorCreated {
+								var indicatorName string
+								if err = tx.QueryRow(r.Context(), `SELECT name FROM indicator_definitions WHERE id = $1`, indicatorID).Scan(&indicatorName); err != nil {
+									break
+								}
+								appendImportedReference(&referencesCreated, "indicator_definitions", indicatorName, indicatorID, true)
+							}
+							numericValue, numericErr := numericImportValue(measurement.NumericValue)
+							if numericErr != nil {
+								err = numericErr
+								break
+							}
+							uncertaintyValue, numericErr := numericImportValue(measurement.UncertaintyValue)
+							if numericErr != nil {
+								err = numericErr
+								break
+							}
+							_, err = txStore.CreateMeasurement(r.Context(), store.CreateMeasurementParams{
+								FishSampleID: sampleID, IndicatorID: indicatorID, ValueQualifier: measurement.Qualifier,
+								NumericValue: numericValue, UncertaintyValue: uncertaintyValue,
+								RawDisplayValue: pgtype.Text{String: measurement.RawDisplayValue, Valid: measurement.RawDisplayValue != ""},
+							})
+							if err != nil {
+								break
+							}
+						}
+						if err != nil {
+							break
+						}
+						for _, finding := range sample.Findings {
+							parasiteID, created, findingErr := findOrCreateImportedNamedReference(r.Context(), tx, "parasites", finding.Parasite)
+							if findingErr != nil {
+								err = findingErr
+								break
+							}
+							appendImportedReference(&referencesCreated, "parasites", finding.Parasite, parasiteID, created)
+							localizationID := pgtype.Int4{}
+							if strings.TrimSpace(finding.Localization) != "" {
+								id, created, localizationErr := findOrCreateImportedNamedReference(r.Context(), tx, "organ_localizations", finding.Localization)
+								if localizationErr != nil {
+									err = localizationErr
+									break
+								}
+								appendImportedReference(&referencesCreated, "organ_localizations", finding.Localization, id, created)
+								localizationID = pgtype.Int4{Int32: id, Valid: true}
+							}
+							extensity, e1 := numericImportValue(finding.ExtensityPercent)
+							intensity, e2 := numericImportValue(finding.IntensityMean)
+							abundance, e3 := numericImportValue(finding.AbundanceIndex)
+							average, e4 := numericImportValue(finding.AverageNumber)
+							if numericErr := errors.Join(e1, e2, e3, e4); numericErr != nil {
+								err = numericErr
+								break
+							}
+							_, err = txStore.CreateParasitologyFinding(r.Context(), store.CreateParasitologyFindingParams{
+								FishSampleID: sampleID, ParasiteID: parasiteID, LocalizationID: localizationID,
+								InfectedCount: nullableImportInt(finding.InfectedCount), ExtensityPercent: extensity, IntensityMean: intensity,
+								AmplitudeMin: nullableImportInt(finding.AmplitudeMin), AmplitudeMax: nullableImportInt(finding.AmplitudeMax),
+								AbundanceIndex: abundance, AverageNumber: average,
+							})
+							if err != nil {
+								break
+							}
+						}
+						if err != nil {
+							break
+						}
+					}
+					if err == nil && len(sampleIDs) > 0 && cardIndex == 0 {
+						resultData["sample_id"] = sampleIDs[0]
+						resultData["sample_ids"] = sampleIDs
+					}
+				}
+				if err != nil {
+					break
+				}
 			}
 			if err == nil {
-				resultData["cards"]=plan.Cards
-				resultData["card"]=plan.Cards[0]
-				resultData["card_id"]=cardIDs[0]
-				resultData["card_ids"]=cardIDs
+				resultData["cards"] = plan.Cards
+				resultData["card"] = plan.Cards[0]
+				resultData["card_id"] = cardIDs[0]
+				resultData["card_ids"] = cardIDs
 				resultData["references_created"] = referencesCreated
 				var result []byte
 				result, err = json.Marshal(resultData)
 				if err == nil {
-					single:=pgtype.Int4{}
-					if len(cardIDs)==1 {single=pgtype.Int4{Int32:cardIDs[0],Valid:true}}
-					err = txStore.MarkCreatedImportFile(r.Context(), store.MarkCreatedImportFileParams{ID: fileID, ResearchCardID:single, Result: result})
+					single := pgtype.Int4{}
+					if len(cardIDs) == 1 {
+						single = pgtype.Int4{Int32: cardIDs[0], Valid: true}
+					}
+					err = txStore.MarkCreatedImportFile(r.Context(), store.MarkCreatedImportFileParams{ID: fileID, ResearchCardID: single, Result: result})
 				}
 			}
 		}
 		if err != nil {
 			rollbackOperation(r.Context(), tx)
-			if err = s.recordImportFileError(r.Context(), fileID, "import_error", "Не удалось записать данные файла"); err != nil {
+			if mode == "direct_write" {
+				for cardIndex := range plan.Cards {
+					plan.Cards[cardIndex].ID = 0
+					plan.Cards[cardIndex].OrganizationID = 0
+					for sampleIndex := range plan.Cards[cardIndex].Samples {
+						plan.Cards[cardIndex].Samples[sampleIndex].ID = 0
+					}
+				}
+			}
+			for _, key := range []string{"card_id", "card_ids", "sample_id", "sample_ids", "references_created"} {
+				delete(resultData, key)
+			}
+			resultData["cards"] = plan.Cards
+			if err = s.recordImportFileError(r.Context(), fileID, "import_error", "Не удалось записать данные файла", resultData); err != nil {
 				writeError(w, 500, "database_error", "Не удалось сохранить ошибку импорта")
 				return
 			}
