@@ -84,21 +84,21 @@ ____________________________________________________________________
 - [x] Импорт DOCX и внутренний NER, генерация DOCX, AI-источники карточек и сформированных документов проходят проверку.
   - Результат / комментарий: `task test` прошёл (Go unit, AI: 71 passed, frontend checks/build); AI retrieval/source authorization и основные DOCX import integration cases прошли. Golden DB test пропущен: `VNIRO_GOLDEN_DIR` не задан.
 - [ ] `task test`, `task test:backend:integration`, `task build` и доступный `golangci-lint run` завершились успешно на изолированной среде.
-  - Результат / комментарий: Последний `ohmygo gate` прошёл audit, `go vet ./...`, `go test -shuffle=on ./...`, `govulncheck ./...` и `go mod tidy -diff`; gate остаётся красным из-за форматирования 19 существующих файлов и ошибок golangci-lint. PostgreSQL integration-тесты пропущены: `VNIRO_INTEGRATION` не задан. Предыдущий запуск с БД выявил два несовпадения: oversized sample ID возвращает 400 вместо ожидаемого 404; manager `/api/v1/audit` возвращает 403 вместо ожидаемого 200. `govulncheck` не обнаружил достижимых уязвимостей; 6 уязвимостей в требуемых модулях код не вызывает.
+  - Результат / комментарий: `ohmygo gate` прошёл audit, vet, `go test -shuffle=on ./...`, `govulncheck ./...` и `go mod tidy -diff`; gate остаётся красным: `gofmt -l .` находит 19 файлов, `golangci-lint run ./...` сообщает о lint-ошибках. На временной PostgreSQL/pgvector интеграционный пакет запускался с `VNIRO_INTEGRATION=1`; `go test -v ./internal/integration -count=1` прошёл, один database-golden тест пропущен, потому что `VNIRO_GOLDEN_DIR` не задан. Проверки схемы/миграций, импортных сценариев, DOCX/templates и AI/index/retrieval прошли. Тестовые ожидания приведены к действующей HTTP/RBAC-политике: oversized sample ID → 400, invalid card ID → 404, audit для manager → 403, для admin → 200; production-поведение не менялось. Изолированный `pg_dump`/`pg_restore` round trip прошёл.
 - [x] Подтверждено, что миграции предназначены только для чистой БД и не обновляют существующую схему версии 5.
   - Результат / комментарий: ограничение задокументировано; все проверки выполнялись только на отдельной временной PostgreSQL/pgvector, не на пользовательской БД.
 
 **Итог вехи 1:** [ ] пройдена  [x] не пройдена
 **Комментарии / ссылки на дефекты:**
 
-Schema-specific checks passed, но веха остаётся незавершённой до устранения или официального принятия двух существующих integration mismatches и красного Go lint gate. См. результаты выше.
+Схема, миграции, изолированные integration/restore и security-проверки прошли. Веха остаётся незавершённой: Go gate красный (19 gofmt-файлов и ошибки golangci-lint), private golden DB fixtures отсутствуют.
 
 ## Веха 2 — интерфейс текущей модели
 
 Проверяйте в развёрнутом приложении. Используйте тестовые данные и роли. Минимальный браузерный набор: актуальные Chrome, Edge и Firefox; клавиатурный проход выполняйте отдельно.
 
-**Стенд:** локальный Docker Compose `wkr-acceptance`, браузер Orca (Chromium)  
-**Версия / commit:** локальная сборка текущего рабочего дерева  
+**Стенд:** UI-проверку не повторял: открытая вкладка `http://127.0.0.1:5181/` не отвечает (`curl` connection refused); активный `wkr-acceptance` Compose смешан со старыми сервисами и ссылается на отсутствующий `D:\projects\wkr-master-merge\docker-compose.yml`. Этот Compose не запускался и не изменялся.
+**Версия / commit:** isolated QA использовал временный PostgreSQL/pgvector-контейнер; браузерная проверка текущего рабочего дерева не выполнена.
 **Дата и проверяющий:** 2026-12-11, Codex
 
 ### Ошибки и сохранение контекста

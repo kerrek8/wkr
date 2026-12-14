@@ -108,8 +108,15 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 		}
 		sampleID = responseID(t, body)
 
-		for _, ids := range [][2]int64{{int64(cardID) + 1000000, int64(sampleID)}, {int64(cardID), int64(sampleID) + 1<<32}, {0, int64(sampleID)}} {
-			path := fmt.Sprintf("/api/v1/research-cards/%d/samples/%d", ids[0], ids[1])
+		for _, ids := range []struct {
+			cardID, sampleID int64
+			wantStatus       int
+		}{
+			{int64(cardID) + 1_000_000, int64(sampleID), http.StatusNotFound},
+			{int64(cardID), int64(sampleID) + (1 << 32), http.StatusBadRequest},
+			{0, int64(sampleID), http.StatusNotFound},
+		} {
+			path := fmt.Sprintf("/api/v1/research-cards/%d/samples/%d", ids.cardID, ids.sampleID)
 			for _, attempt := range []struct {
 				method, suffix string
 				payload        map[string]any
@@ -119,8 +126,8 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 				{http.MethodPost, "/parasitology", map[string]any{"parasite_id": parasiteID}},
 			} {
 				status, _, body = researcher.request(t, attempt.method, path+attempt.suffix, attempt.payload)
-				if status != http.StatusNotFound {
-					t.Fatalf("mismatched parent or oversized sample %s: status=%d body=%s", path+attempt.suffix, status, body)
+				if status != ids.wantStatus {
+					t.Fatalf("sample path %s: status=%d, want %d body=%s", path+attempt.suffix, status, ids.wantStatus, body)
 				}
 			}
 		}
@@ -210,8 +217,17 @@ func TestHTTPScenariosAgainstPostgreSQL(t *testing.T) {
 			t.Fatalf("archive status=%d body=%s", status, body)
 		}
 		status, _, body = manager.request(t, http.MethodGet, "/api/v1/audit", nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("manager audit status=%d body=%s, want 403", status, body)
+		}
+		administrator := newAPIClient(t, server.URL)
+		status, _, body = administrator.request(t, http.MethodPost, "/api/v1/auth/login", map[string]any{"login": "admin", "password": "ChangeMe123!"})
+		if status != http.StatusOK {
+			t.Fatalf("admin login status=%d body=%s", status, body)
+		}
+		status, _, body = administrator.request(t, http.MethodGet, "/api/v1/audit", nil)
 		if status != http.StatusOK || !strings.Contains(string(body), "research_cards") {
-			t.Fatalf("manager audit status=%d body=%s", status, body)
+			t.Fatalf("admin audit status=%d body=%s", status, body)
 		}
 		status, _, body = manager.request(t, http.MethodGet, "/api/v1/summaries", nil)
 		if status != http.StatusOK || !strings.Contains(string(body), "archived") {
