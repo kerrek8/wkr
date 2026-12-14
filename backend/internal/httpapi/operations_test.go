@@ -312,6 +312,36 @@ func TestImportDocumentDataBuildsStructuredAppendixPlan(t *testing.T) {
 		t.Fatalf("measurement source = %#v", measurement.Source)
 	}
 }
+
+func TestImportDocumentDataSplitsAppendixParasiteCellEntries(t *testing.T) {
+	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Показатели</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Pb (мг / кг)</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>0,13+0,04</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразит A; Паразит B</w:t></w:r></w:p><w:p><w:r><w:t>Исследовано 13 экз.</w:t></w:r></w:p><w:p><w:r><w:t>Паразит C</w:t></w:r></w:p><w:p><w:r><w:t>Паразитов в мышцах не обнаружено.</w:t></w:r></w:p><w:p><w:r><w:t>Паразиты, найденные в других органах:</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := plan.Cards[0].Samples[0].Findings
+	if len(findings) != 3 {
+		t.Fatalf("findings = %#v", findings)
+	}
+	sourceRaw := "Паразит A; Паразит B\nИсследовано 13 экз.\nПаразит C\nПаразитов в мышцах не обнаружено.\nПаразиты, найденные в других органах:"
+	for index, want := range []string{"Паразит A", "Паразит B", "Паразит C"} {
+		if findings[index].Parasite != want || findings[index].Source.Raw != sourceRaw ||
+			findings[index].Raw != sourceRaw || findings[index].Source.Row != 3 || findings[index].Source.Column != 3 {
+			t.Errorf("finding %d = %#v, want %q at table 1 row 3 column 3", index, findings[index], want)
+		}
+	}
+	if count := plan.Cards[0].Samples[0].ExaminedCount; count == nil || *count != 13 {
+		t.Fatalf("examined count = %v, want 13", count)
+	}
+	if status := plan.Cards[0].Samples[0].ParasitesInMusclesAbsent; status == nil || !*status {
+		t.Fatalf("parasites_in_muscles_absent = %v, want true", status)
+	}
+	measurement := plan.Cards[0].Samples[0].Measurements[0]
+	if measurement.Unit != "мг/кг" {
+		t.Fatalf("measurement unit = %q, want normalized mg/kg", measurement.Unit)
+	}
+}
+
 func TestImportPlanFlagsUnparsedMeasurement(t *testing.T) {
 	input := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Показатели</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>№ п/п</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Pb (мг/кг)</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Паразиты</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>следы</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Нет данных</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
 	plan, err := importDocumentData(input, importProfile{name: "vniro-default", mapping: map[string]string{}})

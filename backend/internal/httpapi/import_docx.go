@@ -100,6 +100,10 @@ func importTableRows(content []byte) ([][][]string, error) {
 							return nil, fmt.Errorf("неизвестное значение vMerge")
 						}
 					}
+				case "p":
+					if inCell && cell.Len() > 0 {
+						cell.WriteByte('\n')
+					}
 				case "t":
 					inText = inCell
 				case "tab", "br":
@@ -280,6 +284,7 @@ type importFinding struct {
 
 func importIndicator(header string) (code, unit string, ok bool) {
 	normalized := strings.ToLower(strings.Join(strings.Fields(header), " "))
+	unitHeader := strings.ReplaceAll(normalized, " ", "")
 	for _, indicator := range []struct {
 		code, name string
 	}{
@@ -298,9 +303,9 @@ func importIndicator(header string) (code, unit string, ok bool) {
 		if codeMatch || strings.Contains(normalized, indicator.name) {
 			unit := ""
 			switch {
-			case strings.Contains(normalized, "мг/кг"):
+			case strings.Contains(unitHeader, "мг/кг"):
 				unit = "мг/кг"
-			case strings.Contains(normalized, "бк/кг"):
+			case strings.Contains(unitHeader, "бк/кг"):
 				unit = "Бк/кг"
 			}
 			return indicator.code, unit, true
@@ -370,6 +375,22 @@ func importAppendixField(header string) string {
 	}
 }
 
+func parseExaminedCountNote(value string) (int32, bool) {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) != 3 || fields[0] != "исследовано" {
+		return 0, false
+	}
+	unit := strings.TrimSuffix(fields[2], ".")
+	if unit != "экз" && unit != "экземпляр" && unit != "экземпляра" && unit != "экземпляров" {
+		return 0, false
+	}
+	count, err := strconv.ParseInt(fields[1], 10, 32)
+	if err != nil || count < 0 {
+		return 0, false
+	}
+	return int32(count), true
+}
+
 func parseParasitesInMusclesAbsent(raw string) (*bool, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(raw))
 	switch normalized {
@@ -379,9 +400,19 @@ func parseParasitesInMusclesAbsent(raw string) (*bool, bool) {
 	case "есть", "обнаружены", "выявлены":
 		value := false
 		return &value, true
-	default:
-		return nil, false
 	}
+	if strings.Contains(normalized, "паразит") && strings.Contains(normalized, "мышц") {
+		switch {
+		case strings.Contains(normalized, "не обнаруж"), strings.Contains(normalized, "не выявл"),
+			strings.Contains(normalized, "отсутств"):
+			value := true
+			return &value, true
+		case strings.Contains(normalized, "обнаруж"), strings.Contains(normalized, "выявл"):
+			value := false
+			return &value, true
+		}
+	}
+	return nil, false
 }
 
 func parseAppendixPlan(tables [][][]string, title string) importPlan {
@@ -410,10 +441,7 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 			continue
 		}
 		headers := make([]string, 0)
-		headerStart := headerRow
-		if headerStart > 0 {
-			headerStart--
-		}
+		headerStart := 0
 		for rowIndex := headerStart; rowIndex <= headerRow; rowIndex++ {
 			if len(headers) < len(table[rowIndex]) {
 				headers = append(headers, make([]string, len(table[rowIndex])-len(headers))...)
@@ -529,13 +557,48 @@ func parseAppendixPlan(tables [][][]string, title string) importPlan {
 						sample.ParasitesInMusclesAbsent = value
 					}
 				case "parasite":
-					if !strings.EqualFold(raw, "нет данных") && !strings.EqualFold(raw, "не обнаружено") && !strings.EqualFold(raw, "нет") {
-						localization := ""
-						if columns := sampleColumns["localization"]; len(columns) > 0 && columns[0] < len(row) {
-							localization = strings.TrimSpace(row[columns[0]])
+					localization := ""
+					if columns := sampleColumns["localization"]; len(columns) > 0 && columns[0] < len(row) {
+						localization = strings.TrimSpace(row[columns[0]])
+					}
+					for _, parasite := range strings.FieldsFunc(raw, func(character rune) bool {
+						return character == '\n' || character == ';' || character == '；'
+					}) {
+						parasite = strings.TrimSpace(parasite)
+						if parasite == "" || strings.EqualFold(parasite, "нет данных") ||
+							strings.EqualFold(parasite, "не обнаружено") || strings.EqualFold(parasite, "нет") {
+							continue
+						}
+						if status, ok := parseParasitesInMusclesAbsent(parasite); ok {
+							sample.ParasitesInMusclesAbsent = status
+							continue
+						}
+						if count, ok := parseExaminedCountNote(parasite); ok {
+							if sample.ExaminedCount == nil {
+								sample.ExaminedCount = &count
+							} else if *sample.ExaminedCount != count {
+								countSource := source
+								countSource.Field = "sample.examined_count"
+								countSource.Raw = parasite
+								plan.Issues = append(plan.Issues, importIssue{
+									Code: "conflicting_examined_count", Severity: "error",
+									Message: "Количество исследованных экземпляров конфликтует", Source: countSource,
+								})
+							}
+							continue
+						}
+						if strings.HasSuffix(parasite, ":") && strings.Contains(strings.ToLower(parasite), "паразит") {
+							continue
+						}
+						if utf8.RuneCountInString(parasite) > 150 {
+							plan.Issues = append(plan.Issues, importIssue{
+								Code: "needs_review", Severity: "error",
+								Message: "Длинное значение поля паразита требует ручного разбора", Source: source,
+							})
+							continue
 						}
 						sample.Findings = append(sample.Findings, importFinding{
-							Parasite: raw, Localization: localization, Source: source, Raw: raw,
+							Parasite: parasite, Localization: localization, Source: source, Raw: raw,
 						})
 					}
 				}

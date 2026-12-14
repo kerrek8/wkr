@@ -22,6 +22,7 @@ func TestDirectImportGoldenDocumentDatabaseValues(t *testing.T) {
 	fixtures := []struct {
 		name                string
 		directWriteSucceeds bool
+		expectedFailureCode string
 		samples             int
 		fish                string
 		parasite            string
@@ -29,10 +30,10 @@ func TestDirectImportGoldenDocumentDatabaseValues(t *testing.T) {
 		value               float64
 		uncertainty         float64
 	}{
-		{"Протокол исследований.docx", true, 5, "Тугун", "Trichodina", "", 0, 0},
-		{"Приложение А  Форма 4  1 кв. 2022 г.docx", false, 10, "Ряпушка", "Triaenophorus", "0,057+0,019", 0.057, 0.019},
-		{"Приложение А.docx", false, 16, "окунь пресноводный", "Proteocephalus", "0,066+0,022", 0.066, 0.022},
-		{"Приложение 4 кв 2022.docx", false, 16, "плотва", "yticola", "0,13+0,04", 0.13, 0.04},
+		{"Протокол исследований.docx", true, "", 5, "Тугун", "Trichodina", "", 0, 0},
+		{"Приложение А  Форма 4  1 кв. 2022 г.docx", true, "", 10, "Ряпушка", "Triaenophorus", "0,057+0,019", 0.057, 0.019},
+		{"Приложение А.docx", true, "", 16, "окунь пресноводный", "Proteocephalus", "0,066+0,022", 0.066, 0.022},
+		{"Приложение 4 кв 2022.docx", false, "validation_error", 16, "плотва", "yticola", "0,13+0,04", 0.13, 0.04},
 	}
 	h := newIntegrationHarness(t)
 	server := httptest.NewServer(integrationHandler(h.pool))
@@ -106,12 +107,38 @@ func TestDirectImportGoldenDocumentDatabaseValues(t *testing.T) {
 					t.Fatalf("failed import persisted %d partial cards", cardsAfter-cardsBefore)
 				}
 				var errorCode string
+				var errorDetails []byte
 				batchID := responseID(t, responseBody)
-				if err = h.pool.QueryRow(context.Background(), `SELECT error.error_code FROM import_errors error JOIN import_files file ON file.id = error.import_file_id WHERE file.import_batch_id = $1`, batchID).Scan(&errorCode); err != nil {
+				if err = h.pool.QueryRow(context.Background(), `SELECT error.error_code, error.details FROM import_errors error JOIN import_files file ON file.id = error.import_file_id WHERE file.import_batch_id = $1`, batchID).Scan(&errorCode, &errorDetails); err != nil {
 					t.Fatal(err)
 				}
-				if errorCode != "import_error" {
-					t.Fatalf("failure code = %q, want import_error", errorCode)
+				if errorCode != fixture.expectedFailureCode {
+					t.Fatalf("failure code = %q, want %q", errorCode, fixture.expectedFailureCode)
+				}
+				if fixture.expectedFailureCode == "validation_error" {
+					var details struct {
+						Issues []struct {
+							Code   string `json:"code"`
+							Source struct {
+								Table  int `json:"table"`
+								Row    int `json:"row"`
+								Column int `json:"column"`
+							} `json:"source"`
+						} `json:"issues"`
+					}
+					if err = json.Unmarshal(errorDetails, &details); err != nil {
+						t.Fatal(err)
+					}
+					found := false
+					for _, issue := range details.Issues {
+						if issue.Code == "needs_review" && issue.Source.Table == 1 && issue.Source.Row == 4 && issue.Source.Column == 18 {
+							found = true
+							break
+						}
+					}
+					if !found {
+						t.Fatal("validation error is missing source coordinates for the unresolved parasite value")
+					}
 				}
 				return
 			}

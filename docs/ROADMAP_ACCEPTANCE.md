@@ -81,10 +81,10 @@ ____________________________________________________________________
 
 ### Регрессия
 
-- [x] Импорт DOCX и внутренний NER, генерация DOCX, AI-источники карточек и сформированных документов проходят проверку.
-  - Результат / комментарий: `task test` прошёл (Go unit, AI: 71 passed, frontend checks/build); AI retrieval/source authorization и основные DOCX import integration cases прошли. Golden DB test пропущен: `VNIRO_GOLDEN_DIR` не задан.
+- [ ] Импорт DOCX и внутренний NER, генерация DOCX, AI-источники карточек и сформированных документов проходят проверку.
+  - Результат / комментарий: `TestImportGoldenDOCX` прошёл по 5 исходным документам. `TestDirectImportGoldenDocumentDatabaseValues` подтвердил запись протокола и двух форм Приложения А с проверкой значений БД; четвёртый документ получает `validation_error` по источнику table 1 / row 4 / column 18 и не создаёт частичных записей. Полный импорт всех четырёх документов остаётся незавершённым: неоднозначное длинное значение требует ручного разбора. Независимый `VNIRO_GOLDEN_EXPECTED` не предоставлен.
 - [ ] `task test`, `task test:backend:integration`, `task build` и доступный `golangci-lint run` завершились успешно на изолированной среде.
-  - Результат / комментарий: `ohmygo gate` прошёл audit, vet, `go test -shuffle=on ./...`, `govulncheck ./...` и `go mod tidy -diff`; gate остаётся красным: `gofmt -l .` находит 19 файлов, `golangci-lint run ./...` сообщает о lint-ошибках. На временной PostgreSQL/pgvector интеграционный пакет запускался с `VNIRO_INTEGRATION=1`; `go test -v ./internal/integration -count=1` прошёл, один database-golden тест пропущен, потому что `VNIRO_GOLDEN_DIR` не задан. Проверки схемы/миграций, импортных сценариев, DOCX/templates и AI/index/retrieval прошли. Тестовые ожидания приведены к действующей HTTP/RBAC-политике: oversized sample ID → 400, invalid card ID → 404, audit для manager → 403, для admin → 200; production-поведение не менялось. Изолированный `pg_dump`/`pg_restore` round trip прошёл.
+  - Результат / комментарий: актуальный `ohmygo gate`: audit, vet, `go test -shuffle=on ./...`, `govulncheck ./...` и tidy прошли; fmt остаётся красным на 19 файлах, lint сообщает существующие ошибки. `go test ./internal/httpapi` и полный PostgreSQL-пакет `./internal/integration` с оригинальными DOCX прошли.
 - [x] Подтверждено, что миграции предназначены только для чистой БД и не обновляют существующую схему версии 5.
   - Результат / комментарий: ограничение задокументировано; все проверки выполнялись только на отдельной временной PostgreSQL/pgvector, не на пользовательской БД.
 
