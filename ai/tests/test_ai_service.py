@@ -75,7 +75,7 @@ def test_gigachat_oauth_and_cached_token(monkeypatch):
     assert oauth_request.get_header("Content-type") == "application/x-www-form-urlencoded"
     assert b"scope=GIGACHAT_API_PERS" in oauth_request.data
     assert uuid.UUID(oauth_request.get_header("Rquid")).version == 4
-    assert first_chat.full_url == "https://api.example/api/v1/chat/completions"
+    assert first_chat.full_url == "https://api.example/v1/chat/completions"
     assert first_chat.get_header("Authorization") == "Bearer short-lived-token"
     assert json.loads(first_chat.data)["model"] == "GigaChat-2-Lite"
     assert second_chat.get_header("Authorization") == "Bearer short-lived-token"

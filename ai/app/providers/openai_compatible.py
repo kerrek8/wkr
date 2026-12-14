@@ -106,7 +106,7 @@ def provider_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
         base_url = os.getenv("GIGACHAT_API_URL", "https://api.giga.chat").rstrip("/")
         ssl_context = _gigachat_ssl_context()
         api_key = _gigachat_access_token(timeout, ssl_context)
-        url = f"{base_url}/api/v1/{path.lstrip('/')}"
+        url = f"{base_url}/v1/{path.lstrip('/')}"
     elif provider == "openai_compatible":
         base_url = os.getenv("LLM_BASE_URL", "").rstrip("/")
         api_key = os.getenv("LLM_API_KEY", "")
