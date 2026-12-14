@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"io"
@@ -11,6 +12,23 @@ import (
 	"strings"
 	"testing"
 )
+
+func templateTestDOCX(t *testing.T, document string) []byte {
+	t.Helper()
+	var content bytes.Buffer
+	writer := zip.NewWriter(&content)
+	part, err := writer.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(part, `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>`+document+`</w:t></w:r></w:p></w:body></w:document>`); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return content.Bytes()
+}
 
 func TestTemplateAPIRestrictsTypesToProtocolAndAppendixA(t *testing.T) {
 	h := newIntegrationHarness(t)
@@ -23,7 +41,7 @@ func TestTemplateAPIRestrictsTypesToProtocolAndAppendixA(t *testing.T) {
 		t.Fatalf("login: %d %s", status, body)
 	}
 
-	upload := func(templateType string) (int, []byte) {
+	upload := func(templateType string, payload []byte) (int, []byte) {
 		t.Helper()
 		var form bytes.Buffer
 		writer := multipart.NewWriter(&form)
@@ -39,7 +57,7 @@ func TestTemplateAPIRestrictsTypesToProtocolAndAppendixA(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := file.Write([]byte("synthetic DOCX payload")); err != nil {
+		if _, err := file.Write(payload); err != nil {
 			t.Fatal(err)
 		}
 		if err := writer.Close(); err != nil {
@@ -70,7 +88,7 @@ func TestTemplateAPIRestrictsTypesToProtocolAndAppendixA(t *testing.T) {
 		{templateType: "protocol", wantType: "protocol"},
 		{templateType: "appendix_a", wantType: "appendix_a"},
 	} {
-		status, body = upload(item.templateType)
+		status, body = upload(item.templateType, templateTestDOCX(t, "{{card.title}}"))
 		if status != http.StatusCreated {
 			t.Fatalf("upload %q: %d %s", item.templateType, status, body)
 		}
@@ -81,12 +99,16 @@ func TestTemplateAPIRestrictsTypesToProtocolAndAppendixA(t *testing.T) {
 	}
 
 	for _, templateType := range []string{"report", "unknown"} {
-		status, body = upload(templateType)
+		status, body = upload(templateType, templateTestDOCX(t, "{{card.title}}"))
 		if status != http.StatusBadRequest {
 			t.Fatalf("upload %q: %d %s, want 400", templateType, status, body)
 		}
 	}
 
+	status, body = upload("protocol", templateTestDOCX(t, "{{card.unknown}}"))
+	if status != http.StatusBadRequest || decodeObject(t, body)["code"] != "invalid_template" {
+		t.Fatalf("upload with unknown placeholder: %d %s", status, body)
+	}
 	status, _, body = client.request(t, http.MethodPost, "/api/v1/research-cards/1/documents?template_type=report", map[string]any{})
 	if status != http.StatusBadRequest {
 		t.Fatalf("generate unsupported type: %d %s, want 400", status, body)

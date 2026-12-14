@@ -91,6 +91,10 @@ func (s *server) uploadTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "unsupported_template_type", "Поддерживаются только шаблоны «Протокол» и «Приложение А»")
 		return
 	}
+	if err := validateDocumentTemplate(content, templateType); err != nil {
+		writeError(w, 400, "invalid_template", "Шаблон DOCX содержит некорректные поля или структуру")
+		return
+	}
 	sum := sha256.Sum256(content)
 	hash := hex.EncodeToString(sum[:])
 	user := userFromContext(r)
@@ -172,12 +176,16 @@ func (s *server) generateDocument(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "template_missing", "Нет активного шаблона для типа документа")
 		return
 	}
+	if err := validateDocumentTemplate(template.Content, templateType); err != nil {
+		writeError(w, 500, "document_error", "Шаблон DOCX не прошёл проверку")
+		return
+	}
 	projection, err := s.documentProjection(r.Context(), cardID)
 	if err != nil {
 		writeError(w, 500, "document_error", "Не удалось получить данные карточки")
 		return
 	}
-	content, err := renderDocx(template.Content, projection.values())
+	content, err := renderDocxWithRows(template.Content, projection.values(), projection.templateRows())
 	if err != nil {
 		writeError(w, 500, "document_error", "Не удалось обработать DOCX-шаблон")
 		return
@@ -471,47 +479,14 @@ func (projection documentProjection) values() map[string]string {
 }
 
 func renderDocx(content []byte, values map[string]string) ([]byte, error) {
-	reader, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
-	if err != nil {
-		return nil, err
-	}
-	var output bytes.Buffer
-	writer := zip.NewWriter(&output)
-	for _, file := range reader.File {
-		header := file.FileHeader
-		header.CRC32 = 0
-		header.CompressedSize64 = 0
-		header.UncompressedSize64 = 0
-		part, err := writer.CreateHeader(&header)
-		if err != nil {
-			return nil, err
-		}
-		stream, err := file.Open()
-		if err != nil {
-			return nil, err
-		}
-		data, readErr := io.ReadAll(stream)
-		closeErr := stream.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		if closeErr != nil {
-			return nil, closeErr
-		}
-		if strings.HasPrefix(file.Name, "word/") && strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
-			data = replaceDocxPlaceholders(data, values)
-		}
-		if _, err := part.Write(data); err != nil {
-			return nil, err
-		}
-	}
-	if err := writer.Close(); err != nil {
-		return nil, err
-	}
-	return output.Bytes(), nil
+	return renderDocxWithRows(content, values, nil)
 }
 
 func replaceDocxPlaceholders(data []byte, values map[string]string) []byte {
+	return replaceDocxPlaceholdersWithContext(data, values, nil)
+}
+
+func replaceDocxPlaceholdersWithContext(data []byte, values, contextValues map[string]string) []byte {
 	text := string(data)
 	var output strings.Builder
 	output.Grow(len(text))
@@ -537,7 +512,10 @@ func replaceDocxPlaceholders(data []byte, values map[string]string) []byte {
 		}
 		end += pos + len(opener)
 		key := strings.ToLower(strings.TrimSpace(text[pos+len(opener) : end]))
-		value, found := values[key]
+		value, found := contextValues[key]
+		if !found {
+			value, found = values[key]
+		}
 		if !found {
 			output.WriteString(text[pos : end+len(closer)])
 		} else {
