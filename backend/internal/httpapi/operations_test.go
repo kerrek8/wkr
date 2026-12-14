@@ -389,3 +389,43 @@ func TestDocumentExaminedCountKeepsUnknownDistinctFromZero(t *testing.T) {
 		t.Fatalf("zero examined count = %q, want 0", got)
 	}
 }
+
+func TestMultiCardDocumentCombinesSamplesAndReportsMissingPrintFields(t *testing.T) {
+	projections := []documentProjection{
+		{Card: documentCardProjection{Title: "Card one"}, Samples: []documentSampleProjection{{FishSpecies: "Trout"}}},
+		{Card: documentCardProjection{Title: "Card two"}, Samples: []documentSampleProjection{{}}},
+	}
+	printFields := map[string]string{
+		"card.year": "2025", "card.quarter": "1", "organization.name": "Lab", "organization.city": "City",
+		"region.name": "Region", "sample.zone": "Zone",
+	}
+	values, rows, rowCardIDs := multiCardDocumentData(projections, []int{11, 22}, printFields)
+	if len(rows["samples"]) != 2 || rows["samples"][0]["card.title"] != "Card one" || rows["samples"][1]["card.title"] != "Card two" {
+		t.Fatalf("sample rows = %#v", rows["samples"])
+	}
+	if rows["samples"][0]["row.number"] != "1" || rows["samples"][1]["row.number"] != "2" {
+		t.Fatalf("sample row numbers = %q, %q", rows["samples"][0]["row.number"], rows["samples"][1]["row.number"])
+	}
+	fields := map[string]struct{}{
+		"card.year": {}, "card.quarter": {}, "organization.name": {}, "organization.city": {}, "region.name": {},
+		"sample.fish_species": {}, "sample.zone": {},
+	}
+	missing := missingAppendixAPrintFields(fields, values, rows["samples"], rowCardIDs, []int{11, 22})
+	if len(missing) != 1 || missing[0].Field != "sample.fish_species" || missing[0].CardID != 22 {
+		t.Fatalf("missing fields = %#v", missing)
+	}
+}
+
+func TestDocumentTemplateContractFindsRepeatedSampleSection(t *testing.T) {
+	content := testDocx(t, `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>{{#samples}}{{sample.fish_species}}{{/samples}}</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`)
+	fields, sections, err := documentTemplateContract(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["sample.fish_species"]; !ok {
+		t.Fatalf("template fields = %#v", fields)
+	}
+	if _, ok := sections["samples"]; !ok {
+		t.Fatalf("template sections = %#v", sections)
+	}
+}

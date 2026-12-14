@@ -211,6 +211,59 @@ func validateDocumentTemplate(content []byte, templateType string) error {
 	return nil
 }
 
+func documentTemplateContract(content []byte) (map[string]struct{}, map[string]struct{}, error) {
+	archive, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid DOCX archive: %w", err)
+	}
+	fields := make(map[string]struct{})
+	sections := make(map[string]struct{})
+	var totalXMLBytes int64
+	foundDocument := false
+	for _, file := range archive.File {
+		if !strings.HasPrefix(file.Name, "word/") || !strings.HasSuffix(strings.ToLower(file.Name), ".xml") {
+			continue
+		}
+		if file.Name == "word/document.xml" {
+			foundDocument = true
+		}
+		if int64(file.UncompressedSize64) > maxDocumentTemplateXMLBytes || totalXMLBytes+int64(file.UncompressedSize64) > 2*maxDocumentTemplateXMLBytes {
+			return nil, nil, fmt.Errorf("DOCX template XML exceeds the validation limit")
+		}
+		stream, err := file.Open()
+		if err != nil {
+			return nil, nil, fmt.Errorf("open DOCX part %q: %w", file.Name, err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(stream, maxDocumentTemplateXMLBytes+1))
+		closeErr := stream.Close()
+		if readErr != nil {
+			return nil, nil, fmt.Errorf("read DOCX part %q: %w", file.Name, readErr)
+		}
+		if closeErr != nil {
+			return nil, nil, fmt.Errorf("close DOCX part %q: %w", file.Name, closeErr)
+		}
+		if len(data) > maxDocumentTemplateXMLBytes {
+			return nil, nil, fmt.Errorf("DOCX template XML exceeds the validation limit")
+		}
+		totalXMLBytes += int64(len(data))
+		tokens, err := scanDocxTemplateTokensInXML(string(data))
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid placeholder in DOCX part %q: %w", file.Name, err)
+		}
+		for _, token := range tokens {
+			if token.isSection {
+				sections[token.section] = struct{}{}
+			} else {
+				fields[token.key] = struct{}{}
+			}
+		}
+	}
+	if !foundDocument {
+		return nil, nil, fmt.Errorf("DOCX is missing word/document.xml")
+	}
+	return fields, sections, nil
+}
+
 func validateXML(data []byte) error {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	depth, roots := 0, 0

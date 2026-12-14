@@ -23,9 +23,46 @@ VALUES ($1,$2,$3,CURRENT_DATE,$4,$5,$6,$7,$8) RETURNING id;
 -- name: GetGeneratedDocument :one
 SELECT d.research_card_id AS research_card_id,d.document_number AS document_number,d.content_type AS content_type,d.content AS content
 FROM generated_documents d
-JOIN research_cards c ON c.id=d.research_card_id
-JOIN users owner ON owner.id=c.created_by
-WHERE d.id=sqlc.arg('id')::bigint AND (sqlc.arg('role')::text='admin' OR (sqlc.arg('role')::text='researcher' AND c.created_by=sqlc.arg('user_id')::int) OR (sqlc.arg('role')::text='lab_manager' AND owner.department_id=sqlc.arg('department_id')::int));
+WHERE d.id=sqlc.arg('id')::bigint AND (
+  sqlc.arg('role')::text='admin'
+  OR (
+    sqlc.arg('role')::text='researcher'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(COALESCE(
+        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
+        jsonb_build_array(d.research_card_id)
+      )) AS selected(card_id)
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM jsonb_array_elements_text(COALESCE(
+        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
+        jsonb_build_array(d.research_card_id)
+      )) AS selected(card_id)
+      LEFT JOIN research_cards c ON c.id=selected.card_id::int
+      WHERE c.id IS NULL OR c.created_by<>sqlc.arg('user_id')::int
+    )
+  )
+  OR (
+    sqlc.arg('role')::text='lab_manager'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(COALESCE(
+        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
+        jsonb_build_array(d.research_card_id)
+      )) AS selected(card_id)
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM jsonb_array_elements_text(COALESCE(
+        CASE WHEN jsonb_typeof(d.generation_metadata->'card_ids')='array' THEN d.generation_metadata->'card_ids' END,
+        jsonb_build_array(d.research_card_id)
+      )) AS selected(card_id)
+      LEFT JOIN research_cards c ON c.id=selected.card_id::int
+      LEFT JOIN users owner ON owner.id=c.created_by
+      WHERE c.id IS NULL OR owner.department_id<>sqlc.arg('department_id')::int
+    )
+  )
+);
 
 -- name: GetDocumentCard :one
 SELECT c.card_number AS card_number,c.title AS title,COALESCE(c.catch_period_text,'') AS catch_period_text,COALESCE(c.catch_date_start::text,'')::varchar AS catch_date_start,COALESCE(c.catch_date_end::text,'')::varchar AS catch_date_end,COALESCE(c.analysis_date_start::text,'')::varchar AS analysis_date_start,COALESCE(c.analysis_date_end::text,'')::varchar AS analysis_date_end,COALESCE(c.conclusion,'') AS conclusion,rt.name AS research_type,wb.name AS water_body,st.code AS status

@@ -9,21 +9,21 @@
     },
     {
       "output": "appendix-a-q3.docx",
-      "output_sha256": "eec44f0eae39f7ba9aefbfaa7ad00c69ed47e65961db9eb50e6f2204b8abc287",
+      "output_sha256": "4c6fb1f75aebfa148c7a09c9a4c857ef715ffd3c8aebcc83cebaf6965dbda3f4",
       "source": "Приложение А.docx",
       "source_sha256": "6a1f1ed5e4a213e140d5b0786f1974030e159190eab5813a5100151060539996",
       "template_type": "appendix_a"
     },
     {
       "output": "appendix-a-q1.docx",
-      "output_sha256": "742a40906c37b1b4e2d4cb2de24177c7514b00bb50f0d1a9d81a6a4dca08de64",
+      "output_sha256": "e81011c3adb5c76ed49d79b5521b956e238ac48e95c53d6127bda5bcbc41a62a",
       "source": "Приложение А  Форма 4  1 кв. 2022 г.docx",
       "source_sha256": "11092fe039205a0a949bd7292f370686677d9b0cb230ddf7d1a3d9234363acc0",
       "template_type": "appendix_a"
     },
     {
       "output": "appendix-a-q4.docx",
-      "output_sha256": "b7a69168223f0886a620122a8cdf599d6ebc88dcd5118b47084fe330a3a4a758",
+      "output_sha256": "300b3e1718405ec9203cea768ea772a7128705098b35e2d1f9ffe3acdc975d4c",
       "source": "Приложение 4 кв 2022.docx",
       "source_sha256": "c70c06ddaa698bf2af821c68e07de5eca2f8867312444489117882f3a655f03f",
       "template_type": "appendix_a"

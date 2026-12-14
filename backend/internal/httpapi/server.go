@@ -96,6 +96,7 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 			r.Get("/documents/{documentID}", s.downloadGeneratedDocument)
 			r.Get("/templates", s.listTemplates)
 			r.Post("/templates", s.uploadTemplate)
+			r.Post("/documents", s.generateMultiCardDocument)
 			r.Post("/research-cards/{cardID}/documents", s.generateDocument)
 			r.Post("/imports", s.createImport)
 			r.Get("/imports/{batchID}", s.getImport)

@@ -193,7 +193,7 @@ func (s *server) generateDocument(w http.ResponseWriter, r *http.Request) {
 	number := fmt.Sprintf("DOC-%s-%d", time.Now().UTC().Format("20060102"), time.Now().UnixNano()%1000000)
 	sum := sha256.Sum256(content)
 	hash := hex.EncodeToString(sum[:])
-	metadata, err := json.Marshal(map[string]any{"template_type": templateType, "card_id": cardID, "generated_at": time.Now().UTC()})
+	metadata, err := json.Marshal(map[string]any{"template_type": templateType, "card_id": cardID, "card_ids": []int{cardID}, "generated_at": time.Now().UTC()})
 	if err != nil {
 		writeError(w, 500, "document_error", "Не удалось сформировать метаданные документа")
 		return
@@ -210,6 +210,209 @@ func (s *server) generateDocument(w http.ResponseWriter, r *http.Request) {
 		slog.Error("failed to audit document generation", "error", err)
 	}
 	writeJSON(w, 201, map[string]any{"id": id, "document_number": number, "download_url": "/api/v1/documents/" + strconv.FormatInt(id, 10)})
+}
+
+const maxMultiCardDocumentCount = 50
+
+type generateMultiCardDocumentRequest struct {
+	CardIDs      []int             `json:"card_ids"`
+	TemplateType string            `json:"template_type"`
+	PrintFields  map[string]string `json:"print_fields"`
+}
+
+type missingDocumentPrintField struct {
+	Field  string `json:"field"`
+	CardID int    `json:"card_id,omitempty"`
+}
+
+var appendixAPrintFields = map[string]struct{}{
+	"card.year": {}, "card.quarter": {}, "organization.name": {}, "organization.city": {}, "region.name": {},
+	"sample.zone": {}, "sample.subzone": {}, "sample.catch_area": {}, "sample.catch_period": {},
+}
+
+var requiredAppendixAFields = []string{
+	"card.year", "card.quarter", "organization.name", "organization.city", "region.name",
+	"sample.fish_species", "sample.zone", "sample.subzone", "sample.catch_area", "sample.catch_period",
+}
+
+func (s *server) generateMultiCardDocument(w http.ResponseWriter, r *http.Request) {
+	var input generateMultiCardDocumentRequest
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Некорректные данные документа")
+		return
+	}
+	if len(input.CardIDs) == 0 || len(input.CardIDs) > maxMultiCardDocumentCount {
+		writeError(w, http.StatusBadRequest, "invalid_card_ids", "Выберите от 1 до 50 карточек")
+		return
+	}
+	templateType := strings.TrimSpace(input.TemplateType)
+	if templateType == "" {
+		templateType = templateTypeAppendixA
+	}
+	if templateType != templateTypeAppendixA {
+		writeError(w, http.StatusBadRequest, "unsupported_template_type", "Для нескольких карточек поддерживается только приложение А")
+		return
+	}
+	seen := make(map[int]struct{}, len(input.CardIDs))
+	for _, id := range input.CardIDs {
+		if id <= 0 || id >= 1<<31 {
+			writeError(w, http.StatusBadRequest, "invalid_card_ids", "Идентификаторы карточек некорректны")
+			return
+		}
+		if _, exists := seen[id]; exists {
+			writeError(w, http.StatusBadRequest, "duplicate_card_ids", "Список карточек содержит повтор")
+			return
+		}
+		seen[id] = struct{}{}
+	}
+	printFields := make(map[string]string, len(input.PrintFields))
+	for key, value := range input.PrintFields {
+		if _, allowed := appendixAPrintFields[key]; !allowed || utf8.RuneCountInString(value) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_print_fields", "Поля печатной формы некорректны")
+			return
+		}
+		printFields[key] = strings.TrimSpace(value)
+	}
+
+	user := userFromContext(r)
+	for _, id := range input.CardIDs {
+		if !s.cardVisible(r.Context(), id, user) {
+			writeError(w, http.StatusNotFound, "not_found", "Одна или несколько карточек не найдены")
+			return
+		}
+	}
+	template, err := s.store.GetActiveTemplate(r.Context(), templateType)
+	if err != nil {
+		writeError(w, http.StatusConflict, "template_missing", "Нет активного шаблона для типа документа")
+		return
+	}
+	if err := validateDocumentTemplate(template.Content, templateType); err != nil {
+		writeError(w, http.StatusInternalServerError, "document_error", "Шаблон DOCX не прошёл проверку")
+		return
+	}
+	templateFields, templateSections, err := documentTemplateContract(template.Content)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "document_error", "Не удалось прочитать поля шаблона")
+		return
+	}
+	if _, ok := templateSections["samples"]; !ok {
+		writeError(w, http.StatusConflict, "template_missing_samples_section", "Шаблон приложения А должен содержать повторяемую строку проб")
+		return
+	}
+
+	projections := make([]documentProjection, len(input.CardIDs))
+	for index, id := range input.CardIDs {
+		projections[index], err = s.documentProjection(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "document_error", "Не удалось получить данные карточек")
+			return
+		}
+	}
+	values, rows, rowCardIDs := multiCardDocumentData(projections, input.CardIDs, printFields)
+	missing := missingAppendixAPrintFields(templateFields, values, rows["samples"], rowCardIDs, input.CardIDs)
+	if len(missing) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"code": "missing_print_fields", "message": "Заполните отсутствующие поля печатной формы", "missing_fields": missing,
+		})
+		return
+	}
+	content, err := renderDocxWithRows(template.Content, values, rows)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "document_error", "Не удалось обработать DOCX-шаблон")
+		return
+	}
+	number := fmt.Sprintf("DOC-%s-%d", time.Now().UTC().Format("20060102"), time.Now().UnixNano()%1000000)
+	sum := sha256.Sum256(content)
+	hash := hex.EncodeToString(sum[:])
+	metadata, err := json.Marshal(map[string]any{
+		"template_type": templateType, "card_id": input.CardIDs[0], "card_ids": input.CardIDs, "generated_at": time.Now().UTC(),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "document_error", "Не удалось сформировать метаданные документа")
+		return
+	}
+	id, err := s.store.CreateGeneratedDocument(r.Context(), store.CreateGeneratedDocumentParams{
+		ResearchCardID: pgtype.Int4{Int32: int32(input.CardIDs[0]), Valid: true}, TemplateID: template.ID, DocumentNumber: number,
+		ContentType: template.ContentType, Content: content, Sha256Hash: hash, GeneratedBy: int32(user.ID), GenerationMetadata: metadata,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "document_error", "Не удалось сохранить документ")
+		return
+	}
+	if err := s.audit(r.Context(), user.ID, "generate", "generated_documents", strconv.FormatInt(id, 10), map[string]any{
+		"research_card_ids": input.CardIDs, "template_id": template.ID,
+	}); err != nil {
+		slog.Error("failed to audit document generation", "error", err)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id": id, "document_number": number, "download_url": "/api/v1/documents/" + strconv.FormatInt(id, 10), "card_ids": input.CardIDs,
+	})
+}
+
+func multiCardDocumentData(projections []documentProjection, cardIDs []int, printFields map[string]string) (map[string]string, docxTemplateRows, []int) {
+	values := projections[0].values()
+	for key, value := range printFields {
+		if !strings.HasPrefix(key, "sample.") && values[key] == "" {
+			values[key] = value
+		}
+	}
+	rows := docxTemplateRows{"samples": make([]map[string]string, 0)}
+	rowCardIDs := make([]int, 0)
+	for index, projection := range projections {
+		cardValues := projection.values()
+		for _, sample := range projection.Samples {
+			rowValues := sample.templateValues(len(rowCardIDs) + 1)
+			for key, value := range cardValues {
+				if strings.HasPrefix(key, "card.") && value != "" {
+					rowValues[key] = value
+				}
+			}
+			for key, value := range printFields {
+				if rowValues[key] == "" {
+					rowValues[key] = value
+				}
+			}
+			rows["samples"] = append(rows["samples"], rowValues)
+			rowCardIDs = append(rowCardIDs, cardIDs[index])
+		}
+	}
+	return values, rows, rowCardIDs
+}
+
+func missingAppendixAPrintFields(templateFields map[string]struct{}, values map[string]string, rows []map[string]string, rowCardIDs, cardIDs []int) []missingDocumentPrintField {
+	var missing []missingDocumentPrintField
+	seen := make(map[string]struct{})
+	add := func(field string, cardID int) {
+		key := field + ":" + strconv.Itoa(cardID)
+		if _, exists := seen[key]; exists {
+			return
+		}
+		seen[key] = struct{}{}
+		missing = append(missing, missingDocumentPrintField{Field: field, CardID: cardID})
+	}
+	for _, field := range requiredAppendixAFields {
+		if _, used := templateFields[field]; !used {
+			continue
+		}
+		if strings.HasPrefix(field, "sample.") {
+			if len(rows) == 0 {
+				for _, cardID := range cardIDs {
+					add("samples", cardID)
+				}
+				continue
+			}
+			for index, row := range rows {
+				if strings.TrimSpace(row[field]) == "" {
+					add(field, rowCardIDs[index])
+				}
+			}
+			continue
+		}
+		if strings.TrimSpace(values[field]) == "" {
+			add(field, 0)
+		}
+	}
+	return missing
 }
 
 func (s *server) downloadGeneratedDocument(w http.ResponseWriter, r *http.Request) {

@@ -28,6 +28,15 @@ func TestValidateDocumentTemplateAcceptsSanitizedFixtures(t *testing.T) {
 			if err := validateDocumentTemplate(content, fixture.templateType); err != nil {
 				t.Fatalf("validateDocumentTemplate() error = %v", err)
 			}
+			if fixture.templateType == templateTypeAppendixA {
+				_, sections, err := documentTemplateContract(content)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := sections["samples"]; !ok {
+					t.Fatal("sanitized Appendix A template has no repeated sample section")
+				}
+			}
 		})
 	}
 }

@@ -129,6 +129,7 @@ def is_appendix_header(text: str) -> bool:
 
 
 def sanitize_appendix_table(table: ET.Element) -> None:
+    sample_template_found = False
     for row in table.findall("./w:tr", NS):
         cells = row.findall("./w:tc", NS)
         texts = [cell_text(cell) for cell in cells]
@@ -141,10 +142,17 @@ def sanitize_appendix_table(table: ET.Element) -> None:
         if len(nonempty) == 1 and any(word in combined.lower() for word in ("область", "край", "республика")):
             set_cell_text(cells[nonempty[0]], "{{region.name}}")
             continue
+        if sample_template_found:
+            table.remove(row)
+            continue
+        sample_template_found = True
         for index, cell in enumerate(cells):
             token = APPENDIX_FIELDS[index] if index < len(APPENDIX_FIELDS) else f"{{{{appendix_a.column_{index + 1}}}}}"
+            if index == 0:
+                token = "{{#samples}}" + token
+            if index == len(cells) - 1:
+                token += "{{/samples}}"
             set_cell_text(cell, token)
-
 
 def sanitize_protocol_paragraph(text: str) -> str:
     if not text.strip():
