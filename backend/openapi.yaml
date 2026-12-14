@@ -49,14 +49,25 @@ components:
       required: [id]
       properties:
         id: { type: integer, format: int64 }
-    AISearchRequest:
+    AINLSearchRequest:
       type: object
       additionalProperties: false
       required: [query]
       properties:
         query: { type: string, minLength: 1, maxLength: 1000 }
+        page: { type: integer, minimum: 0, maximum: 1000000, default: 1 }
+        page_size: { type: integer, minimum: 0, maximum: 100, default: 20 }
+    AIRetrievalRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 10000 }
         research_card_id: { type: integer, minimum: 1 }
         limit: { type: integer, minimum: 1, maximum: 20, default: 5 }
+    DocumentTemplateType:
+      type: string
+      enum: [protocol, appendix_a]
     AISource:
       type: object
       required: [id, chunk_number, text]
@@ -64,21 +75,248 @@ components:
         id: { type: string }
         rank: { type: integer }
         distance: { type: number }
+        title: { type: string }
         research_card_id: { type: integer }
         generated_document_id: { type: integer, format: int64, nullable: true }
         chunk_number: { type: integer }
         text: { type: string }
-        provenance: { type: object }
+        provenance: { type: object, additionalProperties: true }
     AIResult:
       type: object
+      required: [status, request_id, pipeline_version, model]
       properties:
         status: { type: string, enum: [succeeded, failed] }
         request_id: { type: integer, format: int64 }
         pipeline_version: { type: string }
         model: { type: string }
+        ner_model: { type: string }
+        embedding_model: { type: string }
+        dimensions: { type: integer }
         warnings: { type: array, items: { type: string } }
         sources: { type: array, items: { $ref: '#/components/schemas/AISource' } }
+        provenance: { type: object, additionalProperties: true }
+        code: { type: string }
+        error: { $ref: '#/components/schemas/Error' }
+        indexed_chunks: { type: integer, minimum: 0 }
+        draft: { type: string }
+        answer: { type: string }
+        filters: { type: object, additionalProperties: true }
+        items: { type: array, items: { type: object, additionalProperties: true } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        fallback: { type: boolean }
+    AIIndexResult:
+      allOf:
+        - { $ref: '#/components/schemas/AIResult' }
+        - type: object
+          required: [indexed_chunks]
+          properties:
+            indexed_chunks: { type: integer, minimum: 0 }
+    AIConclusionDraftResult:
+      allOf:
+        - { $ref: '#/components/schemas/AIResult' }
+        - type: object
+          required: [draft, sources, warnings]
+          properties:
+            draft: { type: string }
+    AINLSearchResult:
+      allOf:
+        - { $ref: '#/components/schemas/AIResult' }
+        - type: object
+          required: [filters, items, page, page_size, total]
+          properties:
+            filters: { type: object, additionalProperties: { type: string } }
+            items: { type: array, items: { type: object, additionalProperties: true } }
+            page: { type: integer }
+            page_size: { type: integer }
+            total: { type: integer }
+            fallback: { type: boolean }
+    AIRetrievalResult:
+      allOf:
+        - { $ref: '#/components/schemas/AIResult' }
+        - type: object
+          required: [dimensions, sources, warnings, provenance]
+          properties:
+            dimensions: { type: integer, enum: [384] }
+            sources: { type: array, items: { $ref: '#/components/schemas/AISource' } }
+            warnings: { type: array, items: { type: string } }
+            provenance:
+              type: object
+              required: [source_ids, retrieval_pipeline_version]
+              properties:
+                source_ids: { type: array, items: { type: string } }
+                retrieval_pipeline_version: { type: string, enum: [retrieval-v1] }
+    AIRAGResult:
+      allOf:
+        - { $ref: '#/components/schemas/AIResult' }
+        - type: object
+          required: [answer, sources, warnings, provenance]
+          properties:
+            answer: { type: string }
+            sources: { type: array, items: { $ref: '#/components/schemas/AISource' } }
+            warnings: { type: array, items: { type: string } }
+            provenance:
+              type: object
+              required: [source_ids]
+              properties:
+                source_ids: { type: array, items: { type: string } }
+    DocumentGenerationResult:
+      type: object
+      required: [id, document_number, download_url]
+      properties:
+        id: { type: integer, format: int64 }
+        document_number: { type: string }
+        download_url: { type: string }
+        card_ids: { type: array, items: { type: integer } }
+    MultiCardDocumentResult:
+      allOf:
+        - { $ref: '#/components/schemas/DocumentGenerationResult' }
+        - type: object
+          required: [card_ids]
+          properties:
+            card_ids: { type: array, minItems: 1, items: { type: integer, minimum: 1, maximum: 2147483647 } }
+    TemplateSummary:
+      type: object
+      required: [id, template_type, version_number, file_name, sha256_hash, is_active, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        template_type: { $ref: '#/components/schemas/DocumentTemplateType' }
+        version_number: { type: integer }
+        file_name: { type: string }
+        sha256_hash: { type: string }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+    TemplateList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TemplateSummary' } }
+    TemplateUploadResult:
+      type: object
+      required: [id, template_type, version_number]
+      properties:
+        id: { type: integer, format: int64 }
+        template_type: { $ref: '#/components/schemas/DocumentTemplateType' }
+        version_number: { type: integer }
+    MissingDocumentPrintField:
+      type: object
+      required: [field]
+      properties:
+        field: { type: string }
+        card_id: { type: integer, minimum: 1 }
+    MissingPrintFieldsResponse:
+      type: object
+      required: [code, message, missing_fields]
+      properties:
+        code: { type: string, enum: [missing_print_fields] }
+        message: { type: string }
+        missing_fields: { type: array, items: { $ref: '#/components/schemas/MissingDocumentPrintField' } }
+    MultiCardDocumentRequest:
+      type: object
+      additionalProperties: false
+      required: [card_ids]
+      properties:
+        card_ids: { type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: { type: integer, minimum: 1 } }
+        template_type: { type: string, enum: [appendix_a], default: appendix_a }
+        print_fields:
+          type: object
+          additionalProperties: false
+          properties:
+            card.year: { type: string, maxLength: 500 }
+            card.quarter: { type: string, maxLength: 500 }
+            organization.name: { type: string, maxLength: 500 }
+            organization.city: { type: string, maxLength: 500 }
+            region.name: { type: string, maxLength: 500 }
+            sample.zone: { type: string, maxLength: 500 }
+            sample.subzone: { type: string, maxLength: 500 }
+            sample.catch_area: { type: string, maxLength: 500 }
+            sample.catch_period: { type: string, maxLength: 500 }
+    ImportBatchRequest:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { type: string, format: binary }
+        mode: { type: string, enum: [validate_only, direct_write], default: validate_only }
+        profile: { type: string, default: vniro-default, description: "Имя профиля: vniro-default, vniro_default, vniro, default или custom." }
+        mapping: { type: string, description: "Необязательный JSON-объект сопоставления полей импорта." }
+    ImportSummary:
+      type: object
+      properties:
+        created: { type: integer }
+        validated: { type: integer }
+        skipped: { type: integer }
+        error: { type: integer }
+    ImportBatchStarted:
+      type: object
+      required: [id, status, created, validated, skipped, error]
+      properties:
+        id: { type: integer, format: int64 }
+        status: { type: string }
+        created: { type: integer }
+        validated: { type: integer }
+        skipped: { type: integer }
+        error: { type: integer }
+    ImportFileError:
+      type: object
+      required: [id, code, message, document_path, details]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string }
+        message: { type: string }
+        document_path: { type: string }
+        details: { type: object, additionalProperties: true }
+    ImportFileReport:
+      type: object
+      required: [id, file_name, file_size_bytes, sha256_hash, status, research_card_id, error_count, result, errors]
+      properties:
+        id: { type: integer, format: int64 }
+        file_name: { type: string }
+        file_size_bytes: { type: integer, format: int64 }
+        sha256_hash: { type: string }
+        status: { type: string }
+        research_card_id: { type: integer, nullable: true }
+        error_count: { type: integer }
+        result: { type: object, additionalProperties: true }
+        errors: { type: array, items: { $ref: '#/components/schemas/ImportFileError' } }
+    ImportBatchReport:
+      type: object
+      required: [id, status, mode, summary, files]
+      properties:
+        id: { type: integer, format: int64 }
+        status: { type: string }
+        mode: { type: string, enum: [validate_only, direct_write] }
+        summary: { $ref: '#/components/schemas/ImportSummary' }
+        files: { type: array, items: { $ref: '#/components/schemas/ImportFileReport' } }
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, ready] }
+    ReadinessFailure:
+      type: object
+      required: [status, dependency]
+      properties:
+        status: { type: string, enum: [not_ready] }
+        dependency: { type: string, enum: [postgres] }
 paths:
+  /healthz:
+    get:
+      servers: [{ url: / }]
+      summary: Проверка работоспособности процесса
+      responses:
+        '200': { description: Процесс работает, content: { application/json: { schema: { $ref: '#/components/schemas/HealthResponse' } } } }
+  /readyz:
+    get:
+      servers: [{ url: / }]
+      summary: Проверка готовности и доступности PostgreSQL
+      responses:
+        '200': { description: API готово, content: { application/json: { schema: { $ref: '#/components/schemas/HealthResponse' } } } }
+        '503': { description: PostgreSQL недоступен, content: { application/json: { schema: { $ref: '#/components/schemas/ReadinessFailure' } } } }
   /auth/login:
     post:
       summary: Создать сессию
@@ -313,20 +551,150 @@ paths:
         '401': { description: Требуется авторизация }
         '404': { description: Проба не найдена }
         '409': { description: Проба недоступна для изменения }
-  /research-cards/{cardID}/documents:
+  /research-cards/{cardID}/index:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Сгенерировать документ по активному шаблону, responses: { '201': { description: Документ создан }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Карточка недоступна }, '409': { description: Нет активного шаблона }, '500': { description: Ошибка формирования или сохранения документа } } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Атомарно переиндексировать доступную карточку и её сгенерированные документы
+      responses:
+        '200':
+          description: Индекс заменён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIIndexResult' }
+        '400': { description: Некорректный идентификатор, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Требуется авторизация }
+        '404': { description: Карточка недоступна }
+        '500': { description: Ошибка сохранения результата или индекса }
+        '502': { description: Некорректный ответ AI }
+        '503': { description: AI недоступен }
+  /research-cards/{cardID}/documents:
+    parameters:
+      - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: template_type, in: query, schema: { type: string, enum: [protocol, appendix_a], default: protocol } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Сгенерировать документ по активному шаблону и доступной карточке
+      responses:
+        '201':
+          description: Документ создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentGenerationResult' }
+        '400': { description: Некорректный идентификатор или тип шаблона }
+        '401': { description: Требуется авторизация }
+        '404': { description: Карточка недоступна }
+        '409': { description: Нет активного шаблона }
+        '500': { description: Ошибка формирования или сохранения документа }
+  /documents:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Сгенерировать приложение А для нескольких доступных карточек
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/MultiCardDocumentRequest' } }
+      responses:
+        '201':
+          description: Документ создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MultiCardDocumentResult' }
+        '400': { description: Некорректные карточки, тип шаблона или поля печати }
+        '401': { description: Требуется авторизация }
+        '404': { description: Одна или несколько карточек недоступны }
+        '409': { description: Нет активного шаблона или обязательной секции проб }
+        '422':
+          description: Не заполнены обязательные поля
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MissingPrintFieldsResponse' }
+        '500': { description: Ошибка формирования или сохранения документа }
   /documents/{documentID}:
     parameters: [{ name: documentID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    get: { security: [{ sessionCookie: [] }], summary: Скачать сгенерированный документ, responses: { '200': { description: DOCX }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Документ недоступен } } }
+    get:
+      security: [{ sessionCookie: [] }]
+      summary: Скачать сгенерированный DOCX-документ доступной карточки
+      responses:
+        '200': { description: DOCX, content: { application/vnd.openxmlformats-officedocument.wordprocessingml.document: { schema: { type: string, format: binary } } } }
+        '400': { description: Некорректный идентификатор }
+        '401': { description: Требуется авторизация }
+        '404': { description: Документ недоступен }
   /templates:
-    get: { security: [{ sessionCookie: [] }], summary: Список шаблонов, responses: { '200': { description: Шаблоны }, '401': { description: Требуется авторизация }, '403': { description: Недостаточно прав }, '500': { description: Ошибка получения шаблонов } } }
-    post: { security: [{ sessionCookie: [] }], summary: Загрузить DOCX-шаблон, responses: { '201': { description: Шаблон сохранен }, '400': { description: Некорректный файл }, '401': { description: Требуется авторизация }, '403': { description: Требуется администратор }, '413': { description: Размер запроса превышает допустимый }, '500': { description: Ошибка сохранения } } }
+    get:
+      security: [{ sessionCookie: [] }]
+      summary: Список поддерживаемых шаблонов; доступно администратору и руководителю лаборатории
+      responses:
+        '200':
+          description: Шаблоны
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateList' }
+        '401': { description: Требуется авторизация }
+        '403': { description: Недостаточно прав }
+        '500': { description: Ошибка получения шаблонов }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Загрузить и активировать DOCX-шаблон; доступно только администратору
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: DOCX размером от 1 байта до 20 МиБ }
+                template_type: { type: string, enum: [protocol, appendix_a], default: protocol }
+            encoding:
+              file:
+                contentType: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      responses:
+        '201':
+          description: Шаблон сохранён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateUploadResult' }
+        '400': { description: Некорректный DOCX, тип или структура шаблона }
+        '401': { description: Требуется авторизация }
+        '403': { description: Требуется роль администратора }
+        '413': { description: Превышен размер запроса }
+        '500': { description: Ошибка сохранения }
   /imports:
-    post: { security: [{ sessionCookie: [] }], summary: Запустить пакетный импорт, description: "Не более 10 файлов и 64 МиБ на весь multipart-запрос; файл не более 20 МиБ.", responses: { '202': { description: Пакет создан }, '400': { description: Некорректный пакет или профиль }, '401': { description: Требуется авторизация }, '403': { description: Прямая запись доступна администратору }, '413': { description: Превышен размер пакета или число файлов }, '500': { description: Ошибка сохранения пакета или отчёта } } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Проверить пакет DOCX или напрямую импортировать его как администратор
+      description: "Не более 10 файлов; каждый файл до 20 МиБ, весь multipart-запрос до 64 МиБ. По умолчанию mode=validate_only. mapping передаётся строкой с JSON-объектом."
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/ImportBatchRequest' }
+      responses:
+        '202':
+          description: Пакет создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatchStarted' }
+        '400': { description: Некорректный пакет, профиль или режим }
+        '401': { description: Требуется авторизация }
+        '403': { description: Прямая запись доступна только администратору }
+        '413': { description: Превышен размер пакета или число файлов }
+        '500': { description: Ошибка сохранения пакета или отчёта }
   /imports/{batchID}:
     parameters: [{ name: batchID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    get: { security: [{ sessionCookie: [] }], summary: Статус импорта, responses: { '200': { description: Статус }, '400': { description: Некорректный идентификатор }, '401': { description: Требуется авторизация }, '404': { description: Импорт недоступен } } }
+    get:
+      security: [{ sessionCookie: [] }]
+      summary: Получить статус и подробный отчёт собственного импорта
+      responses:
+        '200':
+          description: Отчёт импорта
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatchReport' }
+        '400': { description: Некорректный идентификатор }
+        '401': { description: Требуется авторизация }
+        '404': { description: Импорт недоступен }
   /summaries:
     get:
       security: [{ sessionCookie: [] }]
@@ -401,9 +769,19 @@ paths:
       requestBody:
         required: true
         content:
-          application/json: { schema: { type: object, additionalProperties: false, required: [research_card_id], properties: { research_card_id: { type: integer, minimum: 1 } } } }
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [research_card_id]
+              properties:
+                research_card_id: { type: integer, minimum: 1 }
       responses:
-        '200': { description: Результат AI с моделью/версией/источниками/request_id }
+        '200':
+          description: Черновик
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIConclusionDraftResult' }
         '400': { description: Некорректный запрос }
         '401': { description: Требуется авторизация }
         '404': { description: Карточка недоступна }
@@ -417,11 +795,53 @@ paths:
       requestBody:
         required: true
         content:
-          application/json: { schema: { type: object, additionalProperties: false, required: [query], properties: { query: { type: string, minLength: 1, maxLength: 1000 }, page: { type: integer, minimum: 1 }, page_size: { type: integer, minimum: 1, maximum: 100 } } } }
+          application/json: { schema: { $ref: '#/components/schemas/AINLSearchRequest' } }
       responses:
-        '200': { description: filters/items/page/page_size/total/fallback/warnings/request_id }
+        '200':
+          description: Фильтры и страница доступных карточек
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AINLSearchResult' }
         '400': { description: Некорректный запрос или фильтры }
         '401': { description: Требуется авторизация }
         '500': { description: Ошибка сохранения результата }
+        '502': { description: Некорректный ответ AI }
+        '503': { description: AI недоступен }
+  /ai/retrieve:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Найти индексированные источники только среди доступных пользователю карточек
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/AIRetrievalRequest' } }
+      responses:
+        '200':
+          description: Разрешённые источники
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIRetrievalResult' }
+        '400': { description: Некорректный запрос }
+        '401': { description: Требуется авторизация }
+        '500': { description: Ошибка сохранения результата или поиска }
+        '502': { description: Некорректный ответ AI }
+        '503': { description: AI недоступен }
+  /ai/rag-search:
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Ответить только по найденным сервером источникам текущего пользователя
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/AIRetrievalRequest' } }
+      responses:
+        '200':
+          description: Ответ и проверенные цитаты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIRAGResult' }
+        '400': { description: Некорректный запрос }
+        '401': { description: Требуется авторизация }
+        '500': { description: Ошибка сохранения результата или поиска }
         '502': { description: Некорректный ответ AI }
         '503': { description: AI недоступен }
