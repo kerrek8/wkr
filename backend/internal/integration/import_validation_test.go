@@ -380,7 +380,7 @@ func TestImportReportsRejectedFiles(t *testing.T) {
 	}
 	for _, file := range files {
 		if file["file_name"] == "valid.docx" {
-			if file["status"] != "created" {
+			if file["status"] != "validated" {
 				t.Fatalf("valid file: %s", mustJSON(file))
 			}
 		} else if file["status"] != "error" || len(aiObjects(t, file, "errors")) != 1 || aiObjects(t, file, "errors")[0]["code"] != "invalid_size" || file["sha256_hash"] != "" {
@@ -489,10 +489,11 @@ WHERE c.contype = 'f'
 }
 func TestImportReportsIncludeNER(t *testing.T) {
 	h := newIntegrationHarness(t)
+	baseDOCX := integrationDOCX(t)
 	wantFiles := map[string][]byte{
-		"validate.docx":    integrationDOCX(t),
-		"direct.docx":      integrationDOCX(t),
-		"unavailable.docx": integrationDOCX(t),
+		"validate.docx":    baseDOCX,
+		"direct.docx":      baseDOCX,
+		"unavailable.docx": integrationDOCXWithTitle(t, "Unavailable evidence from integration research."),
 		"invalid.docx":     []byte("not a DOCX"),
 	}
 	calls := 0
