@@ -116,6 +116,8 @@ func NewHandler(db *pgxpool.Pool, cfg config.Config, logger *slog.Logger) http.H
 			r.Get("/summaries", s.summaries)
 			r.Post("/ai/conclusion-draft", s.aiConclusionDraft)
 			r.Post("/ai/nl-search", s.aiNLSearch)
+			r.Post("/ai/retrieve", s.aiRetrieve)
+			r.Post("/ai/rag-search", s.aiRAGSearch)
 		})
 	})
 	return r

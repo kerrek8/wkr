@@ -116,6 +116,66 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		}
 	})
 
+	t.Run("retrieval and RAG expose only authorized sources", func(t *testing.T) {
+		payload := map[string]any{"query": "salmon", "research_card_id": cardID, "limit": 5}
+		status, _, body := owner.request(t, http.MethodPost, "/api/v1/ai/retrieve", payload)
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		retrieved := decodeObject(t, body)
+		if retrieved["pipeline_version"] != "retrieval-v1" {
+			t.Fatalf("unexpected retrieval response: %s", body)
+		}
+		sources := aiObjects(t, retrieved, "sources")
+		if len(sources) != 2 {
+			t.Fatalf("owner retrieved %d sources, want card and generated document: %s", len(sources), body)
+		}
+		for _, source := range sources {
+			if aiInt(t, source, "research_card_id") != cardID || !strings.Contains(fmt.Sprint(source["text"]), "salmon") {
+				t.Fatalf("retrieval returned an unexpected source: %s", mustJSON(source))
+			}
+		}
+		assertAILifecycle(t, h, retrieved, "succeeded")
+
+		status, _, body = peer.request(t, http.MethodPost, "/api/v1/ai/retrieve", payload)
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		peerRetrieval := decodeObject(t, body)
+		if len(aiObjects(t, peerRetrieval, "sources")) != 0 {
+			t.Fatalf("peer retrieved another researcher's card: %s", body)
+		}
+		assertAILifecycle(t, h, peerRetrieval, "succeeded")
+
+		status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/rag-search", payload)
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		rag := decodeObject(t, body)
+		if rag["answer"] != "Evidence-based integration answer" {
+			t.Fatalf("RAG response lacks the verified answer: %s", body)
+		}
+		selected := aiObjects(t, rag, "sources")
+		if len(selected) != 1 || aiInt(t, selected[0], "research_card_id") != cardID {
+			t.Fatalf("RAG returned a non-authorized source: %s", body)
+		}
+		fake.mu.Lock()
+		ragRequest := fake.ragInput
+		fake.mu.Unlock()
+		requestSources := aiObjects(t, ragRequest, "sources")
+		if len(requestSources) != 2 {
+			t.Fatalf("RAG received %d authorized sources, want 2: %s", len(requestSources), mustJSON(ragRequest))
+		}
+		for _, source := range requestSources {
+			if !strings.Contains(fmt.Sprint(source["text"]), "salmon") {
+				t.Fatalf("RAG received a source outside the indexed card: %s", mustJSON(source))
+			}
+		}
+		assertAILifecycle(t, h, rag, "succeeded")
+
+		status, _, body = peer.request(t, http.MethodPost, "/api/v1/ai/rag-search", payload)
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		peerRAG := decodeObject(t, body)
+		if peerRAG["answer"] != "" || len(aiObjects(t, peerRAG, "sources")) != 0 {
+			t.Fatalf("RAG exposed an unavailable source to a peer: %s", body)
+		}
+		assertAILifecycle(t, h, peerRAG, "succeeded")
+	})
+
 	t.Run("NL filters execute against authorized cards", func(t *testing.T) {
 		status, _, body := owner.request(t, http.MethodPost, "/api/v1/ai/nl-search", map[string]any{"query": "find searchable drafts"})
 		assertAIHTTPStatus(t, status, http.StatusOK, body)
@@ -173,7 +233,7 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		fake.unavailable = true
 		fake.mu.Unlock()
 		defer func() { fake.mu.Lock(); fake.unavailable = false; fake.mu.Unlock() }()
-		for _, path := range []string{"nl-search", "conclusion-draft"} {
+		for _, path := range []string{"nl-search", "conclusion-draft", "retrieve", "rag-search"} {
 			payload := map[string]any{"query": "salmon", "research_card_id": cardID}
 			switch path {
 			case "nl-search":
@@ -447,6 +507,7 @@ type integrationAI struct {
 	mu          sync.Mutex
 	unavailable bool
 	conclusion  map[string]any
+	ragInput    map[string]any
 }
 
 func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -497,6 +558,20 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		contextValue, _ := input["context"].(map[string]any)
 		sources := contextValue["sources"]
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "conclusion-draft-v2", "prompt_version": "conclusion-draft-v2", "model": "integration-llm", "draft": "Evidence-based integration draft", "sources": sources, "warnings": []any{}})
+	case "/v1/rag-search":
+		sources, ok := input["sources"].([]any)
+		if !ok {
+			f.t.Error("RAG request lacks server-authorized sources")
+		}
+		f.ragInput = input
+		selected := []any{}
+		if len(sources) > 0 {
+			selected = append(selected, sources[0])
+		}
+		respond(http.StatusOK, map[string]any{
+			"status": "succeeded", "pipeline_version": "rag-v2", "model": "integration-llm",
+			"answer": "Evidence-based integration answer", "sources": selected, "warnings": []any{},
+		})
 	default:
 		f.t.Errorf("unexpected internal AI route %s", r.URL.Path)
 		respond(http.StatusNotFound, map[string]any{"error": "unexpected route"})
