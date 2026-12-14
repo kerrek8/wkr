@@ -300,10 +300,40 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 	status, _, body = owner.request(t, http.MethodPost, path, map[string]any{})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	result := decodeObject(t, body)
-	if aiInt(t, result, "indexed_chunks") < 1 {
+	firstChunks := aiInt(t, result, "indexed_chunks")
+	if firstChunks < 1 {
 		t.Fatalf("index response has no chunks: %s", body)
 	}
+	assertAILifecycle(t, h, result, "succeeded")
+	var storedChunks int
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM document_embeddings WHERE research_card_id=$1`, cardID).Scan(&storedChunks); err != nil {
+		t.Fatalf("count indexed chunks: %v", err)
+	}
+	if storedChunks != firstChunks {
+		t.Fatalf("stored chunks=%d, response indexed_chunks=%d", storedChunks, firstChunks)
+	}
 	before := aiEmbeddingSnapshot(t, h, cardID)
+	const replacementTitle = "Fresh re-indexed card"
+	status, _, body = owner.request(t, http.MethodPatch, fmt.Sprintf("/api/v1/research-cards/%d/", cardID), map[string]any{"title": replacementTitle})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	status, _, body = owner.request(t, http.MethodPost, path, map[string]any{})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	replacement := decodeObject(t, body)
+	if aiInt(t, replacement, "indexed_chunks") != firstChunks {
+		t.Fatalf("replacement chunk count=%d, initial=%d: %s", aiInt(t, replacement, "indexed_chunks"), firstChunks, body)
+	}
+	assertAILifecycle(t, h, replacement, "succeeded")
+	after := aiEmbeddingSnapshot(t, h, cardID)
+	if bytes.Equal(before, after) || !bytes.Contains(after, []byte(replacementTitle)) || bytes.Contains(after, []byte("Visible card index target")) {
+		t.Fatalf("successful re-index did not replace stale source text: before=%s after=%s", before, after)
+	}
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM document_embeddings WHERE research_card_id=$1`, cardID).Scan(&storedChunks); err != nil {
+		t.Fatalf("count replacement chunks: %v", err)
+	}
+	if storedChunks != aiInt(t, replacement, "indexed_chunks") {
+		t.Fatalf("replacement stored chunks=%d, response indexed_chunks=%d", storedChunks, aiInt(t, replacement, "indexed_chunks"))
+	}
+	before = after
 	fake.mu.Lock()
 	fake.unavailable = true
 	fake.mu.Unlock()
