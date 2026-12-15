@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
-import { measurementValue } from './measurementValue';
+import { formatMeasurement } from './measurementValue';
 import { PasswordChange } from './PasswordChange';
 import { MaterialsSearch } from './MaterialsSearch';
 import { ErrorNotice } from './ErrorNotice';
@@ -464,7 +464,6 @@ function CreateForm({ dict, onClose, onCreated }: { dict: Dictionaries; onClose:
 
 function CardDialog({ card, user, onClose, onAction, onRefresh, dict }: { card: CardDetails; user: User; onClose: () => void; onAction: (path: string, body?: object) => Promise<void>; onRefresh: () => Promise<void>; dict: Dictionaries }) {
   const [comment, setComment] = useState('');
-  const [measurement, setMeasurement] = useState({ indicator_id: dict.indicators[0]?.id || 0, value_qualifier: 'exact', numeric_value: '', text_value: '', boolean_value: '', uncertainty_value: '', raw_display_value: '' });
   const [error, setErrorState] = useState('');
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -478,40 +477,6 @@ function CardDialog({ card, user, onClose, onAction, onRefresh, dict }: { card: 
     finally { setBusy(false); }
   }
   const editable = card.status === 'draft' && (user.role === 'researcher' || user.role === 'admin');
-  const selectedIndicator = dict.indicators.find(option => option.id === measurement.indicator_id);
-  async function saveMeasurement(event: FormEvent, sampleID: number) {
-    event.preventDefault();
-    const numericValue = measurement.numeric_value.trim() === '' ? null : Number(measurement.numeric_value);
-    const textValue = measurement.text_value === '' ? null : measurement.text_value;
-    const booleanValue = measurement.boolean_value === '' ? null : measurement.boolean_value === 'true';
-    const uncertaintyValue = measurement.uncertainty_value.trim() === '' ? null : Number(measurement.uncertainty_value);
-    const rawDisplayValue = measurement.raw_display_value.trim() === '' ? null : measurement.raw_display_value;
-    const typedValue = selectedIndicator?.value_kind === 'numeric' ? numericValue
-      : selectedIndicator?.value_kind === 'text' ? textValue
-        : selectedIndicator?.value_kind === 'boolean' ? booleanValue : null;
-    setError('');
-    if ((numericValue != null && !Number.isFinite(numericValue)) || (uncertaintyValue != null && (!Number.isFinite(uncertaintyValue) || uncertaintyValue < 0))) {
-      setError('Проверьте числовое значение и погрешность.');
-      return;
-    }
-    if (typedValue == null && rawDisplayValue == null) {
-      setError('Укажите результат измерения или исходную запись.');
-      return;
-    }
-    try {
-      await api(`/research-cards/${card.id}/samples/${sampleID}/measurements`, { method: 'POST', body: JSON.stringify({
-        indicator_id: Number(measurement.indicator_id),
-        value_qualifier: measurement.value_qualifier,
-        numeric_value: selectedIndicator?.value_kind === 'numeric' ? numericValue : null,
-        text_value: selectedIndicator?.value_kind === 'text' ? textValue : null,
-        boolean_value: selectedIndicator?.value_kind === 'boolean' ? booleanValue : null,
-        uncertainty_value: uncertaintyValue,
-        raw_display_value: rawDisplayValue,
-      }) });
-      await onRefresh();
-      setMeasurement(previous => ({ ...previous, numeric_value: '', text_value: '', boolean_value: '', uncertainty_value: '', raw_display_value: '' }));
-    } catch (reason) { setError((reason as Error).message); }
-  }
   async function generate() { setBusy(true); try { const result = await api<{ download_url: string }>(`/research-cards/${card.id}/documents?template_type=${templateType}`, { method: 'POST', body: JSON.stringify({}) }); window.open(result.download_url, '_blank'); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
   async function aiDraft() { setBusy(true); try { const result = await api<{ draft?: string; status?: string }>(`/ai/conclusion-draft`, { method: 'POST', body: JSON.stringify({ research_card_id: card.id }) }); setDraft(result.draft || `Статус AI: ${result.status || 'получен'}`); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
   return (
@@ -542,21 +507,7 @@ function CardDialog({ card, user, onClose, onAction, onRefresh, dict }: { card: 
             </p>
             {item.note && <p>{item.note}</p>}
             <SampleEditForm cardID={card.id} item={item} editable={editable} dict={dict} onRefresh={onRefresh} />
-            {item.measurements?.length ? <ul>{item.measurements.map(value => (
-              <li key={value.id}>{value.indicator}: {value.value_qualifier === 'less_than' ? '< ' : value.value_qualifier === 'greater_than' ? '> ' : ''}{measurementValue(value)}{value.uncertainty_value == null ? '' : ` ± ${value.uncertainty_value}`}{value.value_qualifier === 'not_detected' ? ' (не обнаружено)' : ''}</li>
-            ))}</ul> : <p className="muted">Измерений нет.</p>}
-            <FindingsList sample={item} dict={dict} />
-            {editable && <>
-              <form className="inline-form" onSubmit={event => saveMeasurement(event, item.id)}>
-                <select aria-label="Показатель" value={measurement.indicator_id} onChange={event => setMeasurement({ ...measurement, indicator_id: Number(event.target.value) })}>{dict.indicators.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select>
-                <select aria-label="Квалификатор значения" value={measurement.value_qualifier} onChange={event => setMeasurement({ ...measurement, value_qualifier: event.target.value })}><option value="exact">Точное</option><option value="less_than">Меньше предела</option><option value="greater_than">Больше предела</option><option value="not_detected">Не обнаружено</option></select>
-                {selectedIndicator?.value_kind === 'text' ? <input placeholder="Текстовое значение" value={measurement.text_value} onChange={event => setMeasurement({ ...measurement, text_value: event.target.value })} /> : selectedIndicator?.value_kind === 'boolean' ? <select aria-label="Булево значение" value={measurement.boolean_value} onChange={event => setMeasurement({ ...measurement, boolean_value: event.target.value })}><option value="">Выберите значение</option><option value="true">Да</option><option value="false">Нет</option></select> : <input type="number" step="any" placeholder="Числовое значение" value={measurement.numeric_value} onChange={event => setMeasurement({ ...measurement, numeric_value: event.target.value })} />}
-                <input type="number" min="0" step="any" placeholder="Погрешность" value={measurement.uncertainty_value} onChange={event => setMeasurement({ ...measurement, uncertainty_value: event.target.value })} />
-                <input placeholder="Исходная запись" value={measurement.raw_display_value} onChange={event => setMeasurement({ ...measurement, raw_display_value: event.target.value })} />
-                <button className="secondary">Добавить показатель</button>
-              </form>
-              <FindingForm cardID={card.id} sampleID={item.id} dict={dict} onRefresh={onRefresh} />
-            </>}
+            <SampleResults cardID={card.id} item={item} editable={editable} dict={dict} onRefresh={onRefresh} />
           </section>
         )) : <p className="muted">Проб пока нет.</p>}
         {editable && <SampleCreateForm cardID={card.id} dict={dict} onRefresh={onRefresh} />}
@@ -571,6 +522,83 @@ function CardDialog({ card, user, onClose, onAction, onRefresh, dict }: { card: 
     </div>
   );
 }
+type MeasurementFields = { indicator_id: number; value_qualifier: string; numeric_value: string; text_value: string; boolean_value: string; uncertainty_value: string; raw_display_value: string };
+
+function SampleResults({ cardID, item, editable, dict, onRefresh }: { cardID: number; item: Sample; editable: boolean; dict: Dictionaries; onRefresh: () => Promise<void> }) {
+  const [measurement, setMeasurement] = useState<MeasurementFields>(() => ({
+    indicator_id: dict.indicators[0]?.id || 0,
+    value_qualifier: 'exact',
+    numeric_value: '',
+    text_value: '',
+    boolean_value: '',
+    uncertainty_value: '',
+    raw_display_value: '',
+  }));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const selectedIndicator = dict.indicators.find(option => option.id === measurement.indicator_id);
+  const measurements = item.measurements || [];
+
+  async function saveMeasurement(event: FormEvent) {
+    event.preventDefault();
+    const numericValue = selectedIndicator?.value_kind === 'numeric' && measurement.numeric_value.trim() !== '' ? Number(measurement.numeric_value) : null;
+    const textValue = measurement.text_value === '' ? null : measurement.text_value;
+    const booleanValue = measurement.boolean_value === '' ? null : measurement.boolean_value === 'true';
+    const uncertaintyValue = measurement.uncertainty_value.trim() === '' ? null : Number(measurement.uncertainty_value);
+    const rawDisplayValue = measurement.raw_display_value.trim() === '' ? null : measurement.raw_display_value;
+    const typedValue = selectedIndicator?.value_kind === 'numeric' ? numericValue
+      : selectedIndicator?.value_kind === 'text' ? textValue
+        : selectedIndicator?.value_kind === 'boolean' ? booleanValue : null;
+    setError('');
+    if ((numericValue != null && !Number.isFinite(numericValue)) || (uncertaintyValue != null && (!Number.isFinite(uncertaintyValue) || uncertaintyValue < 0))) {
+      setError('Проверьте числовое значение и погрешность.');
+      return;
+    }
+    if (typedValue == null && rawDisplayValue == null) {
+      setError('Укажите результат измерения или исходную запись.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(`/research-cards/${cardID}/samples/${item.id}/measurements`, { method: 'POST', body: JSON.stringify({
+        indicator_id: Number(measurement.indicator_id),
+        value_qualifier: measurement.value_qualifier,
+        numeric_value: selectedIndicator?.value_kind === 'numeric' ? numericValue : null,
+        text_value: selectedIndicator?.value_kind === 'text' ? textValue : null,
+        boolean_value: selectedIndicator?.value_kind === 'boolean' ? booleanValue : null,
+        uncertainty_value: uncertaintyValue,
+        raw_display_value: rawDisplayValue,
+      }) });
+      setMeasurement(previous => ({ ...previous, numeric_value: '', text_value: '', boolean_value: '', uncertainty_value: '', raw_display_value: '' }));
+      await onRefresh();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    {measurements.length ? <ul>{measurements.map(value => (
+      <li key={value.id}>{value.indicator}: {formatMeasurement(value)}</li>
+    ))}</ul> : <p className="muted">Измерений нет.</p>}
+    <FindingsList sample={item} dict={dict} />
+    {editable && <>
+      <form className="inline-form" onSubmit={saveMeasurement} aria-busy={busy}>
+        <label>Показатель<select value={measurement.indicator_id} onChange={event => setMeasurement(previous => ({ ...previous, indicator_id: Number(event.target.value) }))}>{dict.indicators.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>
+        <label>Квалификатор значения<select value={measurement.value_qualifier} onChange={event => setMeasurement(previous => ({ ...previous, value_qualifier: event.target.value }))}><option value="exact">Точное</option><option value="less_than">Меньше предела</option><option value="greater_than">Больше предела</option><option value="not_detected">Не обнаружено</option></select></label>
+        {selectedIndicator?.value_kind === 'text'
+          ? <label>Текстовое значение<input value={measurement.text_value} onChange={event => setMeasurement(previous => ({ ...previous, text_value: event.target.value }))} /></label>
+          : selectedIndicator?.value_kind === 'boolean'
+            ? <label>Булево значение<select value={measurement.boolean_value} onChange={event => setMeasurement(previous => ({ ...previous, boolean_value: event.target.value }))}><option value="">Выберите значение</option><option value="true">Да</option><option value="false">Нет</option></select></label>
+            : <label>Числовое значение<input type="number" step="any" value={measurement.numeric_value} onChange={event => setMeasurement(previous => ({ ...previous, numeric_value: event.target.value }))} /></label>}
+        <label>Погрешность<input type="number" min="0" step="any" value={measurement.uncertainty_value} onChange={event => setMeasurement(previous => ({ ...previous, uncertainty_value: event.target.value }))} /></label>
+        <label>Исходная запись<input value={measurement.raw_display_value} onChange={event => setMeasurement(previous => ({ ...previous, raw_display_value: event.target.value }))} /></label>
+        <button className="secondary" disabled={busy}>{busy ? 'Сохраняю…' : 'Добавить показатель'}</button>
+      </form>
+      {error && <ErrorNotice message={error} />}
+      <FindingForm cardID={cardID} sampleID={item.id} dict={dict} onRefresh={onRefresh} />
+    </>}
+  </>;
+}
+
 function CardIndexButton({ cardID, onIndexed }: { cardID: number; onIndexed: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -605,11 +633,12 @@ function SampleCreateForm({ cardID, dict, onRefresh }: { cardID: number; dict: D
     setBusy(true);
     setError('');
     try {
+      const { examined_count, ...sampleValues } = values;
       await api(`/research-cards/${cardID}/samples`, { method: 'POST', body: JSON.stringify({
-        ...values,
+        ...sampleValues,
         fish_species_id: Number(values.fish_species_id),
         sanitary_status_id: values.sanitary_status_id === '' ? null : Number(values.sanitary_status_id),
-        examined_count: values.examined_count === '' ? null : Number(values.examined_count),
+        ...(examined_count.trim() === '' ? {} : { examined_count: Number(examined_count) }),
         parasites_in_muscles_absent: values.parasites_in_muscles_absent === 'true',
       }) });
       await onRefresh();
@@ -620,7 +649,7 @@ function SampleCreateForm({ cardID, dict, onRefresh }: { cardID: number; dict: D
   return <form className="sample-form" onSubmit={submit} aria-busy={busy}>
     <select aria-label="Вид рыбы" required value={values.fish_species_id} onChange={event => setValues(previous => ({ ...previous, fish_species_id: Number(event.target.value) }))}>{dict.fish_species.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
     <select aria-label="Санитарный статус" value={values.sanitary_status_id} onChange={event => setValues(previous => ({ ...previous, sanitary_status_id: event.target.value }))}><option value="">Статус не указан</option>{dict.sanitary_statuses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-    <input type="number" min="0" step="1" placeholder="Обследовано" aria-label="Обследовано" required value={values.examined_count} onChange={event => setValues(previous => ({ ...previous, examined_count: event.target.value }))} />
+    <input type="number" min="0" step="1" placeholder="Обследовано" aria-label="Обследовано" value={values.examined_count} onChange={event => setValues(previous => ({ ...previous, examined_count: event.target.value }))} />
     <input placeholder="Возраст" aria-label="Возраст" value={values.fish_age} onChange={event => setValues(previous => ({ ...previous, fish_age: event.target.value }))} />
     <input placeholder="Вес/размер" aria-label="Вес или размер" value={values.sample_weight_or_size} onChange={event => setValues(previous => ({ ...previous, sample_weight_or_size: event.target.value }))} />
     <select aria-label="Паразиты в мышцах отсутствуют" required value={values.parasites_in_muscles_absent} onChange={event => setValues(previous => ({ ...previous, parasites_in_muscles_absent: event.target.value }))}><option value="">Паразиты в мышцах?</option><option value="true">Отсутствуют</option><option value="false">Обнаружены</option></select>
@@ -637,9 +666,14 @@ function FindingForm({ cardID, sampleID, dict, onRefresh }: { cardID: number; sa
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setBusy(true);
     setError('');
-    const optionalNumber = (value: string) => value === '' ? null : Number(value);
+    const numericInputs = [values.infected_count, values.extensity_percent, values.intensity_mean, values.amplitude_min, values.amplitude_max, values.abundance_index, values.average_number];
+    if (numericInputs.some(value => value.trim() !== '' && !Number.isFinite(Number(value)))) {
+      setError('Проверьте числовые показатели.');
+      return;
+    }
+    setBusy(true);
+    const optionalNumber = (value: string) => value.trim() === '' ? null : Number(value);
     try {
       await api(`/research-cards/${cardID}/samples/${sampleID}/parasitology`, { method: 'POST', body: JSON.stringify({
         parasite_id: Number(values.parasite_id),
@@ -652,15 +686,15 @@ function FindingForm({ cardID, sampleID, dict, onRefresh }: { cardID: number; sa
         abundance_index: optionalNumber(values.abundance_index),
         average_number: optionalNumber(values.average_number),
       }) });
-      await onRefresh();
       setValues(previous => ({ ...previous, infected_count: '', extensity_percent: '', intensity_mean: '', amplitude_min: '', amplitude_max: '', abundance_index: '', average_number: '' }));
+      await onRefresh();
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
-  const numeric = (name: string, key: FindingNumericField, min = 0, max?: number, step = 'any') => <input type="number" min={min} max={max} step={step} placeholder={name} aria-label={name} value={values[key]} onChange={event => setValues(previous => ({ ...previous, [key]: event.target.value }))} />;
+  const numeric = (name: string, key: FindingNumericField, min = 0, max?: number, step = 'any') => <label>{name}<input type="number" min={min} max={max} step={step} value={values[key]} onChange={event => setValues(previous => ({ ...previous, [key]: event.target.value }))} /></label>;
   return <form className="inline-form" onSubmit={submit} aria-busy={busy}>
-    <select aria-label="Паразит" required value={values.parasite_id} onChange={event => setValues(previous => ({ ...previous, parasite_id: Number(event.target.value) }))}>{dict.parasites.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-    <select aria-label="Локализация" value={values.localization_id} onChange={event => setValues(previous => ({ ...previous, localization_id: event.target.value }))}><option value="">Локализация не указана</option>{dict.organ_localizations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+    <label>Паразит<select required value={values.parasite_id} onChange={event => setValues(previous => ({ ...previous, parasite_id: Number(event.target.value) }))}>{dict.parasites.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    <label>Локализация<select value={values.localization_id} onChange={event => setValues(previous => ({ ...previous, localization_id: event.target.value }))}><option value="">Локализация не указана</option>{dict.organ_localizations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
     {numeric('Заражено', 'infected_count', 0, undefined, '1')}
     {numeric('Экстенсивность %', 'extensity_percent', 0, 100)}
     {numeric('Средняя интенсивность', 'intensity_mean')}
@@ -677,7 +711,7 @@ function FindingsList({ sample, dict }: { sample: Sample; dict: Dictionaries }) 
   const findings = sample.parasitology_findings || [];
   if (!findings.length) return <p className="muted">Паразитологических находок нет.</p>;
   const show = (value: number | null | undefined) => value == null ? '—' : String(value);
-  return <ul>{findings.map(item => <li key={item.id}>{item.parasite}; локализация: {dict.organ_localizations.find(option => option.id === item.localization_id)?.name || '—'}; заражено: {show(item.infected_count)}; экстенсивность: {show(item.extensity_percent)}%; средняя интенсивность: {show(item.intensity_mean)}; амплитуда: {show(item.amplitude_min)}–{show(item.amplitude_max)}; индекс обилия: {show(item.abundance_index)}; среднее число: {show(item.average_number)}</li>)}</ul>;
+  return <ul>{findings.map(item => <li key={item.id}>{item.parasite}; локализация: {dict.organ_localizations.find(option => option.id === item.localization_id)?.name || '—'}; заражено: {show(item.infected_count)}; экстенсивность: {item.extensity_percent == null ? '—' : `${item.extensity_percent}%`}; средняя интенсивность: {show(item.intensity_mean)}; амплитуда: {item.amplitude_min == null && item.amplitude_max == null ? '—' : `${show(item.amplitude_min)}–${show(item.amplitude_max)}`}; индекс обилия: {show(item.abundance_index)}; среднее число: {show(item.average_number)}</li>)}</ul>;
 }
 
 
@@ -780,12 +814,12 @@ function SampleEditForm({ cardID, item, editable, dict, onRefresh }: { cardID: n
     event.preventDefault();
     setBusy(true); setError('');
     const body = {
-      fish_age: values.fish_age,
-      examined_count: Number(values.examined_count),
-      sample_weight_or_size: values.sample_weight_or_size,
-      note: values.note,
-      ...(values.sanitary_status_id ? { sanitary_status_id: Number(values.sanitary_status_id) } : {}),
-      ...(values.parasites_in_muscles_absent ? { parasites_in_muscles_absent: values.parasites_in_muscles_absent === 'true' } : {}),
+      ...(values.fish_age !== '' ? { fish_age: values.fish_age } : {}),
+      ...(values.examined_count.trim() !== '' ? { examined_count: Number(values.examined_count) } : {}),
+      ...(values.sample_weight_or_size !== '' ? { sample_weight_or_size: values.sample_weight_or_size } : {}),
+      ...(values.note !== '' ? { note: values.note } : {}),
+      ...(values.sanitary_status_id !== '' ? { sanitary_status_id: Number(values.sanitary_status_id) } : {}),
+      ...(values.parasites_in_muscles_absent !== '' ? { parasites_in_muscles_absent: values.parasites_in_muscles_absent === 'true' } : {}),
     };
     try {
       await api(`/research-cards/${cardID}/samples/${item.id}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -794,7 +828,7 @@ function SampleEditForm({ cardID, item, editable, dict, onRefresh }: { cardID: n
     finally { setBusy(false); }
   }
   if (!editable) return null;
-  return <details className="card-edit"><summary>Изменить пробу</summary><form className="form-grid" onSubmit={submit}><p>Вид рыбы: {item.fish_species}</p><label>Возраст<input value={values.fish_age} onChange={event => set('fish_age', event.target.value)} /></label><label>Санитарный статус<select value={values.sanitary_status_id} onChange={event => set('sanitary_status_id', event.target.value)}><option value="">Не изменять</option>{dict.sanitary_statuses.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label><label>Обследовано<input type="number" min="0" required value={values.examined_count} onChange={event => set('examined_count', event.target.value)} /></label><label>Вес/размер<input value={values.sample_weight_or_size} onChange={event => set('sample_weight_or_size', event.target.value)} /></label><label>Паразиты в мышцах отсутствуют<select value={values.parasites_in_muscles_absent} onChange={event => set('parasites_in_muscles_absent', event.target.value)}><option value="">Не изменять</option><option value="true">Да</option><option value="false">Нет</option></select></label><label>Примечание<textarea value={values.note} onChange={event => set('note', event.target.value)} /></label>{error && <ErrorNotice message={error} />}<button disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить пробу'}</button></form></details>;
+  return <details className="card-edit"><summary>Изменить пробу</summary><form className="form-grid" onSubmit={submit}><p>Вид рыбы: {item.fish_species}</p><label>Возраст<input value={values.fish_age} onChange={event => set('fish_age', event.target.value)} /></label><label>Санитарный статус<select value={values.sanitary_status_id} onChange={event => set('sanitary_status_id', event.target.value)}><option value="">Не изменять</option>{dict.sanitary_statuses.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label><label>Обследовано<input type="number" min="0" step="1" value={values.examined_count} onChange={event => set('examined_count', event.target.value)} /><small>Не заполняйте, если не нужно изменять количество.</small></label><label>Вес/размер<input value={values.sample_weight_or_size} onChange={event => set('sample_weight_or_size', event.target.value)} /></label><label>Паразиты в мышцах отсутствуют<select value={values.parasites_in_muscles_absent} onChange={event => set('parasites_in_muscles_absent', event.target.value)}><option value="">Не изменять</option><option value="true">Да</option><option value="false">Нет</option></select></label><label>Примечание<textarea value={values.note} onChange={event => set('note', event.target.value)} /></label>{error && <ErrorNotice message={error} />}<button disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить пробу'}</button></form></details>;
 }
 function MethodsForm({ card, user, dict, onRefresh }: { card: CardDetails; user: User; dict: Dictionaries; onRefresh: () => Promise<void> }) {
   const [methodID, setMethodID] = useState(dict.research_methods[0]?.id || 0); const [note, setNote] = useState(''); const [error, setError] = useState('');
