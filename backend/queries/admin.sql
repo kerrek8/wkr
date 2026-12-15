@@ -10,6 +10,7 @@ WHERE (sqlc.arg('role')::varchar = 'admin'
   AND (
     sqlc.arg('search')::text = ''
     OR c.title ILIKE '%' || sqlc.arg('search')::text || '%'
+    OR c.conclusion ILIKE '%' || sqlc.arg('search')::text || '%'
     OR c.card_number ILIKE '%' || sqlc.arg('search')::text || '%'
     OR EXISTS (
       SELECT 1 FROM water_bodies search_body
@@ -26,7 +27,8 @@ WHERE (sqlc.arg('role')::varchar = 'admin'
       WHERE search_sample.research_card_id = c.id
         AND (search_species.common_name ILIKE '%' || sqlc.arg('search')::text || '%'
           OR search_species.latin_name ILIKE '%' || sqlc.arg('search')::text || '%'
-          OR search_species.code ILIKE '%' || sqlc.arg('search')::text || '%')
+          OR search_species.code ILIKE '%' || sqlc.arg('search')::text || '%'
+          OR search_sample.note ILIKE '%' || sqlc.arg('search')::text || '%')
     )
   )
   AND (sqlc.arg('water_body_id')::int = 0 OR c.water_body_id = sqlc.arg('water_body_id')::int)

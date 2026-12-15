@@ -80,6 +80,7 @@ WHERE ($1::varchar = 'admin'
   AND (
     $5::text = ''
     OR c.title ILIKE '%' || $5::text || '%'
+    OR c.conclusion ILIKE '%' || $5::text || '%'
     OR c.card_number ILIKE '%' || $5::text || '%'
     OR EXISTS (
       SELECT 1 FROM water_bodies search_body
@@ -96,7 +97,8 @@ WHERE ($1::varchar = 'admin'
       WHERE search_sample.research_card_id = c.id
         AND (search_species.common_name ILIKE '%' || $5::text || '%'
           OR search_species.latin_name ILIKE '%' || $5::text || '%'
-          OR search_species.code ILIKE '%' || $5::text || '%')
+          OR search_species.code ILIKE '%' || $5::text || '%'
+          OR search_sample.note ILIKE '%' || $5::text || '%')
     )
   )
   AND ($6::int = 0 OR c.water_body_id = $6::int)
