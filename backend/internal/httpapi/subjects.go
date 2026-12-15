@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/vniro/web-mvp/backend/internal/store"
@@ -130,7 +131,7 @@ func (s *server) updateSample(w http.ResponseWriter, r *http.Request) {
 		ParasitesInMusclesAbsent *bool   `json:"parasites_in_muscles_absent"`
 		Note                     *string `json:"note"`
 	}
-	if decodeJSON(r, &input) != nil || !validInt4(input.ExaminedCount) || !validInt4(input.SanitaryStatusID) || (input.ExaminedCount != nil && *input.ExaminedCount < 0) || (input.SanitaryStatusID != nil && *input.SanitaryStatusID < 1) || (input.FishAge != nil && len(strings.TrimSpace(*input.FishAge)) > 50) {
+	if decodeJSON(r, &input) != nil || !validInt4(input.ExaminedCount) || !validInt4(input.SanitaryStatusID) || (input.ExaminedCount != nil && *input.ExaminedCount < 0) || (input.SanitaryStatusID != nil && *input.SanitaryStatusID < 1) || (input.FishAge != nil && utf8.RuneCountInString(*input.FishAge) > 50) {
 		writeError(w, 400, "invalid_sample", "Некорректные данные пробы")
 		return
 	}

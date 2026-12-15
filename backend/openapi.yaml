@@ -458,7 +458,26 @@ paths:
         '409': { description: Карточка недоступна для изменения }
   /research-cards/{cardID}/samples:
     parameters: [{ name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }]
-    post: { security: [{ sessionCookie: [] }], summary: Добавить пробу, responses: { '201': { description: Проба создана }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '409': { description: Карточка недоступна для изменения } } }
+    post:
+      security: [{ sessionCookie: [] }]
+      summary: Добавить пробу
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fish_species_id]
+              properties:
+                fish_species_id: { type: integer, minimum: 1 }
+                sanitary_status_id: { type: integer, nullable: true }
+                fish_age: { type: string, maxLength: 50 }
+                examined_count: { type: integer, minimum: 0, nullable: true }
+                sample_weight_or_size: { type: string, maxLength: 100 }
+                parasites_in_muscles_absent: { type: boolean }
+                note: { type: string }
+      responses: { '201': { description: Проба создана }, '400': { description: Некорректные данные }, '401': { description: Требуется авторизация }, '409': { description: Карточка недоступна для изменения } }
   /research-cards/{cardID}/samples/{sampleID}:
     parameters:
       - { name: cardID, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -477,7 +496,7 @@ paths:
                 fish_age: { type: string, maxLength: 50 }
                 sanitary_status_id: { type: integer, minimum: 1 }
                 examined_count: { type: integer, minimum: 0 }
-                sample_weight_or_size: { type: string }
+                sample_weight_or_size: { type: string, maxLength: 100 }
                 parasites_in_muscles_absent: { type: boolean }
                 note: { type: string }
       responses:
@@ -544,7 +563,7 @@ paths:
                 text_value: { type: string }
                 boolean_value: { type: boolean }
                 uncertainty_value: { type: number, minimum: 0, nullable: true }
-                raw_display_value: { type: string }
+                raw_display_value: { type: string, maxLength: 100 }
       responses:
         '201': { description: Измерение создано }
         '400': { description: Некорректные данные }
