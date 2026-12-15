@@ -275,23 +275,76 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		admin := loginAIClient(t, server.URL, "admin", "ChangeMe123!")
 		check := func(client *apiClient, want ...int) {
 			t.Helper()
+			allowed := make(map[int]bool, len(want))
+			for _, id := range want {
+				allowed[id] = true
+			}
+			retrievedByID := make(map[string]map[string]any)
+			retrievedIDs := make([]string, 0, len(want))
 			for _, path := range []string{"retrieve", "rag-search"} {
 				status, _, body := client.request(t, http.MethodPost, "/api/v1/ai/"+path, map[string]any{"query": "salmon"})
 				assertAIHTTPStatus(t, status, http.StatusOK, body)
 				result := decodeObject(t, body)
-				if path == "rag-search" {
-					fake.mu.Lock()
-					result = fake.ragInput
-					fake.mu.Unlock()
-				}
 				sources := aiObjects(t, result, "sources")
-				if len(sources) != len(want) {
-					t.Fatalf("%s sources=%d want %d", path, len(sources), len(want))
+				if path == "retrieve" {
+					if len(sources) != len(want) {
+						t.Fatalf("%s sources=%d want %d", path, len(sources), len(want))
+					}
+					for _, source := range sources {
+						provenance, ok := source["provenance"].(map[string]any)
+						if !ok || !allowed[aiInt(t, provenance, "research_card_id")] {
+							t.Fatalf("%s returned an unauthorized source: %s", path, mustJSON(source))
+						}
+						id, ok := source["id"].(string)
+						if !ok || id == "" || source["text"] == "" || aiInt(t, source, "chunk_number") < 0 {
+							t.Fatalf("%s returned an incomplete source: %s", path, mustJSON(source))
+						}
+						retrievedIDs = append(retrievedIDs, id)
+						retrievedByID[id] = source
+					}
+					provenance, ok := result["provenance"].(map[string]any)
+					if !ok {
+						t.Fatalf("%s omitted provenance: %s", path, body)
+					}
+					sourceIDs, ok := provenance["source_ids"].([]any)
+					if !ok || len(sourceIDs) != len(retrievedIDs) {
+						t.Fatalf("%s provenance IDs do not match returned sources: %s", path, body)
+					}
+					for index, sourceID := range sourceIDs {
+						if sourceID != retrievedIDs[index] {
+							t.Fatalf("%s provenance source %d=%v want %q", path, index, sourceID, retrievedIDs[index])
+						}
+					}
+					continue
 				}
-				for i, id := range want {
-					provenance, ok := sources[i]["provenance"].(map[string]any)
-					if !ok || aiInt(t, provenance, "research_card_id") != id {
-						t.Fatalf("%s: wrong source at rank %d", path, i+1)
+				fake.mu.Lock()
+				ragRequest := fake.ragInput
+				fake.mu.Unlock()
+				requestSources := aiObjects(t, ragRequest, "sources")
+				for _, source := range append(sources, requestSources...) {
+					id, ok := source["id"].(string)
+					expected, exists := retrievedByID[id]
+					provenance, validProvenance := source["provenance"].(map[string]any)
+					chunkNumber, hasChunkNumber := source["chunk_number"]
+					if !hasChunkNumber {
+						chunkNumber = provenance["chunk_number"]
+					}
+					if !ok || !exists || source["text"] != expected["text"] || chunkNumber != expected["chunk_number"] ||
+						!validProvenance || !allowed[aiInt(t, provenance, "research_card_id")] {
+						t.Fatalf("%s used a source outside the authorized retrieval: %s", path, mustJSON(source))
+					}
+				}
+				provenance, ok := result["provenance"].(map[string]any)
+				if !ok {
+					t.Fatalf("%s omitted provenance: %s", path, body)
+				}
+				sourceIDs, ok := provenance["source_ids"].([]any)
+				if !ok || len(sourceIDs) != len(sources) {
+					t.Fatalf("%s provenance IDs do not match answer sources: %s", path, body)
+				}
+				for index, source := range sources {
+					if sourceIDs[index] != source["id"] {
+						t.Fatalf("%s provenance source %d=%v want %v", path, index, sourceIDs[index], source["id"])
 					}
 				}
 			}
@@ -300,14 +353,32 @@ FROM department CROSS JOIN users u WHERE u.login='researcher';`)
 		check(peer, peerCardID)
 		check(manager, peerCardID, cardID)
 		check(admin, peerCardID, cardID, isolatedCardID)
-		if _, err := h.pool.Exec(t.Context(), `UPDATE users SET is_active=false WHERE login='ai-peer'`); err != nil {
-			t.Fatal(err)
+
+		var peerID int
+		if err := h.pool.QueryRow(t.Context(), `SELECT id FROM users WHERE login='ai-peer'`).Scan(&peerID); err != nil {
+			t.Fatalf("find AI peer user: %v", err)
 		}
+		status, _, body := admin.request(t, http.MethodPost, fmt.Sprintf("/api/v1/admin/users/%d/deactivate", peerID), nil)
+		assertAIHTTPStatus(t, status, http.StatusOK, body)
+		for _, scenario := range []struct {
+			path string
+			body map[string]any
+		}{
+			{fmt.Sprintf("/api/v1/research-cards/%d/index", peerCardID), map[string]any{}},
+			{"/api/v1/ai/retrieve", map[string]any{"query": "salmon"}},
+			{"/api/v1/ai/rag-search", map[string]any{"query": "salmon"}},
+			{"/api/v1/ai/conclusion-draft", map[string]any{"research_card_id": peerCardID}},
+		} {
+			status, _, body = peer.request(t, http.MethodPost, scenario.path, scenario.body)
+			assertAIHTTPStatus(t, status, http.StatusUnauthorized, body)
+		}
+		status, _, body = peer.request(t, http.MethodPost, "/api/v1/auth/login", map[string]any{"login": "ai-peer", "password": "Researcher123!"})
+		assertAIHTTPStatus(t, status, http.StatusUnauthorized, body)
 		check(manager, cardID)
 		check(admin, cardID, isolatedCardID)
 	})
-}
 
+}
 func TestVisibleCardIndexReplacementIsAtomic(t *testing.T) {
 	h := newIntegrationHarness(t)
 	t.Setenv("EMBEDDING_MODEL", integrationEmbeddingModel)
@@ -347,6 +418,9 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 	if status != http.StatusNotFound {
 		t.Fatalf("hidden card index status=%d body=%s", status, body)
 	}
+	fake.mu.Lock()
+	emptySearchCalls := fake.ragSearchCalls
+	fake.mu.Unlock()
 	status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/rag-search", map[string]any{"query": "salmon"})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	empty := decodeObject(t, body)
@@ -354,6 +428,12 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 		t.Fatalf("unexpected empty-index response: %s", body)
 	}
 	assertAILifecycle(t, h, empty, "succeeded")
+	fake.mu.Lock()
+	emptySearchCallsAfter := fake.ragSearchCalls
+	fake.mu.Unlock()
+	if emptySearchCallsAfter != emptySearchCalls {
+		t.Fatalf("empty search called RAG provider: calls %d -> %d", emptySearchCalls, emptySearchCallsAfter)
+	}
 	status, _, body = owner.request(t, http.MethodPost, path, map[string]any{})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	result := decodeObject(t, body)
@@ -385,11 +465,22 @@ SELECT department_id,role_id,'AI index peer','ai-index-peer',password_hash FROM 
 	status, _, body = owner.request(t, http.MethodPatch, fmt.Sprintf("/api/v1/research-cards/%d/", cardID), map[string]any{"conclusion": strings.Repeat("Long research evidence. ", 600) + "changed tail"})
 	assertAIHTTPStatus(t, status, http.StatusOK, body)
 	for _, endpoint := range []string{"retrieve", "rag-search"} {
+		fake.mu.Lock()
+		staleSearchCalls := fake.ragSearchCalls
+		fake.mu.Unlock()
 		status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/"+endpoint, query)
 		assertAIHTTPStatus(t, status, http.StatusOK, body)
 		result := decodeObject(t, body)
 		if len(aiObjects(t, result, "sources")) != 0 || !bytes.Contains(body, []byte(`"no_verified_sources"`)) || !bytes.Contains(body, []byte(`"stale_index"`)) || (endpoint == "rag-search" && result["answer"] != "") {
 			t.Fatalf("%s exposed unchanged prefix of edited card: %s", endpoint, body)
+		}
+		if endpoint == "rag-search" {
+			fake.mu.Lock()
+			staleSearchCallsAfter := fake.ragSearchCalls
+			fake.mu.Unlock()
+			if staleSearchCallsAfter != staleSearchCalls {
+				t.Fatalf("stale search called RAG provider: calls %d -> %d", staleSearchCalls, staleSearchCallsAfter)
+			}
 		}
 	}
 	status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/conclusion-draft", map[string]any{"research_card_id": cardID})
@@ -472,6 +563,22 @@ RETURNING id`, fallbackID).Scan(&measurementID); err != nil {
 		t.Fatalf("shorter replacement retained old tail: %s", body)
 	}
 	assertAILifecycle(t, h, replacement, "succeeded")
+	fake.mu.Lock()
+	verifiedRAGCalls := fake.ragSearchCalls
+	fake.mu.Unlock()
+	status, _, body = owner.request(t, http.MethodPost, "/api/v1/ai/rag-search", map[string]any{"query": "research", "research_card_id": cardID, "limit": 1})
+	assertAIHTTPStatus(t, status, http.StatusOK, body)
+	verifiedRAG := decodeObject(t, body)
+	verifiedSources := aiObjects(t, verifiedRAG, "sources")
+	if len(verifiedSources) != 1 || aiInt(t, verifiedSources[0], "research_card_id") != cardID || !strings.Contains(fmt.Sprint(verifiedSources[0]["text"]), replacementTitle) {
+		t.Fatalf("successful RAG did not return the re-indexed source: %s", body)
+	}
+	fake.mu.Lock()
+	verifiedRAGCallsAfter := fake.ragSearchCalls
+	fake.mu.Unlock()
+	if verifiedRAGCallsAfter != verifiedRAGCalls+1 {
+		t.Fatalf("successful search RAG calls=%d want %d", verifiedRAGCallsAfter, verifiedRAGCalls+1)
+	}
 	after := aiEmbeddingSnapshot(t, h, cardID)
 	if bytes.Equal(before, after) || !bytes.Contains(after, []byte(replacementTitle)) || bytes.Contains(after, []byte("Visible card index target")) {
 		t.Fatalf("successful re-index did not replace stale source text: before=%s after=%s", before, after)
@@ -697,6 +804,7 @@ type integrationAI struct {
 	violation   string
 	foreignID   string
 	duringBatch func()
+	ragSearchCalls int
 }
 
 func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -757,6 +865,7 @@ func (f *integrationAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sources := contextValue["sources"]
 		respond(http.StatusOK, map[string]any{"status": "succeeded", "pipeline_version": "conclusion-draft-v2", "prompt_version": "conclusion-draft-v2", "model": "integration-llm", "draft": "Evidence-based integration draft", "sources": sources, "warnings": []any{}})
 	case "/v1/rag-search":
+		f.ragSearchCalls++
 		sources, ok := input["sources"].([]any)
 		if !ok {
 			f.t.Error("RAG request lacks server-authorized sources")

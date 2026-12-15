@@ -3,14 +3,16 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { measurementValue } from './measurementValue';
 import { PasswordChange } from './PasswordChange';
+import { MaterialsSearch } from './MaterialsSearch';
+import { ErrorNotice } from './ErrorNotice';
 import { ReferenceAdmin } from './ReferenceAdmin';
 
 type User = { id: number; full_name: string; login: string; role: string };
 type Card = { id: number; card_number: string; title: string; status: string; status_name: string; research_type: string; water_body: string; updated_at: string };
-type Sample = { id: number; fish_species_id: number; fish_species: string; sanitary_status_id?: number; examined_count: number | null; fish_age?: string; sample_weight_or_size?: string; parasites_in_muscles_absent?: boolean; note?: string; measurements?: Measurement[]; parasitology?: Finding[] };
-type Measurement = { id: number; indicator_id: number; indicator: string; value_qualifier: string; numeric_value?: number; text_value?: string; boolean_value?: boolean; uncertainty_value?: number; raw_display_value?: string };
-type Finding = { id: number; parasite_id: number; parasite: string; localization_id?: number; localization?: string; infected_count?: number; extensity_percent?: number; intensity_mean?: number };
-type CardDetails = Card & { research_type_id: number; water_body_id: number; catch_period_text?: string; catch_date_start?: string; catch_date_end?: string; analysis_date_start?: string; analysis_date_end?: string; conclusion?: string; samples: Sample[]; methods?: Array<{ id: number; method_id: number; method: string; note?: string }> };
+type Sample = { id: number; fish_species_id: number; fish_species: string; sanitary_status_id?: number | null; examined_count: number | null; fish_age?: string | null; sample_weight_or_size?: string | null; parasites_in_muscles_absent?: boolean | null; note?: string | null; measurements?: Measurement[]; parasitology_findings?: Finding[] };
+type Measurement = { id: number; indicator_id: number; indicator: string; value_qualifier: string; numeric_value?: number | null; text_value?: string | null; boolean_value?: boolean | null; uncertainty_value?: number | null; raw_display_value?: string | null };
+type Finding = { id: number; parasite_id: number; parasite: string; localization_id?: number | null; infected_count?: number | null; extensity_percent?: number | null; intensity_mean?: number | null; amplitude_min?: number | null; amplitude_max?: number | null; abundance_index?: number | null; average_number?: number | null };
+type CardDetails = Card & { research_type_id: number; water_body_id: number; catch_period_text?: string | null; catch_date_start?: string | null; catch_date_end?: string | null; analysis_date_start?: string | null; analysis_date_end?: string | null; conclusion?: string | null; samples: Sample[]; methods?: Array<{ id: number; method_id: number; method: string; note?: string }> };
 type Option = { id: number; name: string; code?: string; category?: string; value_kind?: string };
 type Dictionaries = { research_types: Option[]; water_bodies: Option[]; zones: Option[]; departments: Option[]; users: Option[]; fishing_gears: Option[]; fish_species: Option[]; indicators: Option[]; parasites: Option[]; organ_localizations: Option[]; research_methods: Option[]; sanitary_statuses: Option[] };
 type ImportSummary = { created: number; validated: number; skipped: number; error: number };
@@ -22,7 +24,7 @@ type ImportResolution = { table: string; name: string; id: number; is_active: bo
 type ImportFileReport = { id: number; file_name: string; status: string; result?: { title?: string; profile?: string; validated?: boolean; cards?: ImportPreviewCard[]; issues?: ImportIssue[]; candidates?: Array<Record<string, unknown>>; references_created?: ImportResolution[]; entity_extraction?: { status?: string; warning?: string; warnings?: string[]; entities?: unknown[] } }; errors?: Array<{ code?: string; message: string }> };
 type ImportResult = { id: number; status: string; mode?: string; created?: number; validated?: number; skipped?: number; error?: number; summary?: ImportSummary; files?: ImportFileReport[] };
 type MissingDocumentPrintField = { field: string; card_id?: number };
-type ApiResponseError = Error & { code?: string; missing_fields?: MissingDocumentPrintField[] };
+type ApiResponseError = Error & { code?: string; missing_fields?: MissingDocumentPrintField[]; status?: number };
 type AppendixPrintField = 'card.year' | 'card.quarter' | 'organization.name' | 'organization.city' | 'region.name' | 'sample.zone' | 'sample.subzone' | 'sample.catch_area' | 'sample.catch_period';
 type AppendixPrintFields = Record<AppendixPrintField, string>;
 type GeneratedDocument = { id: number; document_number: string; download_url: string; card_ids: number[] };
@@ -44,7 +46,9 @@ function readRegistrySavedFilters(userID: number): SavedRegistryFilter[] {
   } catch { return []; }
 }
 
+let authorizedSessionExpired: (() => void) | null = null;
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const sessionExpiredAtRequest = authorizedSessionExpired;
   const headers = init?.body instanceof FormData ? { ...(init?.headers || {}) } : { 'Content-Type': 'application/json', ...(init?.headers || {}) };
   let response: Response;
   try { response = await fetch(`/api/v1${url}`, { credentials: 'include', ...init, headers }); }
@@ -56,7 +60,9 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
     const error = await response.json().catch(() => ({ message: 'Ошибка сети' }));
     const failure = new Error(error.code === 'unsupported_text_source' ? 'Из файла не удалось извлечь текст для обработки' : error.message || error.error?.message || error.detail || 'Ошибка запроса') as ApiResponseError;
     failure.code = error.code;
+    failure.status = response.status;
     failure.missing_fields = error.missing_fields;
+    if (response.status === 401 && sessionExpiredAtRequest && authorizedSessionExpired === sessionExpiredAtRequest) sessionExpiredAtRequest();
     throw failure;
   }
   return response.status === 204 ? (undefined as T) : response.json();
@@ -65,13 +71,13 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [login, setLogin] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState('');
   async function submit(event: FormEvent) { event.preventDefault(); setError(''); try { const result = await api<{ user: User }>('/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) }); onLogin(result.user); } catch (e) { setError((e as Error).message); } }
-  return <main className="center"><form className="panel login" onSubmit={submit}><p className="eyebrow">Web-MVP ВНИРО</p><h1>Вход в систему</h1><label>Логин<input value={login} onChange={e => setLogin(e.target.value)} autoComplete="username" /></label><label>Пароль<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" /></label>{error && <p className="error" role="alert">{error}</p>}<button type="submit">Войти</button></form></main>;
+  return <main className="center"><form className="panel login" onSubmit={submit}><p className="eyebrow">Web-MVP ВНИРО</p><h1>Вход в систему</h1><label>Логин<input value={login} onChange={e => setLogin(e.target.value)} autoComplete="username" /></label><label>Пароль<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" /></label>{error && <ErrorNotice message={error} />}<button type="submit">Войти</button></form></main>;
 }
 
 function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   const emptyDict: Dictionaries = { research_types: [], water_bodies: [], zones: [], departments: [], users: [], fishing_gears: [], fish_species: [], indicators: [], parasites: [], organ_localizations: [], research_methods: [], sanitary_statuses: [] };
   const [cards, setCards] = useState<Card[]>([]); const [total, setTotal] = useState(0); const [selected, setSelected] = useState<CardDetails | null>(null); const [showCreate, setShowCreate] = useState(false); const [showImport, setShowImport] = useState(false); const [showTemplates, setShowTemplates] = useState(false); const [showBackups, setShowBackups] = useState(false); const [showUsers, setShowUsers] = useState(false); const [showAudit, setShowAudit] = useState(false); const [query, setQuery] = useState(''); const [error, setError] = useState(''); const [importResult, setImportResult] = useState<ImportResult | null>(null); const [registryNotice, setRegistryNotice] = useState(''); const [dict, setDict] = useState<Dictionaries>(emptyDict); const [aiQuery, setAiQuery] = useState(''); const [aiBusy, setAiBusy] = useState(false);
-  const [referencesView, setReferencesView] = useState(() => new URLSearchParams(window.location.search).get('view') === 'references');
+  const [view, setView] = useState<'registry' | 'references' | 'materials'>(() => { const selectedView = new URLSearchParams(window.location.search).get('view'); return selectedView === 'references' || selectedView === 'materials' ? selectedView : 'registry'; });
   const [referenceTable, setReferenceTable] = useState(() => new URLSearchParams(window.location.search).get('table') || 'fish_species');
   const [showPassword, setShowPassword] = useState(false);
   const [appliedFilters, setAppliedFilters] = useState('');
@@ -82,6 +88,14 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [savedFilters, setSavedFilters] = useState(() => readRegistrySavedFilters(user.id));
   const [selectedSavedFilter, setSelectedSavedFilter] = useState('');
   const [selectedCardIDs, setSelectedCardIDs] = useState<Set<number>>(() => new Set());
+  const [materialRevision, setMaterialRevision] = useState(0);
+  const passwordTrigger = useRef<HTMLButtonElement | null>(null);
+  const hasDialog = Boolean(selected || showCreate || showImport || showTemplates || showBackups || showUsers || showAudit);
+  useEffect(() => {
+    if (showPassword) return;
+    const trigger = passwordTrigger.current;
+    if (trigger?.isConnected) requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+  }, [showPassword]);
 
   useEffect(() => {
     function closeTopmost(event: KeyboardEvent) {
@@ -89,7 +103,6 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
       if (showPassword) { setShowPassword(false); }
       else if (selected) setSelected(null);
       else if (showAudit) setShowAudit(false);
-      else if (referencesView) { const params = new URLSearchParams(window.location.search); params.delete('view'); params.delete('table'); window.history.pushState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`); setReferencesView(false); }
       else if (showUsers) setShowUsers(false);
       else if (showBackups) setShowBackups(false);
       else if (showTemplates) setShowTemplates(false);
@@ -100,9 +113,47 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
     window.addEventListener('keydown', closeTopmost);
     return () => window.removeEventListener('keydown', closeTopmost);
-  }, [selected, showAudit, referencesView, showUsers, showBackups, showTemplates, showImport, showCreate, showPassword]);
+  }, [selected, showAudit, showUsers, showBackups, showTemplates, showImport, showCreate, showPassword]);
+  useEffect(() => {
+    if (!hasDialog) return;
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const getFocusable = (dialog: HTMLElement) => Array.from(dialog.querySelectorAll<HTMLElement>(
+      'summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter(element => element.getClientRects().length > 0 && (element.tagName === 'SUMMARY' || !element.closest('details:not([open])')));
+    const focusInitial = (dialog: HTMLElement) => {
+      const initial = dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]') || getFocusable(dialog)[0];
+      initial?.focus({ preventScroll: true });
+    };
+    const frame = requestAnimationFrame(() => {
+      const dialog = document.querySelector<HTMLElement>('.overlay[role="dialog"]');
+      if (dialog) focusInitial(dialog);
+    });
+    function trapTab(event: KeyboardEvent) {
+      if (event.key !== 'Tab') return;
+      const dialog = document.querySelector<HTMLElement>('.overlay[role="dialog"]');
+      if (!dialog) return;
+      const focusable = getFocusable(dialog);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener('keydown', trapTab);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', trapTab);
+      if (returnFocus?.isConnected) requestAnimationFrame(() => returnFocus.focus({ preventScroll: true }));
+    };
+  }, [hasDialog]);
   const load = async (filters = appliedFilters, requestedPage = page, updateHistory = true) => { const request = ++requestID.current; setLoadingCards(true); try { const params = new URLSearchParams(filters); params.set('page', String(requestedPage)); const [result, totals] = await Promise.all([api<{ items: Card[]; total: number; page: number; page_size: number }>(`/research-cards/?${params}`), api<{ cards_by_status: Array<{ status: string; status_name: string; count: number }> }>(`/summaries?${filters}`).catch(() => null)]); if (request !== requestID.current) return; const lastPage = Math.max(1, Math.ceil(result.total / result.page_size)); if (result.page > lastPage) { if (!updateHistory) { if (lastPage === 1) params.delete('page'); else params.set('page', String(lastPage)); const search = params.toString(); window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`); } await load(filters, lastPage, updateHistory); return; } setCards(result.items); setTotal(result.total); setSummary(totals?.cards_by_status ?? null); setPage(result.page); setPageSize(result.page_size); setAppliedFilters(filters); setQuery(params.get('q') || ''); setStatus(params.get('status') || ''); setDateFrom(params.get('date_from') || ''); setDateTo(params.get('date_to') || ''); if (updateHistory && new URLSearchParams(window.location.search).get('view') !== 'references') { if (result.page === 1) params.delete('page'); const current = new URLSearchParams(window.location.search); current.delete('view'); current.delete('table'); const search = params.toString(); const target = `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`; if (target !== `${window.location.pathname}${current.toString() ? `?${current}` : ''}${window.location.hash}`) window.history.pushState(null, '', target); } } catch (e) { if (request === requestID.current) setError((e as Error).message); } finally { if (request === requestID.current) setLoadingCards(false); } };
-  useEffect(() => { const fromURL = () => { const params = new URLSearchParams(window.location.search); const inReferences = params.get('view') === 'references'; setReferencesView(inReferences); if (inReferences) { setReferenceTable(params.get('table') || 'fish_species'); return; } const number = Number(params.get('page')); const requestedPage = Number.isSafeInteger(number) && number > 0 && number <= 107374182 ? number : 1; const filters = new URLSearchParams(); for (const key of ['q', 'status', 'date_from', 'date_to', 'water_body_id', 'zone_id', 'fish_species_id', 'filter_department_id', 'executor_id']) { const value = params.get(key); if (value) filters.set(key, value); } setStructuredFilters({ water_body_id: filters.get('water_body_id') || '', zone_id: filters.get('zone_id') || '', fish_species_id: filters.get('fish_species_id') || '', filter_department_id: filters.get('filter_department_id') || '', executor_id: filters.get('executor_id') || '' }); void load(filters.toString(), requestedPage, false); }; fromURL(); window.addEventListener('popstate', fromURL); api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setError(e.message)); return () => window.removeEventListener('popstate', fromURL); }, []);
+  useEffect(() => { const fromURL = () => { const params = new URLSearchParams(window.location.search); const selectedView = params.get('view'); const nextView = selectedView === 'references' || selectedView === 'materials' ? selectedView : 'registry'; setView(nextView); if (nextView === 'references') { setReferenceTable(params.get('table') || 'fish_species'); return; } const number = Number(params.get('page')); const requestedPage = Number.isSafeInteger(number) && number > 0 && number <= 107374182 ? number : 1; const filters = new URLSearchParams(); for (const key of ['q', 'status', 'date_from', 'date_to', 'water_body_id', 'zone_id', 'fish_species_id', 'filter_department_id', 'executor_id']) { const value = params.get(key); if (value) filters.set(key, value); } setStructuredFilters({ water_body_id: filters.get('water_body_id') || '', zone_id: filters.get('zone_id') || '', fish_species_id: filters.get('fish_species_id') || '', filter_department_id: filters.get('filter_department_id') || '', executor_id: filters.get('executor_id') || '' }); void load(filters.toString(), requestedPage, false); }; fromURL(); window.addEventListener('popstate', fromURL); api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setError(e.message)); return () => window.removeEventListener('popstate', fromURL); }, []);
+  useEffect(() => { const expired = () => { setSelected(null); onLogout(); }; authorizedSessionExpired = expired; return () => { if (authorizedSessionExpired === expired) authorizedSessionExpired = null; }; }, [onLogout]);
   function applyFilters() { if (dateFrom && dateTo && dateFrom > dateTo) { setError('Дата начала не может быть позже даты окончания'); return; } setError(''); const filters = new URLSearchParams(); if (query.trim()) filters.set('q', query.trim()); if (status) filters.set('status', status); if (dateFrom) filters.set('date_from', dateFrom); if (dateTo) filters.set('date_to', dateTo); for (const [key, value] of Object.entries(structuredFilters)) if (value) filters.set(key, value); void load(filters.toString(), 1); }
   function setRegistryFilter(key: keyof RegistryFilterValues, value: string) { setStructuredFilters(previous => ({ ...previous, [key]: value })); }
   function persistSavedFilters(filters: SavedRegistryFilter[]) { try { window.localStorage.setItem(`vniro.registry-filters.${user.id}`, JSON.stringify(filters)); setSavedFilters(filters); setError(''); return true; } catch { setError('Не удалось сохранить фильтр в этом браузере'); return false; } }
@@ -110,8 +161,13 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   function applySavedRegistryFilter() { const saved = savedFilters.find(item => item.name === selectedSavedFilter); if (!saved) return; const filters = new URLSearchParams(saved.query); setError(''); setQuery(filters.get('q') || ''); setStatus(filters.get('status') || ''); setDateFrom(filters.get('date_from') || ''); setDateTo(filters.get('date_to') || ''); setStructuredFilters({ water_body_id: filters.get('water_body_id') || '', zone_id: filters.get('zone_id') || '', fish_species_id: filters.get('fish_species_id') || '', filter_department_id: filters.get('filter_department_id') || '', executor_id: filters.get('executor_id') || '' }); void load(saved.query, 1); }
   function deleteSavedRegistryFilter() { if (!selectedSavedFilter) return; if (persistSavedFilters(savedFilters.filter(item => item.name !== selectedSavedFilter))) setSelectedSavedFilter(''); }
   function applyQuickList(nextStatus = '') { const filters = new URLSearchParams(); if (nextStatus) filters.set('status', nextStatus); setError(''); setQuery(''); setStatus(nextStatus); setDateFrom(''); setDateTo(''); setStructuredFilters({ water_body_id: '', zone_id: '', fish_species_id: '', filter_department_id: '', executor_id: '' }); setSelectedSavedFilter(''); setAppliedFilters(filters.toString()); setPage(1); void load(filters.toString(), 1); }
-  async function open(id: number) { try { setSelected(await api<CardDetails>(`/research-cards/${id}/`)); } catch (e) { setError((e as Error).message); } }
-  async function action(path: string, body?: object) { try { await api(path, { method: 'POST', body: JSON.stringify(body || {}) }); await load(); if (selected) await open(selected.id); } catch (e) { setError((e as Error).message); } }
+  async function open(id: number) {
+    try { setSelected(await api<CardDetails>(`/research-cards/${id}/`)); }
+    catch (reason) { setError((reason as Error).message); }
+  }
+  async function action(path: string, body?: object) { await api(path, { method: 'POST', body: JSON.stringify(body || {}) }); await load(appliedFilters, page, view === 'registry'); if (selected) setSelected(await api<CardDetails>(`/research-cards/${selected.id}/`)); setMaterialRevision(revision => revision + 1); }
+  async function refreshSelected() { if (!selected) return; setSelected(await api<CardDetails>(`/research-cards/${selected.id}/`)); setMaterialRevision(revision => revision + 1); }
+  function closeSelected() { setSelected(null); }
   function toggleCardSelection(id: number, checked: boolean) {
     if (checked && !selectedCardIDs.has(id) && selectedCardIDs.size >= 50) {
       setError('Для приложения А можно выбрать не более 50 карточек');
@@ -151,16 +207,17 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
     } catch (e) { setError((e as Error).message); }
     finally { setAiBusy(false); }
   }
-  function openReferences() { const params = new URLSearchParams(window.location.search); params.set('view', 'references'); if (!params.has('table')) params.set('table', 'fish_species'); window.history.pushState(null, '', `${window.location.pathname}?${params}${window.location.hash}`); setReferenceTable(params.get('table') || 'fish_species'); setReferencesView(true); }
-  function closeReferences() { const params = new URLSearchParams(window.location.search); params.delete('view'); params.delete('table'); window.history.pushState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`); setReferencesView(false); }
+  function openView(nextView: 'references' | 'materials') { const params = new URLSearchParams(window.location.search); params.set('view', nextView); if (nextView === 'references' && !params.has('table')) params.set('table', 'fish_species'); if (nextView === 'materials') params.delete('table'); window.history.pushState(null, '', `${window.location.pathname}?${params}${window.location.hash}`); if (nextView === 'references') setReferenceTable(params.get('table') || 'fish_species'); setView(nextView); }
+  function closeView() { const params = new URLSearchParams(window.location.search); params.delete('view'); params.delete('table'); window.history.pushState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`); setView('registry'); }
   async function logout() { await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' }); onLogout(); }
   if (showPassword) return <PasswordChange onCancel={() => setShowPassword(false)} onDone={onLogout} onChangePassword={async (currentPassword, newPassword) => { await api('/auth/password', { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) }); }} />;
-  if (referencesView) return <div className="app"><header className="topbar"><div><img src="/favicon.svg" width="36" height="36" alt="" style={{ verticalAlign: "middle", marginRight: 8 }} /><strong>ВНИРО</strong><span>Карточки НИР</span></div><div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={() => setShowPassword(true)}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div></header><main className="content"><ReferenceAdmin api={api} tableKey={referenceTable} onTableChange={key => { setReferenceTable(key); const params = new URLSearchParams(window.location.search); params.set('view', 'references'); params.set('table', key); window.history.pushState(null, '', `${window.location.pathname}?${params}${window.location.hash}`); }} onClose={closeReferences} onChanged={() => { void api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setRegistryNotice(`Не удалось обновить справочники реестра: ${e.message}`)); }} canManage={user.role === 'admin'} /></main></div>;
+  if (view === 'references') return <div className="app"><header className="topbar"><div><img src="/favicon.svg" width="36" height="36" alt="" style={{ verticalAlign: "middle", marginRight: 8 }} /><strong>ВНИРО</strong><span>Карточки НИР</span></div><div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={event => { passwordTrigger.current = event.currentTarget; setShowPassword(true); }}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div></header><main className="content"><ReferenceAdmin api={api} tableKey={referenceTable} onTableChange={key => { setReferenceTable(key); const params = new URLSearchParams(window.location.search); params.set('view', 'references'); params.set('table', key); window.history.pushState(null, '', `${window.location.pathname}?${params}${window.location.hash}`); }} onClose={closeView} onChanged={() => { void api<Dictionaries>('/dictionaries').then(value => setDict({ ...emptyDict, ...value })).catch(e => setRegistryNotice(`Не удалось обновить справочники реестра: ${e.message}`)); }} canManage={user.role === 'admin'} /></main></div>;
+  if (view === 'materials') return <div className="app"><header className="topbar"><div><img src="/favicon.svg" width="36" height="36" alt="" style={{ verticalAlign: "middle", marginRight: 8 }} /><strong>ВНИРО</strong><span>Карточки НИР</span></div><div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={event => { passwordTrigger.current = event.currentTarget; setShowPassword(true); }}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div></header><main className="content"><MaterialsSearch key={user.id} api={api} onOpenCard={open} onClose={closeView} revision={materialRevision} /></main>{selected && <CardDialog card={selected} user={user} onClose={closeSelected} onAction={action} onRefresh={refreshSelected} dict={dict} />}</div>;
   return (
     <div className="app">
       <header className="topbar">
         <div><img src="/favicon.svg" width="36" height="36" alt="" style={{ verticalAlign: "middle", marginRight: 8 }} /><strong>ВНИРО</strong><span>Карточки НИР</span></div>
-        <div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={() => setShowPassword(true)}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div>
+        <div className="user">{user.full_name}<span className="role">{user.role}</span><button className="link" onClick={event => { passwordTrigger.current = event.currentTarget; setShowPassword(true); }}>Сменить пароль</button><button className="link" onClick={logout}>Выйти</button></div>
       </header>
       <main className="content">
         <section className="toolbar">
@@ -168,14 +225,14 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
           <div className="actions">
             {(user.role === 'admin' || user.role === 'lab_manager') && <>{user.role === 'admin' && <button className="secondary" onClick={() => setShowAudit(true)}>Журнал действий</button>}<button className="secondary" onClick={() => setShowTemplates(true)}>Шаблоны</button></>}
             {user.role === 'admin' && <button className="secondary" onClick={() => setShowBackups(true)}>Резервные копии</button>}
-            <button className="secondary" onClick={openReferences}>Справочники</button>
+            <><button className="secondary" onClick={() => openView('references')}>Справочники</button><button className="secondary" onClick={() => openView('materials')}>Поиск по материалам</button></>
             {user.role === 'admin' && <button className="secondary" onClick={() => setShowUsers(true)}>Пользователи</button>}
             <button className="secondary" onClick={() => { setImportResult(null); setRegistryNotice(''); setShowImport(true); }}>Импорт DOCX</button>
             <button className="primary-action" onClick={() => setShowCreate(true)}>Новая карточка</button>
           </div>
         </section>
         {importResult && <ImportOutcome result={importResult} />}
-        {error && <p className="error banner" role="alert">{error}</p>}
+        {error && <ErrorNotice message={error} className="banner" />}
         <section className="panel">
           <div className="search">
             <input placeholder="Номер, название, место, вид, заключение или примечание пробы" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && !loadingCards && applyFilters()} />
@@ -226,7 +283,10 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
       {showCreate && <CreateForm dict={dict} onClose={() => setShowCreate(false)} onCreated={async id => { setShowCreate(false); await load(); await open(id); }} />}
       {showImport && <ImportDialog isAdmin={user.role === adminRole} onClose={() => setShowImport(false)} onDone={async result => { setShowImport(false); setImportResult(result); setError(''); if ((result.created || 0) > 0) { await load(); try { const updated = await api<Dictionaries>('/dictionaries'); setDict({ ...emptyDict, ...updated }); setRegistryNotice(''); } catch (e) { setRegistryNotice(`Импорт записан, но справочники реестра не обновлены: ${(e as Error).message}`); } } }} />}
       {showTemplates && <TemplatesDialog user={user} onClose={() => setShowTemplates(false)} />}
-      {selected && <CardDialog card={selected} user={user} onClose={() => setSelected(null)} onAction={action} onRefresh={() => open(selected.id)} dict={dict} />}
+      {showAudit && <AuditDialog onClose={() => setShowAudit(false)} />}
+      {showUsers && <UsersDialog currentUserID={user.id} onClose={() => setShowUsers(false)} />}
+      {showBackups && <BackupsDialog onClose={() => setShowBackups(false)} />}
+      {selected && <CardDialog card={selected} user={user} onClose={closeSelected} onAction={action} onRefresh={refreshSelected} dict={dict} />}
     </div>
   );
 }
@@ -365,7 +425,7 @@ function ImportDialog({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose:
     completedWrite.current = false;
   }
 
-  return <div className="overlay"><form className="panel dialog import-dialog" onSubmit={event => { event.preventDefault(); void runImport('validate_only'); }}>
+  return <div className="overlay" role="dialog" aria-modal="true" aria-label="Диалог приложения"><form className="panel dialog import-dialog" onSubmit={event => { event.preventDefault(); void runImport('validate_only'); }}>
     <div className="dialog-head"><h2>Импорт DOCX</h2><button type="button" className="link" disabled={busy} onClick={onClose}>Закрыть</button></div>
     <label>Файлы DOCX<input type="file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={event => { setFiles(event.target.files); setPreview(null); setConfirmWrite(false); completedWrite.current = false; }} /></label>
     <p className="muted">Сначала проверьте распознанные карточки. Ошибка одного файла не отменяет остальные.</p>
@@ -373,7 +433,7 @@ function ImportDialog({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose:
       <p className="muted">Если подпись в DOCX отличается, укажите её текст до двоеточия. Пустые поля используют стандартное распознавание.</p>
       <div className="import-mapping-grid">{importMappingFields.map(field => <label key={field.key}>{field.label}<input value={mapping[field.key]} disabled={busy} placeholder="Например: Тип исследования" onChange={event => updateMapping(field.key, event.target.value)} /></label>)}</div>
     </details>
-    {error && <p className="error banner" role="alert">{error}</p>}
+    {error && <ErrorNotice message={error} className="banner" />}
     <button type="submit" disabled={busy}>{busy ? 'Проверка…' : 'Проверить и показать предпросмотр'}</button>
     {preview && <ImportPreview report={preview} />}
     {preview && isAdmin && <div className="import-write">
@@ -399,21 +459,228 @@ function CreateForm({ dict, onClose, onCreated }: { dict: Dictionaries; onClose:
       onCreated(card.id);
     } catch (e) { setError((e as Error).message); requestAnimationFrame(() => titleRef.current?.focus()); }
   }
-  return <div className="overlay"><form className="panel dialog" onSubmit={submit} aria-labelledby="create-card-heading"><div className="dialog-head"><h2 id="create-card-heading">Новая карточка</h2><button type="button" className="link" onClick={onClose}>Закрыть</button></div>{error && <p className="error" role="alert" tabIndex={-1}>{error}</p>}<label>Название<input ref={titleRef} required value={form.title} onChange={e => set('title', e.target.value)} /></label><div className="form-grid"><label>Тип<select value={form.research_type_id} onChange={e => set('research_type_id', Number(e.target.value))}>{dict.research_types.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><><label>Водоём<select value={form.water_body_id} onChange={e => set('water_body_id', Number(e.target.value))}>{dict.water_bodies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Орудие лова<select value={form.fishing_gear_id} onChange={e => set('fishing_gear_id', Number(e.target.value))}><option value={0}>Не указано</option>{dict.fishing_gears.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></></div><label>Период промысла<input value={form.catch_period_text} onChange={e => set('catch_period_text', e.target.value)} /></label><div className="form-grid"><label>Начало отбора<input type="date" value={form.catch_date_start} onChange={e => set('catch_date_start', e.target.value)} /></label><label>Окончание отбора<input type="date" value={form.catch_date_end} onChange={e => set('catch_date_end', e.target.value)} /></label><label>Начало анализа<input type="date" value={form.analysis_date_start} onChange={e => set('analysis_date_start', e.target.value)} /></label><label>Окончание анализа<input type="date" value={form.analysis_date_end} onChange={e => set('analysis_date_end', e.target.value)} /></label></div><label>Заключение<textarea value={form.conclusion} onChange={e => set('conclusion', e.target.value)} /></label><button type="submit">Сохранить черновик</button></form></div>;
+  return <div className="overlay" role="dialog" aria-modal="true" aria-label="Диалог приложения"><form className="panel dialog" onSubmit={submit} aria-labelledby="create-card-heading"><div className="dialog-head"><h2 id="create-card-heading">Новая карточка</h2><button type="button" className="link" onClick={onClose}>Закрыть</button></div>{error && <p className="error" role="alert" tabIndex={-1}>{error}</p>}<label>Название<input data-dialog-initial-focus ref={titleRef} required value={form.title} onChange={e => set('title', e.target.value)} /></label><div className="form-grid"><label>Тип<select value={form.research_type_id} onChange={e => set('research_type_id', Number(e.target.value))}>{dict.research_types.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><><label>Водоём<select value={form.water_body_id} onChange={e => set('water_body_id', Number(e.target.value))}>{dict.water_bodies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Орудие лова<select value={form.fishing_gear_id} onChange={e => set('fishing_gear_id', Number(e.target.value))}><option value={0}>Не указано</option>{dict.fishing_gears.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></></div><label>Период промысла<input value={form.catch_period_text} onChange={e => set('catch_period_text', e.target.value)} /></label><div className="form-grid"><label>Начало отбора<input type="date" value={form.catch_date_start} onChange={e => set('catch_date_start', e.target.value)} /></label><label>Окончание отбора<input type="date" value={form.catch_date_end} onChange={e => set('catch_date_end', e.target.value)} /></label><label>Начало анализа<input type="date" value={form.analysis_date_start} onChange={e => set('analysis_date_start', e.target.value)} /></label><label>Окончание анализа<input type="date" value={form.analysis_date_end} onChange={e => set('analysis_date_end', e.target.value)} /></label></div><label>Заключение<textarea value={form.conclusion} onChange={e => set('conclusion', e.target.value)} /></label><button type="submit">Сохранить черновик</button></form></div>;
 }
 
 function CardDialog({ card, user, onClose, onAction, onRefresh, dict }: { card: CardDetails; user: User; onClose: () => void; onAction: (path: string, body?: object) => Promise<void>; onRefresh: () => Promise<void>; dict: Dictionaries }) {
-  const [comment, setComment] = useState(''); const [sample, setSample] = useState({ fish_species_id: dict.fish_species[0]?.id || 0, examined_count: 0, fish_age: '', sample_weight_or_size: '', note: '' }); const [measurement, setMeasurement] = useState({ indicator_id: dict.indicators[0]?.id || 0, value_qualifier: 'exact', numeric_value: '', text_value: '', boolean_value: '', uncertainty_value: '', raw_display_value: '' }); const [finding, setFinding] = useState({ parasite_id: dict.parasites[0]?.id || 0, localization_id: dict.organ_localizations[0]?.id || 0, infected_count: '', extensity_percent: '', intensity_mean: '' }); const [error, setErrorState] = useState(''); const [draft, setDraft] = useState(''); const [busy, setBusy] = useState(false); const [templateType, setTemplateType] = useState('protocol');
-  function setError(message: string) { setErrorState(message); if (message) requestAnimationFrame(() => { const errors = document.querySelectorAll<HTMLElement>('.overlay .error'); errors.item(errors.length - 1)?.scrollIntoView({ block: 'center' }); }); }
+  const [comment, setComment] = useState('');
+  const [measurement, setMeasurement] = useState({ indicator_id: dict.indicators[0]?.id || 0, value_qualifier: 'exact', numeric_value: '', text_value: '', boolean_value: '', uncertainty_value: '', raw_display_value: '' });
+  const [error, setErrorState] = useState('');
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [templateType, setTemplateType] = useState('protocol');
+  function setError(message: string) { setErrorState(message); }
+  async function runAction(path: string, body?: object) {
+    setBusy(true);
+    setError('');
+    try { await onAction(path, body); }
+    catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
   const editable = card.status === 'draft' && (user.role === 'researcher' || user.role === 'admin');
   const selectedIndicator = dict.indicators.find(option => option.id === measurement.indicator_id);
-  async function saveSample(event: FormEvent) { event.preventDefault(); try { await api(`/research-cards/${card.id}/samples`, { method: 'POST', body: JSON.stringify({ ...sample, examined_count: Number(sample.examined_count), fish_species_id: Number(sample.fish_species_id) }) }); setSample({ ...sample, examined_count: 0, fish_age: '', sample_weight_or_size: '', note: '' }); await onRefresh(); } catch (e) { setError((e as Error).message); } }
-  async function saveMeasurement(event: FormEvent, sampleID: number) { event.preventDefault(); const numericValue = measurement.numeric_value === '' ? null : Number(measurement.numeric_value); const textValue = measurement.text_value === '' ? null : measurement.text_value; const booleanValue = measurement.boolean_value === '' ? null : measurement.boolean_value === 'true'; const uncertaintyValue = measurement.uncertainty_value === '' ? null : Number(measurement.uncertainty_value); try { await api(`/research-cards/${card.id}/samples/${sampleID}/measurements`, { method: 'POST', body: JSON.stringify({ indicator_id: Number(measurement.indicator_id), value_qualifier: measurement.value_qualifier, numeric_value: selectedIndicator?.value_kind === 'numeric' ? numericValue : null, text_value: selectedIndicator?.value_kind === 'text' ? textValue : null, boolean_value: selectedIndicator?.value_kind === 'boolean' ? booleanValue : null, uncertainty_value: uncertaintyValue, raw_display_value: measurement.raw_display_value === '' ? null : measurement.raw_display_value }) }); setMeasurement(previous => ({ ...previous, numeric_value: '', text_value: '', boolean_value: '', uncertainty_value: '', raw_display_value: '' })); await onRefresh(); } catch (e) { setError((e as Error).message); } }
-  async function saveFinding(event: FormEvent, sampleID: number) { event.preventDefault(); try { await api(`/research-cards/${card.id}/samples/${sampleID}/parasitology`, { method: 'POST', body: JSON.stringify({ ...finding, parasite_id: Number(finding.parasite_id), localization_id: Number(finding.localization_id), infected_count: finding.infected_count === '' ? null : Number(finding.infected_count), extensity_percent: finding.extensity_percent === '' ? null : Number(finding.extensity_percent), intensity_mean: finding.intensity_mean === '' ? null : Number(finding.intensity_mean) }) }); await onRefresh(); } catch (e) { setError((e as Error).message); } }
+  async function saveMeasurement(event: FormEvent, sampleID: number) {
+    event.preventDefault();
+    const numericValue = measurement.numeric_value.trim() === '' ? null : Number(measurement.numeric_value);
+    const textValue = measurement.text_value === '' ? null : measurement.text_value;
+    const booleanValue = measurement.boolean_value === '' ? null : measurement.boolean_value === 'true';
+    const uncertaintyValue = measurement.uncertainty_value.trim() === '' ? null : Number(measurement.uncertainty_value);
+    const rawDisplayValue = measurement.raw_display_value.trim() === '' ? null : measurement.raw_display_value;
+    const typedValue = selectedIndicator?.value_kind === 'numeric' ? numericValue
+      : selectedIndicator?.value_kind === 'text' ? textValue
+        : selectedIndicator?.value_kind === 'boolean' ? booleanValue : null;
+    setError('');
+    if ((numericValue != null && !Number.isFinite(numericValue)) || (uncertaintyValue != null && (!Number.isFinite(uncertaintyValue) || uncertaintyValue < 0))) {
+      setError('Проверьте числовое значение и погрешность.');
+      return;
+    }
+    if (typedValue == null && rawDisplayValue == null) {
+      setError('Укажите результат измерения или исходную запись.');
+      return;
+    }
+    try {
+      await api(`/research-cards/${card.id}/samples/${sampleID}/measurements`, { method: 'POST', body: JSON.stringify({
+        indicator_id: Number(measurement.indicator_id),
+        value_qualifier: measurement.value_qualifier,
+        numeric_value: selectedIndicator?.value_kind === 'numeric' ? numericValue : null,
+        text_value: selectedIndicator?.value_kind === 'text' ? textValue : null,
+        boolean_value: selectedIndicator?.value_kind === 'boolean' ? booleanValue : null,
+        uncertainty_value: uncertaintyValue,
+        raw_display_value: rawDisplayValue,
+      }) });
+      await onRefresh();
+      setMeasurement(previous => ({ ...previous, numeric_value: '', text_value: '', boolean_value: '', uncertainty_value: '', raw_display_value: '' }));
+    } catch (reason) { setError((reason as Error).message); }
+  }
   async function generate() { setBusy(true); try { const result = await api<{ download_url: string }>(`/research-cards/${card.id}/documents?template_type=${templateType}`, { method: 'POST', body: JSON.stringify({}) }); window.open(result.download_url, '_blank'); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
   async function aiDraft() { setBusy(true); try { const result = await api<{ draft?: string; status?: string }>(`/ai/conclusion-draft`, { method: 'POST', body: JSON.stringify({ research_card_id: card.id }) }); setDraft(result.draft || `Статус AI: ${result.status || 'получен'}`); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
-  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><div><p className="eyebrow">{card.card_number}</p><h2>{card.title}</h2></div><button className="link" onClick={onClose}>Закрыть</button></div><dl className="facts"><dt>Статус</dt><dd><span className={`badge ${card.status}`}>{card.status_name}</span></dd><dt>Тип</dt><dd>{card.research_type}</dd><dt>Водоём</dt><dd>{card.water_body}</dd><dt>Период</dt><dd>{card.catch_date_start || '—'} — {card.catch_date_end || '—'}</dd></dl><><CardEditForm card={card} editable={editable} onRefresh={onRefresh} /><MethodsForm card={card} user={user} dict={dict} onRefresh={onRefresh} /></><div className="dialog-actions"><><label>Тип документа<select aria-label="Тип документа" value={templateType} onChange={event => setTemplateType(event.target.value)}><option value="protocol">Протокол</option><option value="appendix_a">Приложение А</option></select></label><button className="secondary" onClick={generate} disabled={busy}>Сформировать DOCX</button></><button className="secondary" onClick={aiDraft} disabled={busy}>AI-черновик</button></div>{draft && <section className="result"><h3>Черновик заключения</h3><p>{draft}</p></section>}<h3>Пробы</h3>{card.samples.length ? card.samples.map(item => <section className="subpanel" key={item.id}><strong>{item.fish_species}</strong><><span className="muted"> обследовано: {item.examined_count ?? '—'}; возраст: {item.fish_age || '—'}</span><SampleEditForm cardID={card.id} item={item} editable={editable} dict={dict} onRefresh={onRefresh} /></>{item.measurements?.length ? <ul>{item.measurements.map(value => <li key={value.id}>{value.indicator}: {value.value_qualifier === "less_than" ? "< " : value.value_qualifier === "greater_than" ? "> " : ""}{measurementValue(value)}{value.uncertainty_value == null ? "" : ` ± ${value.uncertainty_value}`}{value.value_qualifier === "not_detected" ? " (не обнаружено)" : ""}</li>)}</ul> : <p className="muted">Измерений нет.</p>}{editable && <><form className="inline-form" onSubmit={event => saveMeasurement(event, item.id)}><select aria-label="Показатель" value={measurement.indicator_id} onChange={event => setMeasurement({ ...measurement, indicator_id: Number(event.target.value) })}>{dict.indicators.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select><select aria-label="Квалификатор значения" value={measurement.value_qualifier} onChange={event => setMeasurement({ ...measurement, value_qualifier: event.target.value })}><option value="exact">Точное</option><option value="less_than">Меньше предела</option><option value="greater_than">Больше предела</option><option value="not_detected">Не обнаружено</option></select>{selectedIndicator?.value_kind === "text" ? <input placeholder="Текстовое значение" value={measurement.text_value} onChange={event => setMeasurement({ ...measurement, text_value: event.target.value })} /> : selectedIndicator?.value_kind === "boolean" ? <select aria-label="Булево значение" value={measurement.boolean_value} onChange={event => setMeasurement({ ...measurement, boolean_value: event.target.value })}><option value="">Выберите значение</option><option value="true">Да</option><option value="false">Нет</option></select> : <input type="number" step="any" placeholder="Числовое значение" value={measurement.numeric_value} onChange={event => setMeasurement({ ...measurement, numeric_value: event.target.value })} />}<input type="number" min="0" step="any" placeholder="Погрешность" value={measurement.uncertainty_value} onChange={event => setMeasurement({ ...measurement, uncertainty_value: event.target.value })} /><input placeholder="Исходная запись" value={measurement.raw_display_value} onChange={event => setMeasurement({ ...measurement, raw_display_value: event.target.value })} /><button className="secondary">Добавить показатель</button></form><form className="inline-form" onSubmit={event => saveFinding(event, item.id)}><select value={finding.parasite_id} onChange={e => setFinding({ ...finding, parasite_id: Number(e.target.value) })}>{dict.parasites.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select><input placeholder="Заражено" value={finding.infected_count} onChange={e => setFinding({ ...finding, infected_count: e.target.value })} /><input placeholder="Экстенсивность %" value={finding.extensity_percent} onChange={e => setFinding({ ...finding, extensity_percent: e.target.value })} /><button className="secondary">Добавить паразитологию</button></form></>}</section>) : <p className="muted">Проб пока нет.</p>}{editable && <form className="sample-form" onSubmit={saveSample}><select value={sample.fish_species_id} onChange={e => setSample({ ...sample, fish_species_id: Number(e.target.value) })}>{dict.fish_species.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><input type="number" min="0" placeholder="Обследовано" required value={sample.examined_count} onChange={e => setSample({ ...sample, examined_count: Number(e.target.value) })} /><input placeholder="Возраст" value={sample.fish_age} onChange={e => setSample({ ...sample, fish_age: e.target.value })} /><input placeholder="Вес/размер" value={sample.sample_weight_or_size} onChange={e => setSample({ ...sample, sample_weight_or_size: e.target.value })} /><button className="secondary">Добавить пробу</button></form>}{card.status === 'in_review' && (user.role === 'lab_manager' || user.role === 'admin') && <label>Комментарий возврата<textarea value={comment} onChange={e => setComment(e.target.value)} /></label>}<div className="dialog-actions">{card.status === 'draft' && <button onClick={() => onAction(`/research-cards/${card.id}/submit`)}>Отправить на проверку</button>}{card.status === 'in_review' && (user.role === 'lab_manager' || user.role === 'admin') && <><button onClick={() => onAction(`/research-cards/${card.id}/approve`)}>Утвердить</button><button className="secondary" onClick={() => onAction(`/research-cards/${card.id}/return`, { comment })}>Вернуть</button></>}{card.status === 'approved' && (user.role === 'lab_manager' || user.role === 'admin') && <button onClick={() => onAction(`/research-cards/${card.id}/archive`)}>Архивировать</button>}</div>{error && <p className="error" role="alert">{error}</p>}</section></div>;
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-label="Диалог приложения">
+      <section className="panel dialog">
+        <div className="dialog-head"><div><p className="eyebrow">{card.card_number}</p><h2>{card.title}</h2></div><button className="link" onClick={onClose}>Закрыть</button></div>
+        <dl className="facts">
+          <dt>Статус</dt><dd><span className={`badge ${card.status}`}>{card.status_name}</span></dd>
+          <dt>Тип</dt><dd>{card.research_type}</dd>
+          <dt>Водоём</dt><dd>{card.water_body}</dd>
+          <dt>Период</dt><dd>{card.catch_date_start || '—'} — {card.catch_date_end || '—'}</dd>
+        </dl>
+        <CardEditForm card={card} editable={editable} onRefresh={onRefresh} />
+        <MethodsForm card={card} user={user} dict={dict} onRefresh={onRefresh} />
+        <div className="dialog-actions">
+          <label>Тип документа<select aria-label="Тип документа" value={templateType} onChange={event => setTemplateType(event.target.value)}><option value="protocol">Протокол</option><option value="appendix_a">Приложение А</option></select></label>
+          <button className="secondary" onClick={generate} disabled={busy}>Сформировать DOCX</button>
+          <button className="secondary" onClick={aiDraft} disabled={busy}>AI-черновик</button>
+          <CardIndexButton cardID={card.id} onIndexed={onRefresh} />
+        </div>
+        {draft && <section className="result"><h3>Черновик заключения</h3><p>{draft}</p></section>}
+        <h3>Пробы</h3>
+        {card.samples.length ? card.samples.map(item => (
+          <section className="subpanel" key={item.id}>
+            <strong>{item.fish_species}</strong>
+            <p className="muted">
+              Обследовано: {item.examined_count ?? '—'}; возраст: {item.fish_age || '—'}; вес/размер: {item.sample_weight_or_size || '—'}; санитарный статус: {dict.sanitary_statuses.find(option => option.id === item.sanitary_status_id)?.name || '—'}; паразиты в мышцах: {item.parasites_in_muscles_absent == null ? '—' : item.parasites_in_muscles_absent ? 'отсутствуют' : 'обнаружены'}
+            </p>
+            {item.note && <p>{item.note}</p>}
+            <SampleEditForm cardID={card.id} item={item} editable={editable} dict={dict} onRefresh={onRefresh} />
+            {item.measurements?.length ? <ul>{item.measurements.map(value => (
+              <li key={value.id}>{value.indicator}: {value.value_qualifier === 'less_than' ? '< ' : value.value_qualifier === 'greater_than' ? '> ' : ''}{measurementValue(value)}{value.uncertainty_value == null ? '' : ` ± ${value.uncertainty_value}`}{value.value_qualifier === 'not_detected' ? ' (не обнаружено)' : ''}</li>
+            ))}</ul> : <p className="muted">Измерений нет.</p>}
+            <FindingsList sample={item} dict={dict} />
+            {editable && <>
+              <form className="inline-form" onSubmit={event => saveMeasurement(event, item.id)}>
+                <select aria-label="Показатель" value={measurement.indicator_id} onChange={event => setMeasurement({ ...measurement, indicator_id: Number(event.target.value) })}>{dict.indicators.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select>
+                <select aria-label="Квалификатор значения" value={measurement.value_qualifier} onChange={event => setMeasurement({ ...measurement, value_qualifier: event.target.value })}><option value="exact">Точное</option><option value="less_than">Меньше предела</option><option value="greater_than">Больше предела</option><option value="not_detected">Не обнаружено</option></select>
+                {selectedIndicator?.value_kind === 'text' ? <input placeholder="Текстовое значение" value={measurement.text_value} onChange={event => setMeasurement({ ...measurement, text_value: event.target.value })} /> : selectedIndicator?.value_kind === 'boolean' ? <select aria-label="Булево значение" value={measurement.boolean_value} onChange={event => setMeasurement({ ...measurement, boolean_value: event.target.value })}><option value="">Выберите значение</option><option value="true">Да</option><option value="false">Нет</option></select> : <input type="number" step="any" placeholder="Числовое значение" value={measurement.numeric_value} onChange={event => setMeasurement({ ...measurement, numeric_value: event.target.value })} />}
+                <input type="number" min="0" step="any" placeholder="Погрешность" value={measurement.uncertainty_value} onChange={event => setMeasurement({ ...measurement, uncertainty_value: event.target.value })} />
+                <input placeholder="Исходная запись" value={measurement.raw_display_value} onChange={event => setMeasurement({ ...measurement, raw_display_value: event.target.value })} />
+                <button className="secondary">Добавить показатель</button>
+              </form>
+              <FindingForm cardID={card.id} sampleID={item.id} dict={dict} onRefresh={onRefresh} />
+            </>}
+          </section>
+        )) : <p className="muted">Проб пока нет.</p>}
+        {editable && <SampleCreateForm cardID={card.id} dict={dict} onRefresh={onRefresh} />}
+        {card.status === 'in_review' && (user.role === 'lab_manager' || user.role === 'admin') && <label>Комментарий возврата<textarea value={comment} onChange={event => setComment(event.target.value)} /></label>}
+        <div className="dialog-actions">
+          {card.status === 'draft' && <button disabled={busy} onClick={() => void runAction(`/research-cards/${card.id}/submit`)}>Отправить на проверку</button>}
+          {card.status === 'in_review' && (user.role === 'lab_manager' || user.role === 'admin') && <><button disabled={busy} onClick={() => void runAction(`/research-cards/${card.id}/approve`)}>Утвердить</button><button className="secondary" disabled={busy} onClick={() => void runAction(`/research-cards/${card.id}/return`, { comment })}>Вернуть</button></>}
+          {card.status === 'approved' && (user.role === 'lab_manager' || user.role === 'admin') && <button disabled={busy} onClick={() => void runAction(`/research-cards/${card.id}/archive`)}>Архивировать</button>}
+        </div>
+        {error && <ErrorNotice message={error} />}
+      </section>
+    </div>
+  );
 }
+function CardIndexButton({ cardID, onIndexed }: { cardID: number; onIndexed: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  async function indexCard() {
+    setBusy(true); setMessage(''); setError('');
+    try {
+      const result = await api<{ indexed_chunks: number }>(`/research-cards/${cardID}/index`, { method: 'POST' });
+      setMessage(`Индекс обновлён: ${result.indexed_chunks} фрагментов. Индексируются сохранённые данные карточки.`);
+      try { await onIndexed(); }
+      catch { setError('Индекс обновлён, но карточку не удалось обновить. Повторно откройте её.'); }
+    } catch (reason) {
+      const failure = reason as ApiResponseError;
+      setError(failure.code === 'card_changed'
+        ? 'Карточка изменилась. Обновите её и повторите индексацию; несохранённый ввод сохранён.'
+        : failure.message || 'Не удалось обновить индекс. Проверьте доступность AI и повторите попытку.');
+    } finally { setBusy(false); }
+  }
+  return <div className="index-card-action" aria-busy={busy}>
+    <button type="button" className="secondary" onClick={indexCard} disabled={busy}>{busy ? 'Обновляю индекс…' : 'Обновить индекс'}</button>
+    {message && <p role="status">{message}</p>}
+    {error && <ErrorNotice message={error} />}
+  </div>;
+}
+
+function SampleCreateForm({ cardID, dict, onRefresh }: { cardID: number; dict: Dictionaries; onRefresh: () => Promise<void> }) {
+  const [values, setValues] = useState({ fish_species_id: dict.fish_species[0]?.id || 0, sanitary_status_id: '', examined_count: '0', fish_age: '', sample_weight_or_size: '', parasites_in_muscles_absent: '', note: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/research-cards/${cardID}/samples`, { method: 'POST', body: JSON.stringify({
+        ...values,
+        fish_species_id: Number(values.fish_species_id),
+        sanitary_status_id: values.sanitary_status_id === '' ? null : Number(values.sanitary_status_id),
+        examined_count: values.examined_count === '' ? null : Number(values.examined_count),
+        parasites_in_muscles_absent: values.parasites_in_muscles_absent === 'true',
+      }) });
+      await onRefresh();
+      setValues(previous => ({ ...previous, sanitary_status_id: '', examined_count: '0', fish_age: '', sample_weight_or_size: '', parasites_in_muscles_absent: '', note: '' }));
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <form className="sample-form" onSubmit={submit} aria-busy={busy}>
+    <select aria-label="Вид рыбы" required value={values.fish_species_id} onChange={event => setValues(previous => ({ ...previous, fish_species_id: Number(event.target.value) }))}>{dict.fish_species.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+    <select aria-label="Санитарный статус" value={values.sanitary_status_id} onChange={event => setValues(previous => ({ ...previous, sanitary_status_id: event.target.value }))}><option value="">Статус не указан</option>{dict.sanitary_statuses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+    <input type="number" min="0" step="1" placeholder="Обследовано" aria-label="Обследовано" required value={values.examined_count} onChange={event => setValues(previous => ({ ...previous, examined_count: event.target.value }))} />
+    <input placeholder="Возраст" aria-label="Возраст" value={values.fish_age} onChange={event => setValues(previous => ({ ...previous, fish_age: event.target.value }))} />
+    <input placeholder="Вес/размер" aria-label="Вес или размер" value={values.sample_weight_or_size} onChange={event => setValues(previous => ({ ...previous, sample_weight_or_size: event.target.value }))} />
+    <select aria-label="Паразиты в мышцах отсутствуют" required value={values.parasites_in_muscles_absent} onChange={event => setValues(previous => ({ ...previous, parasites_in_muscles_absent: event.target.value }))}><option value="">Паразиты в мышцах?</option><option value="true">Отсутствуют</option><option value="false">Обнаружены</option></select>
+    <input placeholder="Примечание" aria-label="Примечание к пробе" value={values.note} onChange={event => setValues(previous => ({ ...previous, note: event.target.value }))} />
+    <button className="secondary" disabled={busy}>{busy ? 'Сохраняю…' : 'Добавить пробу'}</button>
+    {error && <ErrorNotice message={error} />}
+  </form>;
+}
+
+type FindingNumericField = 'infected_count' | 'extensity_percent' | 'intensity_mean' | 'amplitude_min' | 'amplitude_max' | 'abundance_index' | 'average_number';
+function FindingForm({ cardID, sampleID, dict, onRefresh }: { cardID: number; sampleID: number; dict: Dictionaries; onRefresh: () => Promise<void> }) {
+  const [values, setValues] = useState({ parasite_id: dict.parasites[0]?.id || 0, localization_id: '', infected_count: '', extensity_percent: '', intensity_mean: '', amplitude_min: '', amplitude_max: '', abundance_index: '', average_number: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    const optionalNumber = (value: string) => value === '' ? null : Number(value);
+    try {
+      await api(`/research-cards/${cardID}/samples/${sampleID}/parasitology`, { method: 'POST', body: JSON.stringify({
+        parasite_id: Number(values.parasite_id),
+        localization_id: optionalNumber(values.localization_id),
+        infected_count: optionalNumber(values.infected_count),
+        extensity_percent: optionalNumber(values.extensity_percent),
+        intensity_mean: optionalNumber(values.intensity_mean),
+        amplitude_min: optionalNumber(values.amplitude_min),
+        amplitude_max: optionalNumber(values.amplitude_max),
+        abundance_index: optionalNumber(values.abundance_index),
+        average_number: optionalNumber(values.average_number),
+      }) });
+      await onRefresh();
+      setValues(previous => ({ ...previous, infected_count: '', extensity_percent: '', intensity_mean: '', amplitude_min: '', amplitude_max: '', abundance_index: '', average_number: '' }));
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+  const numeric = (name: string, key: FindingNumericField, min = 0, max?: number, step = 'any') => <input type="number" min={min} max={max} step={step} placeholder={name} aria-label={name} value={values[key]} onChange={event => setValues(previous => ({ ...previous, [key]: event.target.value }))} />;
+  return <form className="inline-form" onSubmit={submit} aria-busy={busy}>
+    <select aria-label="Паразит" required value={values.parasite_id} onChange={event => setValues(previous => ({ ...previous, parasite_id: Number(event.target.value) }))}>{dict.parasites.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+    <select aria-label="Локализация" value={values.localization_id} onChange={event => setValues(previous => ({ ...previous, localization_id: event.target.value }))}><option value="">Локализация не указана</option>{dict.organ_localizations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+    {numeric('Заражено', 'infected_count', 0, undefined, '1')}
+    {numeric('Экстенсивность %', 'extensity_percent', 0, 100)}
+    {numeric('Средняя интенсивность', 'intensity_mean')}
+    {numeric('Амплитуда от', 'amplitude_min', 0, undefined, '1')}
+    {numeric('Амплитуда до', 'amplitude_max', 0, undefined, '1')}
+    {numeric('Индекс обилия', 'abundance_index')}
+    {numeric('Среднее число', 'average_number')}
+    <button className="secondary" disabled={busy}>{busy ? 'Сохраняю…' : 'Добавить паразитологию'}</button>
+    {error && <ErrorNotice message={error} />}
+  </form>;
+}
+
+function FindingsList({ sample, dict }: { sample: Sample; dict: Dictionaries }) {
+  const findings = sample.parasitology_findings || [];
+  if (!findings.length) return <p className="muted">Паразитологических находок нет.</p>;
+  const show = (value: number | null | undefined) => value == null ? '—' : String(value);
+  return <ul>{findings.map(item => <li key={item.id}>{item.parasite}; локализация: {dict.organ_localizations.find(option => option.id === item.localization_id)?.name || '—'}; заражено: {show(item.infected_count)}; экстенсивность: {show(item.extensity_percent)}%; средняя интенсивность: {show(item.intensity_mean)}; амплитуда: {show(item.amplitude_min)}–{show(item.amplitude_max)}; индекс обилия: {show(item.abundance_index)}; среднее число: {show(item.average_number)}</li>)}</ul>;
+}
+
+
 
 type DraftFields = {
   title: string;
@@ -437,11 +704,28 @@ function cardDraftFields(card: CardDetails): DraftFields {
   };
 }
 
+function preserveInputFields<T extends Record<string, string>>(current: T, baseline: T, incoming: T): T {
+  const merged = { ...incoming };
+  for (const key of Object.keys(incoming) as Array<keyof T>) {
+    if (current[key] !== baseline[key]) merged[key] = current[key];
+  }
+  return merged;
+}
+
 function CardEditForm({ card, editable, onRefresh }: { card: CardDetails; editable: boolean; onRefresh: () => Promise<void> }) {
   const [values, setValues] = useState<DraftFields>(() => cardDraftFields(card));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => setValues(cardDraftFields(card)), [card]);
+  const baseline = useRef(cardDraftFields(card));
+  const entityID = useRef(card.id);
+  useEffect(() => {
+    const incoming = cardDraftFields(card);
+    const previous = baseline.current;
+    const sameCard = entityID.current === card.id;
+    setValues(current => sameCard ? preserveInputFields(current, previous, incoming) : incoming);
+    baseline.current = incoming;
+    entityID.current = card.id;
+  }, [card]);
   function set(key: keyof DraftFields, value: string) { setValues(previous => ({ ...previous, [key]: value })); }
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -453,7 +737,7 @@ function CardEditForm({ card, editable, onRefresh }: { card: CardDetails; editab
     finally { setBusy(false); }
   }
   if (!editable) return null;
-  return <details className="card-edit" open><summary>Основные поля карточки</summary><form className="form-grid" onSubmit={submit}><label>Название<input required value={values.title} onChange={event => set('title', event.target.value)} /></label><label>Период промысла<input value={values.catch_period_text} onChange={event => set('catch_period_text', event.target.value)} /></label><label>Начало отбора<input type="date" value={values.catch_date_start} onChange={event => set('catch_date_start', event.target.value)} /></label><label>Окончание отбора<input type="date" value={values.catch_date_end} onChange={event => set('catch_date_end', event.target.value)} /></label><label>Начало анализа<input type="date" value={values.analysis_date_start} onChange={event => set('analysis_date_start', event.target.value)} /></label><label>Окончание анализа<input type="date" value={values.analysis_date_end} onChange={event => set('analysis_date_end', event.target.value)} /></label><label>Заключение<textarea value={values.conclusion} onChange={event => set('conclusion', event.target.value)} /></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить поля карточки'}</button></form></details>;
+  return <details className="card-edit" open><summary>Основные поля карточки</summary><form className="form-grid" onSubmit={submit}><label>Название<input required value={values.title} onChange={event => set('title', event.target.value)} /></label><label>Период промысла<input value={values.catch_period_text} onChange={event => set('catch_period_text', event.target.value)} /></label><label>Начало отбора<input type="date" value={values.catch_date_start} onChange={event => set('catch_date_start', event.target.value)} /></label><label>Окончание отбора<input type="date" value={values.catch_date_end} onChange={event => set('catch_date_end', event.target.value)} /></label><label>Начало анализа<input type="date" value={values.analysis_date_start} onChange={event => set('analysis_date_start', event.target.value)} /></label><label>Окончание анализа<input type="date" value={values.analysis_date_end} onChange={event => set('analysis_date_end', event.target.value)} /></label><label>Заключение<textarea value={values.conclusion} onChange={event => set('conclusion', event.target.value)} /></label>{error && <ErrorNotice message={error} />}<button disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить поля карточки'}</button></form></details>;
 }
 
 
@@ -468,12 +752,12 @@ type SampleEditFields = {
 
 function sampleEditFields(item: Sample): SampleEditFields {
   return {
-    fish_age: item.fish_age || '',
-    sanitary_status_id: item.sanitary_status_id ? String(item.sanitary_status_id) : '',
+    fish_age: item.fish_age ?? '',
+    sanitary_status_id: item.sanitary_status_id == null ? '' : String(item.sanitary_status_id),
     examined_count: item.examined_count == null ? '' : String(item.examined_count),
-    sample_weight_or_size: item.sample_weight_or_size || '',
+    sample_weight_or_size: item.sample_weight_or_size ?? '',
     parasites_in_muscles_absent: item.parasites_in_muscles_absent == null ? '' : String(item.parasites_in_muscles_absent),
-    note: item.note || '',
+    note: item.note ?? '',
   };
 }
 
@@ -481,7 +765,16 @@ function SampleEditForm({ cardID, item, editable, dict, onRefresh }: { cardID: n
   const [values, setValues] = useState<SampleEditFields>(() => sampleEditFields(item));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => setValues(sampleEditFields(item)), [item]);
+  const identity = useRef(`${cardID}:${item.id}`);
+  const baseline = useRef(sampleEditFields(item));
+  useEffect(() => {
+    const incoming = sampleEditFields(item);
+    const previous = baseline.current;
+    const sameSample = identity.current === `${cardID}:${item.id}`;
+    setValues(current => sameSample ? preserveInputFields(current, previous, incoming) : incoming);
+    identity.current = `${cardID}:${item.id}`;
+    baseline.current = incoming;
+  }, [cardID, item]);
   function set(key: keyof SampleEditFields, value: string) { setValues(previous => ({ ...previous, [key]: value })); }
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -501,13 +794,13 @@ function SampleEditForm({ cardID, item, editable, dict, onRefresh }: { cardID: n
     finally { setBusy(false); }
   }
   if (!editable) return null;
-  return <details className="card-edit"><summary>Изменить пробу</summary><form className="form-grid" onSubmit={submit}><p>Вид рыбы: {item.fish_species}</p><label>Возраст<input value={values.fish_age} onChange={event => set('fish_age', event.target.value)} /></label><label>Санитарный статус<select value={values.sanitary_status_id} onChange={event => set('sanitary_status_id', event.target.value)}><option value="">Не изменять</option>{dict.sanitary_statuses.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label><label>Обследовано<input type="number" min="0" required value={values.examined_count} onChange={event => set('examined_count', event.target.value)} /></label><label>Вес/размер<input value={values.sample_weight_or_size} onChange={event => set('sample_weight_or_size', event.target.value)} /></label><label>Паразиты в мышцах отсутствуют<select value={values.parasites_in_muscles_absent} onChange={event => set('parasites_in_muscles_absent', event.target.value)}><option value="">Не изменять</option><option value="true">Да</option><option value="false">Нет</option></select></label><label>Примечание<textarea value={values.note} onChange={event => set('note', event.target.value)} /></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить пробу'}</button></form></details>;
+  return <details className="card-edit"><summary>Изменить пробу</summary><form className="form-grid" onSubmit={submit}><p>Вид рыбы: {item.fish_species}</p><label>Возраст<input value={values.fish_age} onChange={event => set('fish_age', event.target.value)} /></label><label>Санитарный статус<select value={values.sanitary_status_id} onChange={event => set('sanitary_status_id', event.target.value)}><option value="">Не изменять</option>{dict.sanitary_statuses.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label><label>Обследовано<input type="number" min="0" required value={values.examined_count} onChange={event => set('examined_count', event.target.value)} /></label><label>Вес/размер<input value={values.sample_weight_or_size} onChange={event => set('sample_weight_or_size', event.target.value)} /></label><label>Паразиты в мышцах отсутствуют<select value={values.parasites_in_muscles_absent} onChange={event => set('parasites_in_muscles_absent', event.target.value)}><option value="">Не изменять</option><option value="true">Да</option><option value="false">Нет</option></select></label><label>Примечание<textarea value={values.note} onChange={event => set('note', event.target.value)} /></label>{error && <ErrorNotice message={error} />}<button disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить пробу'}</button></form></details>;
 }
 function MethodsForm({ card, user, dict, onRefresh }: { card: CardDetails; user: User; dict: Dictionaries; onRefresh: () => Promise<void> }) {
   const [methodID, setMethodID] = useState(dict.research_methods[0]?.id || 0); const [note, setNote] = useState(''); const [error, setError] = useState('');
   const editable = card.status === 'draft' && (user.role === 'researcher' || user.role === 'admin');
   async function submit(event: FormEvent) { event.preventDefault(); try { await api(`/research-cards/${card.id}/methods`, { method: 'POST', body: JSON.stringify({ method_id: Number(methodID), note }) }); setNote(''); await onRefresh(); } catch (e) { setError((e as Error).message); } }
-  return <section className="subpanel"><h3>Методы исследования</h3>{card.methods?.length ? <ul>{card.methods.map(item => <li key={item.id}>{item.method}{item.note ? ` — ${item.note}` : ''}</li>)}</ul> : <p className="muted">Методы не указаны.</p>}{editable && <form className="inline-form" onSubmit={submit}><select value={methodID} onChange={e => setMethodID(Number(e.target.value))}>{dict.research_methods.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><input placeholder="Примечание" value={note} onChange={e => setNote(e.target.value)} /><button className="secondary">Добавить метод</button></form>}{error && <p className="error" role="alert">{error}</p>}</section>;
+  return <section className="subpanel"><h3>Методы исследования</h3>{card.methods?.length ? <ul>{card.methods.map(item => <li key={item.id}>{item.method}{item.note ? ` — ${item.note}` : ''}</li>)}</ul> : <p className="muted">Методы не указаны.</p>}{editable && <form className="inline-form" onSubmit={submit}><select value={methodID} onChange={e => setMethodID(Number(e.target.value))}>{dict.research_methods.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><input placeholder="Примечание" value={note} onChange={e => setNote(e.target.value)} /><button className="secondary">Добавить метод</button></form>}{error && <ErrorNotice message={error} />}</section>;
 }
 
 function UsersDialog({ currentUserID, onClose }: { currentUserID: number; onClose: () => void }) {
@@ -535,7 +828,7 @@ function UsersDialog({ currentUserID, onClose }: { currentUserID: number; onClos
     try { await api(`/admin/users/${item.id}/deactivate`, { method: 'POST', body: JSON.stringify({}) }); await load(); }
     catch (e) { setError((e as Error).message); }
   }
-  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Пользователи</h2><button className="link" onClick={onClose}>Закрыть</button></div><form className="form-grid" onSubmit={create}><label>ФИО<input required value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} /></label><label>Логин<input required value={form.login} onChange={e => setForm({ ...form, login: e.target.value })} /></label><label>Должность<input value={form.position} onChange={e => setForm({ ...form, position: e.target.value })} /></label><label>Подразделение<select required value={form.department_id} onChange={e => setForm({ ...form, department_id: Number(e.target.value) })}><option value={0} disabled>Выберите подразделение</option>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label><label>Роль<select value={form.role_code} onChange={e => setForm({ ...form, role_code: e.target.value })}><option value="researcher">Исследователь</option><option value="lab_manager">Заведующий лабораторией</option><option value="admin">Администратор</option></select></label><label>Пароль<input type="password" required minLength={12} maxLength={72} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label><button disabled={busy || departments.length === 0}>{busy ? 'Создаю…' : 'Создать пользователя'}</button></form>{departments.length === 0 && <p className="muted">Сначала создайте пользователя с подразделением через bootstrap-команду.</p>}{error && <p className="error" role="alert">{error}</p>}<h3>Учётные записи</h3><ul>{users.map(item => <li key={item.id}>{item.full_name} · {item.role_name} · {item.department} · {item.is_active ? 'активен' : 'отключён'}{item.is_active && item.id !== currentUserID && <button className="link" onClick={() => deactivate(item)}>Отключить</button>}</li>)}</ul></section></div>;
+  return <div className="overlay" role="dialog" aria-modal="true" aria-label="Диалог приложения"><section className="panel dialog"><div className="dialog-head"><h2>Пользователи</h2><button className="link" onClick={onClose}>Закрыть</button></div><form className="form-grid" onSubmit={create}><label>ФИО<input required value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} /></label><label>Логин<input required value={form.login} onChange={e => setForm({ ...form, login: e.target.value })} /></label><label>Должность<input value={form.position} onChange={e => setForm({ ...form, position: e.target.value })} /></label><label>Подразделение<select required value={form.department_id} onChange={e => setForm({ ...form, department_id: Number(e.target.value) })}><option value={0} disabled>Выберите подразделение</option>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label><label>Роль<select value={form.role_code} onChange={e => setForm({ ...form, role_code: e.target.value })}><option value="researcher">Исследователь</option><option value="lab_manager">Заведующий лабораторией</option><option value="admin">Администратор</option></select></label><label>Пароль<input type="password" required minLength={12} maxLength={72} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></label><button disabled={busy || departments.length === 0}>{busy ? 'Создаю…' : 'Создать пользователя'}</button></form>{departments.length === 0 && <p className="muted">Сначала создайте пользователя с подразделением через bootstrap-команду.</p>}{error && <ErrorNotice message={error} />}<h3>Учётные записи</h3><ul>{users.map(item => <li key={item.id}>{item.full_name} · {item.role_name} · {item.department} · {item.is_active ? 'активен' : 'отключён'}{item.is_active && item.id !== currentUserID && <button className="link" onClick={() => deactivate(item)}>Отключить</button>}</li>)}</ul></section></div>;
 }
 
 function BackupsDialog({ onClose }: { onClose: () => void }) {
@@ -556,7 +849,7 @@ function BackupsDialog({ onClose }: { onClose: () => void }) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Резервные копии</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Последние семь копий на сервере. Восстановление выполняет администратор сервера.</p><button className="secondary" disabled={busy} onClick={create}>{busy ? 'Создаю…' : 'Создать копию сейчас'}</button>{notice && <p role="status">{notice}</p>}{error && <p className="error" role="alert">{error}</p>}<ul>{items.map(item => <li key={item.file}>{item.file} · {(item.size_bytes / 1048576).toFixed(1)} МиБ · {new Date(item.modified_at).toLocaleString('ru-RU')}</li>)}</ul>{!error && items.length === 0 && <p className="muted">Резервных копий пока нет.</p>}</section></div>;
+  return <div className="overlay" role="dialog" aria-modal="true" aria-label="Диалог приложения"><section className="panel dialog"><div className="dialog-head"><h2>Резервные копии</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Последние семь копий на сервере. Восстановление выполняет администратор сервера.</p><button className="secondary" disabled={busy} onClick={create}>{busy ? 'Создаю…' : 'Создать копию сейчас'}</button>{notice && <p role="status">{notice}</p>}{error && <ErrorNotice message={error} />}<ul>{items.map(item => <li key={item.file}>{item.file} · {(item.size_bytes / 1048576).toFixed(1)} МиБ · {new Date(item.modified_at).toLocaleString('ru-RU')}</li>)}</ul>{!error && items.length === 0 && <p className="muted">Резервных копий пока нет.</p>}</section></div>;
 }
 function AuditDialog({ onClose }: { onClose: () => void }) {
   type AuditItem = { id: number; actor_user_id: number | null; actor_name: string; action: string; entity_name: string; entity_id: string | null; occurred_at: string; correlation_id: string | null };
@@ -576,7 +869,7 @@ function AuditDialog({ onClose }: { onClose: () => void }) {
     finally { setBusy(false); }
   }
   useEffect(() => { void load(1); }, []);
-  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Журнал действий</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Всего записей: {total}</p><button className="secondary" disabled={busy} onClick={() => void load()}>{busy ? 'Обновляю…' : 'Обновить'}</button>{error && <p className="error" role="alert">{error}</p>}{busy ? <p className="muted">Загрузка журнала…</p> : items.length === 0 && !error ? <p className="muted">Записей пока нет.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Пользователь</th><th>Действие</th><th>Сущность</th><th>ID</th><th>Корреляция / изменения</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{new Date(item.occurred_at).toLocaleString('ru-RU')}</td><td>{item.actor_name || item.actor_user_id || '—'}</td><td>{item.action}</td><td>{item.entity_name}</td><td>{item.entity_id ?? '—'}</td><td>{item.correlation_id ?? '—'}<AuditEntryDetails itemID={item.id} /></td></tr>)}</tbody></table></div>}{maxPage > 1 && <div className="actions"><button className="secondary" disabled={busy || page <= 1} onClick={() => void load(page - 1)}>Предыдущая</button><span className="muted">Страница {page} из {maxPage}</span><button className="secondary" disabled={busy || page >= maxPage} onClick={() => void load(page + 1)}>Следующая</button></div>}</section></div>;
+  return <div className="overlay" role="dialog" aria-modal="true" aria-label="Диалог приложения"><section className="panel dialog"><div className="dialog-head"><h2>Журнал действий</h2><button className="link" onClick={onClose}>Закрыть</button></div><p className="muted">Всего записей: {total}</p><button className="secondary" disabled={busy} onClick={() => void load()}>{busy ? 'Обновляю…' : 'Обновить'}</button>{error && <ErrorNotice message={error} />}{busy ? <p className="muted">Загрузка журнала…</p> : items.length === 0 && !error ? <p className="muted">Записей пока нет.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Пользователь</th><th>Действие</th><th>Сущность</th><th>ID</th><th>Корреляция / изменения</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{new Date(item.occurred_at).toLocaleString('ru-RU')}</td><td>{item.actor_name || item.actor_user_id || '—'}</td><td>{item.action}</td><td>{item.entity_name}</td><td>{item.entity_id ?? '—'}</td><td>{item.correlation_id ?? '—'}<AuditEntryDetails itemID={item.id} /></td></tr>)}</tbody></table></div>}{maxPage > 1 && <div className="actions"><button className="secondary" disabled={busy || page <= 1} onClick={() => void load(page - 1)}>Предыдущая</button><span className="muted">Страница {page} из {maxPage}</span><button className="secondary" disabled={busy || page >= maxPage} onClick={() => void load(page + 1)}>Следующая</button></div>}</section></div>;
 }
 
 function AuditEntryDetails({ itemID }: { itemID: number }) {
@@ -591,7 +884,7 @@ function AuditEntryDetails({ itemID }: { itemID: number }) {
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  return <details onToggle={event => { if (event.currentTarget.open && !loaded && !busy) void load(); }}><summary>Изменения</summary>{busy ? <p className="muted">Загружаю…</p> : error ? <p className="error" role="alert">{error}</p> : details && <pre>{JSON.stringify({ до: details.before, после: details.after }, null, 2)}</pre>}</details>;
+  return <details onToggle={event => { if (event.currentTarget.open && !loaded && !busy) void load(); }}><summary>Изменения</summary>{busy ? <p className="muted">Загружаю…</p> : error ? <ErrorNotice message={error} /> : details && <pre>{JSON.stringify({ до: details.before, после: details.after }, null, 2)}</pre>}</details>;
 }
 
 function TemplatesDialog({ user, onClose }: { user: User; onClose: () => void }) {
@@ -599,7 +892,7 @@ function TemplatesDialog({ user, onClose }: { user: User; onClose: () => void })
   async function load() { try { setItems((await api<{ items: typeof items }>('/templates')).items); } catch (e) { setError((e as Error).message); } }
   useEffect(() => { load(); }, []);
   async function upload(event: FormEvent) { event.preventDefault(); if (!file) return; try { const form = new FormData(); form.set('file', file); form.set('template_type', type); await api('/templates', { method: 'POST', body: form }); setFile(null); await load(); } catch (e) { setError((e as Error).message); } }
-  return <div className="overlay"><section className="panel dialog"><div className="dialog-head"><h2>Шаблоны документов</h2><button className="link" onClick={onClose}>Закрыть</button></div>{user.role === 'admin' && <form className="inline-form" onSubmit={upload}><select value={type} onChange={e => setType(e.target.value)}><option value="protocol">Протокол</option><optgroup label="Дополнительные формы"><option value="appendix_a">Приложение А</option></optgroup></select><input type="file" accept=".docx" onChange={e => setFile(e.target.files?.[0] || null)} /><button>Загрузить версию</button></form>}<ul>{items.map(item => <li key={item.id}>{item.template_type} v{item.version_number}: {item.file_name} {item.is_active && <span className="badge approved">активен</span>}</li>)}</ul>{error && <p className="error" role="alert">{error}</p>}</section></div>;
+  return <div className="overlay" role="dialog" aria-modal="true" aria-label="Диалог приложения"><section className="panel dialog"><div className="dialog-head"><h2>Шаблоны документов</h2><button className="link" onClick={onClose}>Закрыть</button></div>{user.role === 'admin' && <form className="inline-form" onSubmit={upload}><select value={type} onChange={e => setType(e.target.value)}><option value="protocol">Протокол</option><optgroup label="Дополнительные формы"><option value="appendix_a">Приложение А</option></optgroup></select><input type="file" accept=".docx" onChange={e => setFile(e.target.files?.[0] || null)} /><button>Загрузить версию</button></form>}<ul>{items.map(item => <li key={item.id}>{item.template_type} v{item.version_number}: {item.file_name} {item.is_active && <span className="badge approved">активен</span>}</li>)}</ul>{error && <ErrorNotice message={error} />}</section></div>;
 }
 
 function Root() { const [user, setUser] = useState<User | null>(null); const [loading, setLoading] = useState(true); useEffect(() => { api<User>('/me').then(setUser).catch(() => {}).finally(() => setLoading(false)); }, []); if (loading) return <main className="center">Загрузка…</main>; return user ? <App user={user} onLogout={() => setUser(null)} /> : <Login onLogin={setUser} />; }
