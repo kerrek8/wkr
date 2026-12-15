@@ -142,7 +142,7 @@ def provider_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
 def effective_model_name() -> str:
     model = os.getenv("LLM_MODEL", "default").strip() or "default"
     if os.getenv("LLM_PROVIDER", "openai_compatible").strip().lower() == "gigachat" and model == "default":
-        return "GigaChat-2"
+        return "GigaChat-3-Ultra"
     return model
 
 

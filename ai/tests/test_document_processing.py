@@ -316,7 +316,7 @@ def test_rag_accepts_fenced_json_and_reports_effective_model(monkeypatch):
     )
     assert result["answer"] == "found"
     assert result["sources"][0]["id"] == "authorized"
-    assert result["model"] == "GigaChat-2"
+    assert result["model"] == "GigaChat-3-Ultra"
 
 
 def test_rag_rejects_duplicate_source_ids():

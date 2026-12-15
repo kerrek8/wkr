@@ -91,10 +91,10 @@ def test_gigachat_default_model_uses_available_model(monkeypatch):
         return {"choices": [{"message": {"content": "ok"}}]}
 
     monkeypatch.setattr(provider, "provider_json", fake_provider_json)
-    assert provider.effective_model_name() == "GigaChat-2"
+    assert provider.effective_model_name() == "GigaChat-3-Ultra"
     assert provider.provider_completion("hello") == "ok"
     assert requests[0][0] == "chat/completions"
-    assert requests[0][1]["model"] == "GigaChat-2"
+    assert requests[0][1]["model"] == "GigaChat-3-Ultra"
 
 
 def test_gigachat_tls_verification_can_be_disabled(monkeypatch):

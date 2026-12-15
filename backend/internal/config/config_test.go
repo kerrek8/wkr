@@ -34,8 +34,8 @@ func TestLoadRejectsUnsafeAISettings(t *testing.T) {
 func TestLoadUsesAvailableGigaChatDefaultModel(t *testing.T) {
 	t.Setenv("LLM_PROVIDER", "gigachat")
 	t.Setenv("LLM_MODEL", "default")
-	if got := Load().LLMModel; got != "GigaChat-2" {
-		t.Fatalf("GigaChat model = %q, want GigaChat-2", got)
+	if got := Load().LLMModel; got != "GigaChat-3-Ultra" {
+		t.Fatalf("GigaChat model = %q, want GigaChat-3-Ultra", got)
 	}
 
 	t.Setenv("LLM_PROVIDER", "openai_compatible")

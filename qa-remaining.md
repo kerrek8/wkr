@@ -1,6 +1,6 @@
 # Что осталось по QA
 
-Сводка обновлена по `report.md`, `implementation-plan.md`, `field-matrix.csv`, `route-matrix.csv` и последним проверкам ветки. OAuth GigaChat и `GET /v1/models` прошли; каталога нет модели `GigaChat-2-Lite`, поэтому `LLM_MODEL=default` теперь выбирает доступную `GigaChat-2`, а Compose передаёт `LLM_PROVIDER` также в Go API. На синтетической карточке прошли live Go API index, retrieve, RAG и черновик заключения; в UI проверены вход, поиск, раскрытие и открытие источника, RAG с ответом и переиндексация. Остались edge cases, ошибочные состояния и полноценная кроссбраузерная/accessibility-приёмка.
+Сводка обновлена по `report.md`, `implementation-plan.md`, `field-matrix.csv`, `route-matrix.csv` и последним проверкам ветки. OAuth GigaChat и `GET /v1/models` прошли; каталога нет модели `GigaChat-2-Lite`, поэтому `LLM_MODEL=default` теперь выбирает `GigaChat-3-Ultra`, а Compose передаёт `LLM_PROVIDER` также в Go API. На синтетической карточке прошли live Go API index, retrieve, RAG и черновик заключения; в UI проверены вход, поиск, раскрытие и открытие источника, RAG с ответом и переиндексация. Остались edge cases, ошибочные состояния и полноценная кроссбраузерная/accessibility-приёмка.
 
 ## Импорт DOCX
 
@@ -22,7 +22,7 @@
 ## AI и RAG
 
 - [x] Выполнить живой `POST /api/v1/ai/conclusion-draft` через Go API на синтетической карточке.
-  - Результат: request_id `15`, HTTP 200, `succeeded`, модель `GigaChat-2`, один источник; заключение карточки не изменилось.
+  - Результат: request_id `19`, HTTP 200, `succeeded`, модель `GigaChat-3-Ultra`, один источник; заключение карточки не изменилось.
 - [x] Проверить API-путь индексации и RAG на синтетической карточке.
   - Результат: индексирование — HTTP 200, `indexed_chunks=1`; retrieve request_id `11` и RAG request_id `14` — HTTP 200, в ответе RAG ровно один источник нужной карточки.
 - [x] В аутентифицированном UI пройден поток синтетической карточки: поиск → найденный источник → открытие карточки → отдельный RAG → ручная переиндексация.

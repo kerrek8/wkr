@@ -32,7 +32,7 @@ func Load() Config {
 	}
 	llmModel := boundedStringEnv("LLM_MODEL", "default", 150)
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("LLM_PROVIDER")), "gigachat") && llmModel == "default" {
-		llmModel = "GigaChat-2"
+		llmModel = "GigaChat-3-Ultra"
 	}
 	return Config{
 		DatabaseURL:         os.Getenv("DATABASE_URL"),
