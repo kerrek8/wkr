@@ -796,14 +796,14 @@ FROM ai_requests r JOIN ai_results x ON x.ai_request_id=r.id WHERE r.id=$1`, id)
 // integrationAI is deterministic and does not load a model or call an LLM.
 // A mutex also protects handler state when the race detector is enabled.
 type integrationAI struct {
-	t           *testing.T
-	mu          sync.Mutex
-	unavailable bool
-	conclusion  map[string]any
-	ragInput    map[string]any
-	violation   string
-	foreignID   string
-	duringBatch func()
+	t              *testing.T
+	mu             sync.Mutex
+	unavailable    bool
+	conclusion     map[string]any
+	ragInput       map[string]any
+	violation      string
+	foreignID      string
+	duringBatch    func()
 	ragSearchCalls int
 }
 
