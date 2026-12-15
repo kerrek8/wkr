@@ -306,6 +306,19 @@ def test_rag_rejects_spoofed_source_ids():
     assert raised.value.detail["pipeline_version"] == "rag-v2"
     assert raised.value.detail["model"]
 
+
+def test_rag_accepts_fenced_json_and_reports_effective_model(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gigachat")
+    monkeypatch.setenv("LLM_MODEL", "default")
+    result = rag.run(
+        RAGSearchRequest(query="what", sources=[RAGSource(id="authorized", text="safe")]),
+        lambda prompt: '```json\n{"answer":"found","source_ids":["authorized"]}\n```',
+    )
+    assert result["answer"] == "found"
+    assert result["sources"][0]["id"] == "authorized"
+    assert result["model"] == "GigaChat-2"
+
+
 def test_rag_rejects_duplicate_source_ids():
     with pytest.raises(HTTPException) as raised:
         rag.run(

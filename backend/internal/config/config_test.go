@@ -31,6 +31,19 @@ func TestLoadRejectsUnsafeAISettings(t *testing.T) {
 	}
 }
 
+func TestLoadUsesAvailableGigaChatDefaultModel(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "gigachat")
+	t.Setenv("LLM_MODEL", "default")
+	if got := Load().LLMModel; got != "GigaChat-2" {
+		t.Fatalf("GigaChat model = %q, want GigaChat-2", got)
+	}
+
+	t.Setenv("LLM_PROVIDER", "openai_compatible")
+	if got := Load().LLMModel; got != "default" {
+		t.Fatalf("openai-compatible model = %q, want default", got)
+	}
+}
+
 func TestLoadAllowsBoundedLocalModelConfiguration(t *testing.T) {
 	t.Setenv("NER_MODEL", " local/ner ")
 	t.Setenv("EMBEDDING_MODEL", "local/embedding")

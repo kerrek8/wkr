@@ -1,5 +1,4 @@
 import json
-import os
 from typing import Any, Callable
 
 from fastapi import HTTPException
@@ -9,9 +8,19 @@ from ..domain.errors import contract_error, error_detail
 from ..providers import openai_compatible
 
 
+
+def _parse_provider_json(raw: str) -> Any:
+    content = raw.strip()
+    if content.startswith("```") and content.endswith("```"):
+        opening, separator, body = content.partition("\n")
+        if separator and opening.strip().lower() in {"```", "```json"}:
+            content = body[:-3].strip()
+    return json.loads(content)
+
+
 def run(request: RAGSearchRequest, completion: Callable[[str], str] | None = None) -> dict[str, Any]:
     if not request.sources:
-        return RAGSearchResponse(model=os.getenv("LLM_MODEL", "default"), answer="", warnings=["no_verified_sources"]).model_dump(exclude_none=True)
+        return RAGSearchResponse(model=openai_compatible.effective_model_name(), answer="", warnings=["no_verified_sources"]).model_dump(exclude_none=True)
     if completion is None:
         completion = openai_compatible.provider_completion
     source_ids = {source.id for source in request.sources}
@@ -27,7 +36,7 @@ def run(request: RAGSearchRequest, completion: Callable[[str], str] | None = Non
         detail = error.detail if isinstance(error.detail, dict) else error_detail("provider_error", str(error.detail))
         contract_error(error.status_code, detail.get("code", "provider_error"), detail.get("message", "AI provider error"), RAG_PIPELINE_VERSION)
     try:
-        result = json.loads(raw)
+        result = _parse_provider_json(raw)
     except json.JSONDecodeError:
         contract_error(502, "provider_invalid_response", "RAG provider returned invalid JSON", RAG_PIPELINE_VERSION)
     if not isinstance(result, dict) or set(result) - {"answer", "source_ids"} or not isinstance(result.get("answer"), str) or not result["answer"].strip() or len(result["answer"]) > 100_000:
@@ -41,7 +50,7 @@ def run(request: RAGSearchRequest, completion: Callable[[str], str] | None = Non
         contract_error(502, "provider_invalid_response", "RAG provider returned an unauthorized source identifier", RAG_PIPELINE_VERSION)
     selected = [source for source in request.sources if source.id in source_ids and source.id in selected_ids][: request.top_k]
     return RAGSearchResponse(
-        model=os.getenv("LLM_MODEL", "default"),
+        model=openai_compatible.effective_model_name(),
         answer=result["answer"] if selected else "",
         sources=selected,
         warnings=[] if selected else ["no_verified_sources"],

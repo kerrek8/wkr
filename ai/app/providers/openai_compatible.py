@@ -139,10 +139,15 @@ def provider_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
-def provider_completion(prompt: str) -> str:
-    model = os.getenv("LLM_MODEL", "default")
+def effective_model_name() -> str:
+    model = os.getenv("LLM_MODEL", "default").strip() or "default"
     if os.getenv("LLM_PROVIDER", "openai_compatible").strip().lower() == "gigachat" and model == "default":
-        model = "GigaChat-2-Lite"
+        return "GigaChat-2"
+    return model
+
+
+def provider_completion(prompt: str) -> str:
+    model = effective_model_name()
     data = provider_json(
         "chat/completions",
         {"model": model, "temperature": 0, "messages": [{"role": "user", "content": prompt}]},

@@ -1,4 +1,3 @@
-import os
 from typing import Any, Callable
 
 from fastapi import HTTPException
@@ -30,7 +29,7 @@ def run(request: ConclusionDraftRequest, completion: Callable[[str], str] | None
         "status": "succeeded",
         "prompt_version": prompt_version,
         "pipeline_version": CONCLUSION_PIPELINE_VERSION,
-        "model": os.getenv("LLM_MODEL", "default"),
+        "model": openai_compatible.effective_model_name(),
         "draft": draft,
         "sources": sources,
         "provenance": {"research_card_id": request.research_card_id, "sources": sources},

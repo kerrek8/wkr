@@ -40,7 +40,7 @@ def test_gigachat_oauth_and_cached_token(monkeypatch):
     monkeypatch.setenv("GIGACHAT_API_URL", "https://api.example")
     monkeypatch.setenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
     monkeypatch.setenv("GIGACHAT_VERIFY_SSL", "true")
-    monkeypatch.setenv("LLM_MODEL", "GigaChat-2-Lite")
+    monkeypatch.setenv("LLM_MODEL", "GigaChat-2")
     responses = [
         {"access_token": "short-lived-token", "expires_at": 4102444800000},
         {"choices": [{"message": {"content": "first"}}]},
@@ -77,8 +77,24 @@ def test_gigachat_oauth_and_cached_token(monkeypatch):
     assert uuid.UUID(oauth_request.get_header("Rquid")).version == 4
     assert first_chat.full_url == "https://api.example/v1/chat/completions"
     assert first_chat.get_header("Authorization") == "Bearer short-lived-token"
-    assert json.loads(first_chat.data)["model"] == "GigaChat-2-Lite"
+    assert json.loads(first_chat.data)["model"] == "GigaChat-2"
     assert second_chat.get_header("Authorization") == "Bearer short-lived-token"
+
+
+def test_gigachat_default_model_uses_available_model(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gigachat")
+    monkeypatch.setenv("LLM_MODEL", "default")
+    requests = []
+
+    def fake_provider_json(path, payload):
+        requests.append((path, payload))
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    monkeypatch.setattr(provider, "provider_json", fake_provider_json)
+    assert provider.effective_model_name() == "GigaChat-2"
+    assert provider.provider_completion("hello") == "ok"
+    assert requests[0][0] == "chat/completions"
+    assert requests[0][1]["model"] == "GigaChat-2"
 
 
 def test_gigachat_tls_verification_can_be_disabled(monkeypatch):

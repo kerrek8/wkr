@@ -30,13 +30,17 @@ func Load() Config {
 	if err != nil || ttlHours < 1 {
 		ttlHours = 12
 	}
+	llmModel := boundedStringEnv("LLM_MODEL", "default", 150)
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LLM_PROVIDER")), "gigachat") && llmModel == "default" {
+		llmModel = "GigaChat-2"
+	}
 	return Config{
 		DatabaseURL:         os.Getenv("DATABASE_URL"),
 		AIURL:               os.Getenv("AI_URL"),
 		APIAddr:             envOr("API_ADDR", ":8080"),
 		SessionTTL:          time.Duration(ttlHours) * time.Hour,
 		SecureCookie:        strings.EqualFold(os.Getenv("COOKIE_SECURE"), "true"),
-		LLMModel:            boundedStringEnv("LLM_MODEL", "default", 150),
+		LLMModel:            llmModel,
 		LLMTimeout:          time.Duration(boundedIntEnv("LLM_TIMEOUT_SECONDS", 30, 1, 120)) * time.Second,
 		NERModel:            boundedStringEnv("NER_MODEL", "Davlan/xlm-roberta-base-ner-hrl", 150),
 		EmbeddingModel:      boundedStringEnv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2", 150),

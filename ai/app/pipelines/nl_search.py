@@ -1,5 +1,4 @@
 import json
-import os
 from typing import Any, Callable
 
 from fastapi import HTTPException
@@ -34,7 +33,7 @@ def run(request: NLSearchRequest, completion: Callable[[str], str] | None = None
     return {
         "status": "partial" if fallback else "succeeded",
         "pipeline_version": NL_SEARCH_PIPELINE_VERSION,
-        "model": os.getenv("LLM_MODEL", "default"),
+        "model": openai_compatible.effective_model_name(),
         "provenance": {},
         "filters": {key: value for key, value in filters.items() if key in ALLOWED_SEARCH_FIELDS},
         "fallback": fallback,
